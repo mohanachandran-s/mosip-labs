@@ -607,7 +607,7 @@ flowchart LR
 | Git / PR | `dco`, `branch_scope`, `pr_ci`, `pr_comments` |
 | Release / ops | `release_readiness`, `post_deployment`, `knowledge_update` |
 
-**Exceptions** need `gate`, `approver`, `reason`, `scope` and `timestamp`. Never waivable: `secrets`, `requirement_clarity`, `requirement_fit`, the repair caps, and production deployment. A standing approval (`--for standing --gates … --expires …`) covers named gates for this task until it expires, and `crewline status` lists it. Two gates have their own command so an exception is never hand-written:
+**Exceptions** need `gate`, `approver`, `reason`, `scope` and `timestamp`. Never waivable: `secrets`, `requirement_clarity`, `requirement_fit`, the repair caps, and production deployment; `crewline approval add --exception` refuses them (REC-006). A reviewed secrets false positive goes in `.crewline/secrets-allow.txt` (or the task's `evidence/secrets-allow.txt`) instead: one `sha256:<fingerprint>` per line, with a `# reason`; the gate scores only the lines a change added. An exception on `deterministic_validation` (e.g. the user skips the API TestRig) satisfies its entry guard when it names a `--follow-up` (or `no_follow_up`) and `secrets` is PASS. A standing approval (`--for standing --gates … --expires …`) covers named gates for this task until it expires, and `crewline status` lists it. Two gates have their own command so an exception is never hand-written:
 `full_regression` (`crewline regression-decision`, [7.2](#72-full-regression-run-reuse-waive-fix-or-defer)) and
 `branch_environment` (an attributed exception approves BEV-004; `environment_kind: local-test-rig` for a change confined to
 the test rig).
@@ -919,7 +919,7 @@ flowchart TB
 | `service` | SVC-001..008 | `start --name --cwd --ready-url [--copy-from] -- <command>` runs a server in the background (the DSL packet creator) and returns once the URL answers, the process dies (log tail, secrets masked) or `--ready-timeout` passes; refuses a busy port and a `--cwd` git could commit; `health`, `stop` (whole process tree), `list` |
 | `creds` | CRD-001..004 | `merge --from <values> --into <props>`: env values into a worktree config by key, names only in the output, tracked file skip-worktree, original kept; `restore` puts it back |
 | `branch` · `dco` | BR-001..005 · DCO-001..003 | fork model; signed-off commits; no `Co-authored-by:` trailer (DCO-003) |
-| `secrets` | SEC-001..005 | gitleaks when present; values never printed |
+| `secrets` | SEC-001..005 | gitleaks when present; values never printed; the gate scores added lines only; role lists (`mosip.role.*`, `A,B`) are not credentials; reviewed false positives by `sha256:<fingerprint>` in `.crewline/secrets-allow.txt` |
 | `tools` | TOOL-000..003 | capabilities from `core/tools.yaml` + active pack overlay; numbered enable steps; `--task-type` (default: the active task's) skips what only other task types need (TOOL-003) |
 | `pack` | PCK-001..002 | show / list / `--set` product pack (`mosip` default, `generic` for a non-MOSIP repo) |
 | `usage` | USE-001..018 | token usage and the budget stop; per task type and L3/L4 (`core/usage-budget.yaml`); wall-clock and session caps (USE-015/016); a subagent over `per_subagent` or `context_warn` blocks the next call (USE-014); models seen in transcripts (USE-018) |

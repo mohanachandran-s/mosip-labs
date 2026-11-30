@@ -2,6 +2,10 @@
 
 Secret values are NEVER printed or returned: findings carry the rule, location and a short
 SHA-256 fingerprint so a human can locate the value without it entering model context.
+
+Not a credential (SEC-005 skips it): a `mosip.role.*` key, or a value that is only a comma-separated list of upper-case
+role names (`PARTNER_ADMIN,POLICYMANAGER`); role lists bound with @ConfigurationProperties are not secrets.
+Lines: with `lines`, only those line numbers of a file are scored (the `secrets` gate passes the lines a change added).
 """
 from __future__ import annotations
 
@@ -30,6 +34,8 @@ PATTERNS = [
      re.compile(r"(?i)\b([a-z0-9_.\-]*(?:secret|password|passwd|pwd|api[_-]?key|client[_-]?secret|access[_-]?token))\b"
                 r"\s*[:=]\s*(?P<val>[^\s#]+)")),
 ]
+ROLE_KEY = re.compile(r"(?i)^mosip\.role\.")
+ROLE_LIST = re.compile(r"^[A-Z][A-Z0-9_]*(?:\s*,\s*[A-Z][A-Z0-9_]*)+,?$")
 TEXT_EXT = {".yml", ".yaml", ".properties", ".json", ".hbs", ".xml", ".java", ".md", ".txt", ".env", ".sh", ".py", ".ts", ".js"}
 
 
@@ -75,7 +81,13 @@ def _dummy(base: Path) -> re.Pattern[str] | None:
         return None
 
 
-def _builtin(files: list[Path], base_dir: Path, res: Result, allow: set[str], dummy: re.Pattern[str] | None) -> None:
+def _role_list(m: re.Match) -> bool:
+    rest = m.string[m.start("val"):].split("#", 1)[0].strip().strip("'\"")       # `A, B` has a space: read to line end
+    return bool(ROLE_KEY.match(m.group(1)) or ROLE_LIST.match(rest))
+
+
+def _builtin(files: list[Path], base_dir: Path, res: Result, allow: set[str], dummy: re.Pattern[str] | None,
+             only: dict[str, set[int]] | None = None) -> None:
     for p in files:
         if p.suffix.lower() not in TEXT_EXT or not p.is_file():
             continue
@@ -83,8 +95,11 @@ def _builtin(files: list[Path], base_dir: Path, res: Result, allow: set[str], du
             lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
             continue
+        rel = p.relative_to(base_dir).as_posix() if p.is_relative_to(base_dir) else str(p)
+        keep = only.get(rel) if only is not None else None
         for n, line in enumerate(lines, 1):
-            rel = p.relative_to(base_dir).as_posix() if p.is_relative_to(base_dir) else str(p)
+            if keep is not None and n not in keep:
+                continue
             for rule, label, pat in PATTERNS:
                 for m in pat.finditer(line):
                     val = m.groupdict().get("val") or m.group(0)
@@ -92,7 +107,8 @@ def _builtin(files: list[Path], base_dir: Path, res: Result, allow: set[str], du
                     if rule == "SEC-005" and (PLACEHOLDER.match(val) or PLACEHOLDER.match(bare)
                                               or bare.startswith("$") or "process.env" in bare or "os.environ" in bare
                                               or "(" in bare or len(bare) < 6
-                                              or (dummy is not None and (dummy.search(bare) or dummy.search(val)))):
+                                              or (dummy is not None and (dummy.search(bare) or dummy.search(val)))
+                                              or _role_list(m)):
                         continue
                     fp = _fp(val)
                     if _allowed(rel, fp, allow):
@@ -103,7 +119,9 @@ def _builtin(files: list[Path], base_dir: Path, res: Result, allow: set[str], du
                                         "and follow the incident procedure")
 
 
-def run(paths: list[str], base_dir: str = ".", use_gitleaks: bool = True, allowlist: str | None = None) -> Result:
+def run(paths: list[str], base_dir: str = ".", use_gitleaks: bool = True, allowlist: str | None = None,
+        lines: dict[str, set[int]] | None = None) -> Result:
+    """`lines`: repo-relative path -> line numbers to score (None: every line)."""
     base = Path(base_dir).resolve()
     res = Result("secrets", inputs={"paths": len(paths), "engine": "builtin", "allowlist": allowlist or ""})
     allow = _allow_entries(base, allowlist)
@@ -125,12 +143,15 @@ def run(paths: list[str], base_dir: str = ".", use_gitleaks: bool = True, allowl
                     for item in json.loads(report.read_text() or "[]"):
                         rel = f.relative_to(base).as_posix() if f.is_relative_to(base) else str(f)
                         fingerprint = str(item.get("Fingerprint") or "")
+                        keep = lines.get(rel) if lines is not None else None
+                        if keep is not None and item.get("StartLine") not in keep:
+                            continue
                         if _allowed(rel, fingerprint, allow):
                             continue
                         res.add("SEC-GL", BLOCK, f"gitleaks: {item.get('RuleID')}", path=rel,
                                 line=item.get("StartLine"), evidence=f"fingerprint:{fingerprint[-10:]}")
     else:
-        _builtin(files, base, res, allow, dummy)
+        _builtin(files, base, res, allow, dummy, lines)
     for f in files:
         if f.suffix.lower() not in KEYSTORE_EXT or not f.is_file():
             continue

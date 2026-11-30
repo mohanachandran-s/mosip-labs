@@ -39,7 +39,7 @@ Development (any repository)
   python -m crewline usage         --manifest <m> (--mark "<step>" | --transcript <session.jsonl> [--out <json>])
   python -m crewline regression    --baseline <report|surefire dir> --candidate <report|surefire dir> [--allow-fail <id>]
 Git / PR
-  python -m crewline secrets       <path>... [--base-dir <dir>] [--no-gitleaks]
+  python -m crewline secrets       <path>... [--base-dir <dir>] [--no-gitleaks] [--allowlist <secrets-allow.txt>]
   python -m crewline dco           --repo <dir> --range <base>..<head>
   python -m crewline branch        --repo <dir> --upstream upstream/<branch> --base <sha> (--story <KEY> | --manifest <m>) [--allow <sha>] [--upstream-repo o/r --pr-repo o/r --pr-base <b>]
   python -m crewline version       [--repo <git root> --base <ref>]   (shipped changes must raise the plugin version)

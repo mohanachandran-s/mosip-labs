@@ -2,6 +2,7 @@
 
   REC-001  value refused before anything is written: the enum or schema says what is legal           BLOCK
   REC-002  recorded                                                                                   INFO
+  REC-006  an exception on a gate that is never waivable (secrets, requirement_clarity, requirement_fit) BLOCK
   MAN-010  an agent named as approver                                                                 BLOCK
   MAN-011  a reviewer who is an author of the change                                                  BLOCK
 
@@ -185,7 +186,7 @@ APPROVAL_ACTIONS = frozenset({
     "design", "scope_change", "commit_pr", "push_and_pr", "deploy", "base_branch", "escalation_decision",
     "create_tracker_item", "create_tracker_subtasks", "tracker_comment", "tracker_waiver", "subtasks_waiver",
     "onboarding_review", "migration_review", "tool_permission", "regression_fix", "gate_exception",
-    "standing", "worktree_exception", "test_change",
+    "standing", "worktree_exception", "test_change", "coverage_decision",
 })
 
 
@@ -206,6 +207,13 @@ def approval_add(path: str, action: str, approver: str, reason: str, scope: str,
     if os.environ.get("CREWLINE_SUBAGENT") == "1":
         res.add("APR-003", BLOCK, "an approval is recorded only from a human terminal",
                 remediation="the person runs crewline approval add; a subagent cannot record it, even with a quoted answer")
+        return res.finish()
+    from .manifest import NEVER_WAIVABLE
+    if exception and gate in NEVER_WAIVABLE:
+        hint = {"secrets": "remove the value; a reviewed false positive goes in .crewline/secrets-allow.txt "
+                           "(one `sha256:<fingerprint>` per line with a `# reason`; the fingerprint is in the finding)"}.get(
+            gate, "clarify the requirement with the user and re-run the gate")
+        res.add("REC-006", BLOCK, f"{gate} can never be waived, so an exception would be recorded and never honoured: {hint}")
         return res.finish()
     doc = _load(path)
     named = [t for t in (targets or []) if t]

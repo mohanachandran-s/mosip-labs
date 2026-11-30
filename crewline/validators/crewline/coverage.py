@@ -14,6 +14,22 @@ from pathlib import Path
 
 from .result import BLOCK, INFO, Result
 
+CLI_CLASS = "io.mosip.testrig.apirig.coverage.CoverageCli"
+NO_CLI = ("CoverageCli is not in this apitest-commons checkout ({where}); it first ships in 1.8.0-SNAPSHOT. "
+          "Point --commons-dir at a commons checkout that has it (the module may keep pinning its own version)")
+
+
+def _quote(arg: str) -> str:
+    """One token for exec.args (plexus CommandLineUtils): single quotes survive cmd.exe and Windows argv quoting."""
+    if not any(c in arg for c in " \t'\""):
+        return arg
+    return f"'{arg}'" if "'" not in arg else '"' + arg + '"'
+
+
+def has_cli(commons_dir: str) -> bool:
+    return any(Path(commons_dir).glob("**/apirig/coverage/CoverageCli.*"))
+
+
 def _from_jar(res: Result, commons_jar: str, module_root: str, module_code: str, extra_args: str) -> Result:
     """Run CoverageCli from a built jar. The jar's sha256 is the commons version on the record."""
     jar = Path(commons_jar)
@@ -36,6 +52,9 @@ def _parsed(res: Result, p: subprocess.CompletedProcess) -> Result:
     m = SUMMARY.search(out)
     res.inputs["exit_code"] = p.returncode
     res.inputs["output_tail"] = out[-2000:]
+    if not m and ("ClassNotFoundException" in out or "NoClassDefFoundError" in out) and "CoverageCli" in out:
+        where = res.inputs.get("commons_jar") or res.inputs.get("commons_dir", "")
+        return Result.not_run("coverage-matrix", NO_CLI.format(where=where), output_tail=out[-1000:])
     if not m:
         return Result.not_run("coverage-matrix", f"could not parse CoverageCli output (exit {p.returncode})",
                               output_tail=out[-1000:], commons_sha256=res.inputs.get("commons_sha256", ""),
@@ -52,6 +71,7 @@ def _parsed(res: Result, p: subprocess.CompletedProcess) -> Result:
     return res
 
 
+
 GAP_LINE = re.compile(r"^\s*([a-z][a-z\-]+)\s+(.+)$")
 SUMMARY = re.compile(r"check:\s*(\d+)\s+gap\(s\)(?:,\s*(\d+)\s+accepted by baseline)?")
 
@@ -62,15 +82,18 @@ def run(commons_dir: str, module_root: str, module_code: str, offline: bool = Fa
                                             "module_code": module_code, "commons_jar": commons_jar or ""})
     if commons_jar:
         return _from_jar(res, commons_jar, module_root, module_code, extra_args)
+    if not has_cli(commons_dir):
+        return Result.not_run("coverage-matrix", NO_CLI.format(where=commons_dir))
     mvn = shutil.which("mvn") or shutil.which("mvn.cmd")
     if not mvn:
         return Result.not_run("coverage-matrix", "maven not found on PATH")
     common = ["-q", "-Dgpg.skip=true", "-Dmaven.gitcommitid.skip=true"] + (["-o"] if offline else [])
-    args = f"check --keys --module-root {Path(module_root).resolve()} --module-code {module_code} {extra_args}".strip()
+    args = (f"check --keys --module-root {_quote(str(Path(module_root).resolve()))} --module-code {_quote(module_code)} "
+            f"{extra_args}").strip()
     try:
         subprocess.run([mvn, *common, "compile"], cwd=commons_dir, check=True, capture_output=True, text=True)
         p = subprocess.run([mvn, *common, "org.codehaus.mojo:exec-maven-plugin:3.1.0:java",
-                            "-Dexec.mainClass=io.mosip.testrig.apirig.coverage.CoverageCli", f"-Dexec.args={args}"],
+                            f"-Dexec.mainClass={CLI_CLASS}", f"-Dexec.args={args}"],
                            cwd=commons_dir, capture_output=True, text=True, encoding="utf-8", errors="replace")
     except subprocess.CalledProcessError as e:
         return Result.not_run("coverage-matrix", f"commons compile failed: {(e.stderr or e.stdout)[-400:]}")

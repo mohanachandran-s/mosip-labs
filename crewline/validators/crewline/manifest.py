@@ -61,7 +61,8 @@ APPROVAL_FIELDS = ("approver", "reason", "scope", "timestamp")
 TIERS = ["L0", "L1", "L2", "L3"]
 DEFAULT_TYPE = "test-automation"     # manifests from the SDET assistant era carry no task_type
 NEVER_WAIVABLE = {"secrets", "requirement_clarity", "requirement_fit"}
-GUARD_WAIVABLE = {"full_regression"}     # an entry guard on these accepts an attributed whole-gate exception
+GUARD_WAIVABLE = {"full_regression", "deterministic_validation"}   # an entry guard accepts an attributed whole-gate exception
+WAIVER_NEEDS_PASS = {"deterministic_validation": "secrets"}   # ...only while this gate PASSes (secrets is never waivable)
 TRACKER_KEY = {
     "github": re.compile(r"^([\w.-]+/[\w.-]+)?#\d+$"),       # owner/repo#12, or #12 on the primary upstream repo
     "jira": re.compile(r"^[A-Z][A-Z0-9]+-\d+$"),             # INJIVER-1386
@@ -174,8 +175,12 @@ class Ctx:
         if "gate" in guard and gate in GUARD_WAIVABLE and any(
                 e.get("gate") == gate and not e.get("test_ids") and not e.get("removed_at")
                 and all(e.get(k) for k in APPROVAL_FIELDS)
+                and (gate == "full_regression" or e.get("follow_up") or e.get("no_follow_up"))
                 for e in self.doc.get("exceptions") or []):
-            return True, ""                  # an attributed waiver of the whole gate (regression-decision --waive)
+            need = WAIVER_NEEDS_PASS.get(gate)
+            if not need or _gate(doc, need) == "PASS":
+                return True, ""              # an attributed waiver of the whole gate (regression-decision --waive)
+            return False, f"exception on {gate} needs gate {need} PASS (actual {_gate(doc, need)!r}); {need} is never waived"
         actual = _gate(doc, guard["gate"]) if "gate" in guard else _get(doc, guard["path"])
         label = f"gate {guard['gate']}" if "gate" in guard else guard["path"]
         for op, want in guard.items():

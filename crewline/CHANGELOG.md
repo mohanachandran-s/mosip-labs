@@ -9,6 +9,24 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.8.8
+Fixes from a refactor run (#143, MOSIP-45834 partner-management-services). No rule becomes stricter.
+- **SEC-005 false positives:** a `mosip.role.*` key, or a value that is only upper-case role names separated by commas
+  (`PARTNER_ADMIN,POLICYMANAGER`), is not a credential. The `secrets` gate now scores only the lines the change added
+  (a moved file is diffed against its source; an untracked file is all new), so lines that were already there no longer
+  block. A reviewed false positive goes in the existing `.crewline/secrets-allow.txt` as `sha256:<fingerprint>  # reason`
+  (the fingerprint is in the finding and pins the value).
+- **Exceptions that were never honoured:** `crewline approval add --exception --gate secrets` (or `requirement_clarity`,
+  `requirement_fit`) is refused with REC-006 and says what to do instead; before, it was recorded and the gate still showed
+  "0 approved". An attributed exception on `deterministic_validation` now satisfies the entry guards of
+  IMPLEMENTATION_REVIEW and FRESH_CONTEXT_REVIEW when it names a follow-up (or `no_follow_up`) and `secrets` is PASS, so a
+  user who skips the API TestRig no longer needs a hand-edited manifest.
+- **coverage on a path with a space:** `--module-root` (and `--module-code`) are quoted inside `exec.args`, so CoverageCli
+  gets one argument. A commons checkout without `CoverageCli` (1.7.0; it first ships in 1.8.0-SNAPSHOT) is reported as
+  such instead of "could not parse CoverageCli output".
+- Tasks in progress: run `crewline gates refresh`. A `gate_exception` on `secrets` recorded before this release was never
+  honoured; remove it and allowlist the reviewed values instead.
+
 ## 0.8.7
 Fix: moved code is no longer reported as added (#140). `robustness` and `coding-standards` diffed a `git mv` target
 on its own, and it has no blob at the base, so every moved line counted as new. A refactor that moved a module got
