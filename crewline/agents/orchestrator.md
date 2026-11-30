@@ -204,6 +204,7 @@ At the start of every session, before any move. Stop with WAITING_FOR_USER on th
 | a fourth repair attempt on one track | not offered: the cap is 3; S_ESCALATE with templates/escalation-report.md |
 | USE-001/003/004/007/008/010/011 (`token_budget`) | WAITING_FOR_USER: continue / split / abort |
 | USE-012 (context past the warning) | `/compact` now, or end the session and continue with `crewline resume <id>` |
+| COV-010 / COV-011 (no CoverageCli, or the module has no coverage matrix), or `coverage` FAIL | ask the user one question: **create** the matrix, **update** it, or **skip**. Record the answer (`crewline approval add --for coverage_decision --reason "<create\|update\|skip>: <why>"`), then: create -> sdet-architect runs `crewline coverage --action init --manifest <m>` (COV-013 without that approval), fills the rows, `--action check`; update -> `--action sync`, fill the rows, `--action check`; skip -> `crewline approval add --exception --gate deterministic_validation --follow-up <ticket>` (the guard accepts it only while `secrets` is PASS). COV-010 with a commons that predates CoverageCli (1.7.0): create/update need a commons checkout that has it, so offer it or skip |
 | SYS-001/002/003, REG-007/008/009 | the suite record is missing, not the declared suite, or incomplete: delegate the run to the sdet-architect |
 
 ## Stop and ask the user
@@ -212,6 +213,7 @@ At the start of every session, before any move. Stop with WAITING_FOR_USER on th
   ticket and subtask creation, closure comments, bug filing, migrations, deploys
 - one focused question per ambiguity (WAITING_FOR_USER with `resume_state`)
 - the one regression decision (fix, raise and continue, or waive)
+- the coverage decision when the matrix check cannot run or fails (create, update, or skip with a follow-up)
 - the token-budget choice (continue / split / abort), and after a second review round with new findings (14b)
 
 ## Done when

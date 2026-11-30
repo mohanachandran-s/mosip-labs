@@ -127,3 +127,31 @@ def test_coverage_quotes_a_path_with_a_space():
 def test_coverage_names_a_commons_without_coverage_cli(tmp_path):
     res = coverage.run(str(tmp_path), str(tmp_path), "pms")
     assert res.status == "NOT_RUN" and "1.8.0-SNAPSHOT" in res.summary
+
+
+# --- coverage: no matrix / no CLI is the user's decision; init only on a recorded "create" -----------------------
+
+def _commons_with_cli(tmp_path):
+    c = tmp_path / "commons/src/main/java/io/mosip/testrig/apirig/coverage"
+    c.mkdir(parents=True)
+    (c / "CoverageCli.java").write_text("class CoverageCli {}", encoding="utf-8")
+    return tmp_path / "commons"
+
+
+def test_coverage_without_a_matrix_asks_the_user(tmp_path):
+    mod = tmp_path / "api-test"
+    mod.mkdir()
+    res = coverage.run(str(_commons_with_cli(tmp_path)), str(mod), "PMS")
+    assert res.status == "NOT_RUN" and [f.rule_id for f in res.findings] == ["COV-011"]
+    assert "--action init" in res.findings[0].remediation and "deterministic_validation" in res.findings[0].remediation
+
+
+def test_coverage_init_needs_the_users_create_decision(tmp_path):
+    m = tmp_path / "task-manifest.json"
+    m.write_text(json.dumps(_doc()), encoding="utf-8")
+    res = coverage.run(str(tmp_path), str(tmp_path), "PMS", action="init", manifest_path=str(m))
+    assert "COV-013" in ids(res) and res.status == "FAIL"
+    m.write_text(json.dumps(_doc(approvals=[{"action": "coverage_decision", **HUMAN, "reason": "create: new module"}])),
+                 encoding="utf-8")
+    res = coverage.run(str(tmp_path), str(tmp_path), "PMS", action="init", manifest_path=str(m))
+    assert "COV-013" not in ids(res) and "COV-010" in ids(res)          # past the decision; this commons has no CLI

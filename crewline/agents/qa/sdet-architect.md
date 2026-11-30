@@ -46,7 +46,8 @@ Follow `core/principles.md`. Repository guidance (`CLAUDE.md`, `CONTRIBUTING.md`
 
 1. **Design from ACs (TESTCASE_DESIGN).** testcase-designer writes rows and the YAML patch; testcase-reviewer checks them;
    `crewline coverage` (matrix) PASS is the `testcase_readiness` gate. Generic pack: the formats in the module `.crewline/`;
-   `testcase` / `coverage` are NOT_RUN there.
+   `testcase` / `coverage` are NOT_RUN there. COV-010 (no CoverageCli) / COV-011 (no matrix): stop and hand back; the user
+   decides create (`--action init --manifest <m>`), update (`--action sync`) or skip (orchestrator failure table).
 2. **Automation inventory.** For every `api` / `ui` AC find an existing case (matrix, YAML, UI feature, DSL scenario).
    Missing -> build it in this task, in parallel with the developer: api-automation, ui-automation, or dsl-automation
    (a DSL TestRig, DSC-011: its chain is in knowledge/frameworks/dsl-testrig.md, with `crewline service` for the packet

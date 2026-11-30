@@ -9,8 +9,9 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
-## 0.8.8
-Fixes from a refactor run (#143, MOSIP-45834 partner-management-services). No rule becomes stricter.
+## 0.9.0
+Fixes from a refactor run (#143, MOSIP-45834 partner-management-services). MINOR: two new refusals (REC-006, COV-013);
+both stop something that never worked or that the user decides, so tasks in progress continue.
 - **SEC-005 false positives:** a `mosip.role.*` key, or a value that is only upper-case role names separated by commas
   (`PARTNER_ADMIN,POLICYMANAGER`), is not a credential. The `secrets` gate now scores only the lines the change added
   (a moved file is diffed against its source; an untracked file is all new), so lines that were already there no longer
@@ -22,8 +23,13 @@ Fixes from a refactor run (#143, MOSIP-45834 partner-management-services). No ru
   IMPLEMENTATION_REVIEW and FRESH_CONTEXT_REVIEW when it names a follow-up (or `no_follow_up`) and `secrets` is PASS, so a
   user who skips the API TestRig no longer needs a hand-edited manifest.
 - **coverage on a path with a space:** `--module-root` (and `--module-code`) are quoted inside `exec.args`, so CoverageCli
-  gets one argument. A commons checkout without `CoverageCli` (1.7.0; it first ships in 1.8.0-SNAPSHOT) is reported as
-  such instead of "could not parse CoverageCli output".
+  gets one argument.
+- **coverage that cannot run is the user's decision:** a commons checkout without `CoverageCli` (1.7.0; it first ships in
+  1.8.0-SNAPSHOT) is COV-010, a module with no matrix (`<api-test>/src/main/resources/coverage`) is COV-011, both NOT_RUN
+  instead of "could not parse CoverageCli output". The orchestrator asks the user once: **create** the matrix, **update**
+  it, or **skip**, records it as approval `coverage_decision`, and proceeds. `crewline coverage --action init|sync`
+  runs CoverageCli `init` (create) or `sync` (update); `init` is refused without a recorded "create" decision
+  (`--manifest`, COV-013). Skip is an exception on `deterministic_validation` with a follow-up (above).
 - Tasks in progress: run `crewline gates refresh`. A `gate_exception` on `secrets` recorded before this release was never
   honoured; remove it and allowlist the reviewed values instead.
 
