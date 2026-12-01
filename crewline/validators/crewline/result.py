@@ -54,7 +54,11 @@ class Result:
         return cls(validator, status="NOT_RUN", summary=reason, inputs=inputs)
 
     def to_json(self) -> str:
-        return json.dumps(asdict(self), indent=2, ensure_ascii=False)
+        data = asdict(self)
+        for finding in data["findings"]:
+            finding["code"] = finding["rule_id"]
+        data["results"] = data["findings"]
+        return json.dumps(data, indent=2, ensure_ascii=False)
 
     def to_text(self) -> str:
         lines = [f"[{self.status}] {self.validator}: {self.summary}"]

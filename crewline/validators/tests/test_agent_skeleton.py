@@ -15,6 +15,14 @@ def _skeleton2() -> list[Path]:
     return [p for p in sorted(AGENTS.rglob("*.md")) if re.search(r"^skeleton:\s*2\s*$", p.read_text(encoding="utf-8"), re.M)]
 
 
+def test_model_tier_escalates_with_risk():
+    from crewline.models import for_state, tier
+    assert tier("security-engineer") == "top"
+    assert tier("software-developer", "L2") == "mid"
+    assert tier("failure-analyst", "L4") == "top"
+    assert for_state("IMPLEMENTATION_REVIEW") == "top"
+
+
 def test_every_agent_declares_skeleton_2():
     missing = {p.stem for p in AGENTS.rglob("*.md")} - {p.stem for p in _skeleton2()}
     assert not missing, f"agents not on skeleton 2: {sorted(missing)}"

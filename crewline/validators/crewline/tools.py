@@ -85,3 +85,22 @@ def run(only: list[str] | None = None, task_type: str | None = None) -> Result:
             res.add("TOOL-001", BLOCK, f"{name}: not available; needed for {', '.join(map(str, cap.get('needed_for', [])))}",
                     remediation="Enable it:\n" + steps)
     return res.finish()
+
+
+def probe(commands: list[str]) -> Result:
+    """Run read-only checks. A non-zero exit is a warning; one failing `ls` does not fail the batch."""
+    res = Result("probe", inputs={"commands": commands})
+    if not commands:
+        return Result.not_run("probe", "pass --command once per check")
+    for cmd in commands:
+        try:
+            proc = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            res.add("PRB-001", WARN, f"{cmd}: {e}")
+            continue
+        if proc.returncode != 0:
+            res.add("PRB-001", WARN, f"exit {proc.returncode}: {cmd}",
+                    evidence=(proc.stderr or proc.stdout or "")[:200])
+        else:
+            res.add("PRB-002", INFO, f"exit 0: {cmd}")
+    return res.finish()

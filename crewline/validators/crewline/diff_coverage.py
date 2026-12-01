@@ -26,7 +26,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from .coding_standards import is_test_path
-from .gitio import changed_files, git, top
+from .gitio import changed_files, git, rename_sources, top
 from .result import BLOCK, INFO, WARN, Result
 
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
@@ -41,15 +41,19 @@ def is_source(path: str) -> bool:
 def changed_lines(repo: str, base: str, include: str | None = None) -> dict[str, set[int]]:
     root = top(repo)
     out: dict[str, set[int]] = {}
+    renames = rename_sources(repo, base)
     files = {p: k for p, k in changed_files(repo, base).items()
              if k != "D" and (fnmatch.fnmatchcase(p, include) if include else is_source(p))}
     for path, kind in files.items():
-        if kind == "A" and not git(root, "ls-files", "--", path).strip():      # untracked new file: every line
+        if kind == "A" and path not in renames and not git(root, "ls-files", "--", path).strip():
             n = len((root / path).read_text(encoding="utf-8", errors="replace").splitlines())
             out[path] = set(range(1, n + 1))
             continue
         lines: set[int] = set()
-        for line in git(root, "diff", "-U0", base, "--", path).splitlines():
+        renamed = renames.get(path)
+        diff = (git(root, "diff", "-U0", "-M", base, "--", renamed, path, check=False) if renamed
+                else git(root, "diff", "-U0", base, "--", path, check=False))
+        for line in diff.splitlines():
             m = HUNK.match(line)
             if m:
                 start, count = int(m.group(1)), int(m.group(2) or 1)

@@ -130,7 +130,10 @@ def run(module: Module, scope: str = "all", base: str | None = None) -> Result:
         for dep in [deps] if isinstance(deps, str) else deps:
             for d in str(dep).split(","):
                 if d.strip() and d.strip().lower() not in uids:
-                    res.add("DEP-002", sev["DEP-002"], f"additionalDependencies '{d.strip()}' is not a known uniqueIdentifier", **at)
+                    broken = ", ".join(sorted(parse_errors))
+                    hint = f"; YAML-PARSE in {broken}" if broken else ""
+                    res.add("DEP-002", sev["DEP-002"],
+                            f"additionalDependencies '{d.strip()}' is not a known uniqueIdentifier{hint}", **at)
 
     res.inputs["cases_evaluated"] = len(cases) if in_scope is None else len(in_scope)
     res.inputs["sid_keys"] = len(keys)

@@ -17,11 +17,32 @@
         "command": "{{PYTHON}} .cursor/hooks/crewline_hook.py read",
         "matcher": "Read",
         "failClosed": true
+      },
+      {
+        "command": "{{PYTHON}} .cursor/hooks/crewline_hook.py usage",
+        "matcher": "Agent|SendMessage",
+        "failClosed": true
       }
     ],
     "sessionStart": [
       {
         "command": "{{PYTHON}} .cursor/hooks/crewline_hook.py session"
+      }
+    ],
+    "postToolUse": [
+      {
+        "command": "{{PYTHON}} .cursor/hooks/crewline_hook.py post",
+        "matcher": "Bash|PowerShell|Shell"
+      }
+    ],
+    "subagentStop": [
+      {
+        "command": "{{PYTHON}} .cursor/hooks/crewline_hook.py usage"
+      }
+    ],
+    "preCompact": [
+      {
+        "command": "{{PYTHON}} .cursor/hooks/crewline_hook.py precompact"
       }
     ]
   }

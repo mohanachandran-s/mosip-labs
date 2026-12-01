@@ -36,11 +36,15 @@ def _usage(task_dir: Path) -> list[str]:
     except (OSError, ValueError):
         return ["- not metered yet: `crewline usage --manifest <m> --transcript <session.jsonl>`"]
     budget = data.get("budget") or {}
-    lines = [f"- task: {(data.get('overall') or {}).get('total', 0):,} of {budget.get('per_task', 'no cap'):,} tokens"
-             if isinstance(budget.get("per_task"), int)
-             else f"- task: {(data.get('overall') or {}).get('total', 0):,} tokens"]
-    stages = sorted((data.get("by_stage") or {}).items(), key=lambda kv: -(kv[1] or {}).get("total", 0))[:5]
-    lines += [f"- {name}: {(row or {}).get('total', 0):,}" for name, row in stages]
+    overall = data.get("overall") or {}
+    weighted = overall.get("budgeted", overall.get("weighted", 0))
+    raw = overall.get("total", 0)
+    cap = budget.get("per_task")
+    lines = [f"- task: {weighted:,} weighted ({raw:,} raw) of {cap:,}"
+             if isinstance(cap, int) else f"- task: {weighted:,} weighted ({raw:,} raw)"]
+    stages = sorted((data.get("by_stage") or {}).items(), key=lambda kv: -(kv[1] or {}).get("budgeted", 0))[:5]
+    lines += [f"- {'state ' + name if name == 'WAITING_FOR_USER' else name}: "
+              f"{(row or {}).get('budgeted', 0):,} weighted ({(row or {}).get('total', 0):,} raw)" for name, row in stages]
     return lines
 
 
@@ -125,8 +129,22 @@ def build(path: Path, doc: dict) -> str:
     return "\n".join(say) + "\n"
 
 
-def run(task_id: str | None, cwd: str | None = None) -> Result:
+def run(task_id: str | None, cwd: str | None = None, all_open: bool = False) -> Result:
     res = Result("resume", inputs={"task": task_id or ""})
+    if all_open:
+        rows = [(tid, path, doc) for tid, path, doc in task._iter()
+                if doc.get("current_state") not in workspace.TERMINAL_STATES
+                and doc.get("outcome") not in workspace.TERMINAL_OUTCOMES]
+        if not rows:
+            res.add("TSK-001", BLOCK, "no open tasks")
+            return res.finish()
+        parts = []
+        for tid, path, doc in rows:
+            text = build(path, doc)
+            (path.parent / "HANDOVER.md").write_text(text, encoding="utf-8")
+            parts.append(text)
+        res.add("TSK-009", INFO, f"{len(rows)} open task(s)\n\n" + "\n".join(parts))
+        return res.finish()
     if task_id:
         path, doc, err = task._load(task_id)
     else:

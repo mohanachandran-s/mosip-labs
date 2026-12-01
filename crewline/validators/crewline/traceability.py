@@ -9,6 +9,7 @@
   TRC-008  code task: a user-facing AC (`api: true` or `ui: true`) has no system-level automated test
            (`system_test_ids`: TestRig uniqueIdentifier / UI rig scenario) - SDET builds it if it does not exist   BLOCK
   TRC-009  a system_test_id has no result, or is DEFERRED without an attributed system_tests exception         BLOCK
+  TRC-010  an AC depends_on another task: that task's test_results are read, or the manifest is missing  INFO/BLOCK
   TRC-007  system tests NOT_APPLICABLE and an API-facing AC (`api: true`) has no component test
            (`component_test_ids`: MockMvc / @WebMvcTest / @SpringBootTest at the HTTP boundary) with a PASS result   BLOCK
 
@@ -21,7 +22,7 @@ import json
 from pathlib import Path
 
 from .change_scope import _match
-from .result import BLOCK, WARN, Result
+from .result import BLOCK, INFO, WARN, Result
 
 CODE_TASKS = {"feature", "bug-fix", "database-migration", "dependency-upgrade"}
 NEW_BEHAVIOUR_TASKS = {"feature", "bug-fix", "database-migration"}     # ACs that must be automated end to end
@@ -34,6 +35,22 @@ def run(manifest_path: str) -> Result:
     task_type = doc.get("task_type") or "test-automation"
     approved = doc.get("scope", {}).get("approved_paths", [])
     results = {k.lower(): v for k, v in doc.get("test_results", {}).items()}
+    for ac in acs:
+        dep = ac.get("depends_on") or {}
+        if not isinstance(dep, dict) or not dep.get("task"):
+            continue
+        other = Path(manifest_path).resolve().parent.parent / str(dep["task"]) / "task-manifest.json"
+        if not other.is_file():
+            res.add("TRC-010", BLOCK, f"{ac.get('id', '?')}: depends_on task {dep['task']} has no manifest",
+                    remediation="record the other task id next to this one, or drop depends_on")
+            continue
+        try:
+            borrowed = json.loads(other.read_text(encoding="utf-8")).get("test_results") or {}
+        except (OSError, ValueError):
+            borrowed = {}
+        for key, value in borrowed.items():
+            results.setdefault(str(key).lower(), value)
+        res.add("TRC-010", INFO, f"{ac.get('id', '?')}: test results also read from task {dep['task']}")
     deferred_ok = any(e.get("gate") == "system_tests" and all(e.get(k) for k in ("approver", "reason", "scope", "timestamp"))
                       for e in doc.get("exceptions", []))
     system_na = deferred_ok or any(g.get("gate") == "system_tests" and g.get("status") == "NOT_APPLICABLE"

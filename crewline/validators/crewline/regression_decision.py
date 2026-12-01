@@ -91,6 +91,7 @@ def run(manifest_path: str, mode: str, approver: str | None, reason: str | None,
                "approver_type": "human", "reason": reason, "scope": scope, "timestamp": _now()}
         rec["follow_up" if follow_up else "no_follow_up"] = follow_up or reason
         doc.setdefault("exceptions", []).append(rec)
+        records._stamp(doc, "full_regression", "WAIVED", f"WAIVED ({kind}) by {approver}")
         Path(manifest_path).write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         res.inputs["kind"] = kind
         res.summary = f"full_regression waived ({kind}) by {approver}"

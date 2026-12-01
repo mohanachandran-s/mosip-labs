@@ -11,6 +11,11 @@
   GRD-009  `gh pr create` / `gh pr edit --title|--body` whose title does not start with the task's tracker key
            (`<KEY>: summary`) or whose body does not link the ticket (URL or key)
   GRD-010  git commit whose message carries a `Co-authored-by:` trailer (DCO-003 checks the commits themselves)
+  GRD-011  after a shell call, git status shows a path outside scope.approved_paths
+  GRD-012  after a shell call, git status shows a sensitive path
+  GRD-013  the task manifest checksum does not match the file
+  GRD-014  packet submit from the orchestrator (only a specialist subagent may submit its packet)
+  GRD-015  a specialist packet written by anything other than the subagent
 
 The Cursor / Claude adapter runs this from a platform hook so the model cannot skip
 `crewline manifest` and still commit. Exit 0 PASS, 1 FAIL, 2 NOT_RUN.
@@ -48,6 +53,10 @@ DENY_RULE = {
     "deny_prod": ("GRD-002", "production deploy is disabled in this version"),
     "deny_dump": ("GRD-007", "do not cat/type a log or report: use `crewline clip --file <log>`"),
     "deny_raw_suite": ("GRD-007", "run builds/tests through `crewline run --repo <dir> --out <record> -- <command>`"),
+    "deny_os": ("GRD-002", "OS-level changes (subst, setx, mklink, net use, ExecutionPolicy Bypass) need the user to run them"),
+    "deny_rm": ("GRD-002", "rm -rf of a tracked tree is refused: use git rm -r and show git clean -n to the user"),
+    "deny_exclude": ("GRD-004", "editing .gitignore, .git/info/exclude or .git/config changes what evidence and scans see"),
+    "deny_manifest": ("GRD-004", "task-manifest.json is written only by crewline commands, not by a shell redirect or script"),
 }
 
 READ_MAX_BYTES = 131072
@@ -115,12 +124,60 @@ def _code_only(text: str) -> str:
     return QUOTED.sub("''", HEREDOC.sub(lambda m: "<<" + m.group(2), text))
 
 
+def _segments(command: str) -> list[str]:
+    """Split on `;`, `&&` and `||` outside quotes. A deny in one part must not come from another part."""
+    parts, buf, quote = [], [], None
+    i, s = 0, command
+    while i < len(s):
+        c = s[i]
+        if quote:
+            buf.append(c)
+            if c == quote:
+                quote = None
+            i += 1
+            continue
+        if c in "\"'":
+            quote = c
+            buf.append(c)
+            i += 1
+            continue
+        if s.startswith("&&", i) or s.startswith("||", i):
+            parts.append("".join(buf))
+            buf, i = [], i + 2
+            continue
+        if c == ";":
+            parts.append("".join(buf))
+            buf, i = [], i + 1
+            continue
+        buf.append(c)
+        i += 1
+    parts.append("".join(buf))
+    return [p.strip() for p in parts if p.strip()]
+
+
 def classify_shell(command: str) -> str:
     """Map a shell command to a guard action: deny_*, commit, push, pr, other."""
     text = (command or "").strip()
     if not text:
         return "other"
+    parts = _segments(text)
+    if len(parts) > 1:
+        rank = ("deny_hooks", "deny_force", "deny_destructive", "deny_delete", "deny_stash", "deny_merge",
+                "deny_prod", "deny_os", "deny_rm", "deny_exclude", "deny_manifest", "deny_dump", "deny_raw_suite",
+                "commit", "push", "pr", "pr_edit", "other")
+        found = {_classify_one(part) for part in parts}
+        return next(name for name in rank if name in found)
+    return _classify_one(text)
+
+
+def _classify_one(text: str) -> str:
+    raw = text.lower()
+    if "task-manifest.json" in raw and re.search(
+            r"(open\s*\(|>>|(^|[\s;])>|tee\b|sed\s+-[a-z]*i|set-content|add-content|out-file)", raw):
+        return "deny_manifest"
     low = _code_only(text).lower()
+    if re.search(r"(^|[\s;&|])(python(\.exe)?\s+-m\s+)?crewline(\.py)?\s+(change-scope|test-integrity)\b", low):
+        return "other"
     if re.search(r"(^|\s)--no-verify(\s|$)", low):
         return "deny_hooks"
     if not _crewline_wrapped(low):
@@ -143,6 +200,14 @@ def classify_shell(command: str) -> str:
         return "deny_merge"
     if re.search(r"\b(helm|kubectl)\b", low) and re.search(r"\b(prod|production|live)\b", low):
         return "deny_prod"
+    if re.search(r"\b(subst|setx|mklink|net)\b", low) or ("executionpolicy" in low and "bypass" in low):
+        return "deny_os"
+    if (re.search(r"(^|[\s;&|])rm(\.exe)?\s+", low) and re.search(r"-[a-z]*r", low) and re.search(r"-[a-z]*f|--force\b", low)) \
+            or (re.search(r"\bremove-item\b", low) and "recurse" in low and "force" in low):
+        return "deny_rm"
+    if re.search(r"(\.git/info/exclude|\.git/config|(^|[\s/])\.gitignore)\b", low) and re.search(
+            r"(>>|>|tee\b|sed\s+-[a-z]*i|set-content|add-content|out-file)", low):
+        return "deny_exclude"
     if git and re.search(r"\bcommit\b", low):
         return "commit"
     if git and re.search(r"\bpush\b", low):
@@ -229,13 +294,33 @@ def _check_shell(command: str, manifest_path: str | None = None) -> Result:
         rule, msg = DENY_RULE[action]
         res.add(rule, BLOCK, msg, evidence=command)
         return res.finish()
+    if re.search(r"\bpacket\s+submit\b", command) and os.environ.get("CREWLINE_SUBAGENT") != "1":
+        res.add("GRD-014", BLOCK, "packet submit is only allowed from a specialist subagent (CREWLINE_SUBAGENT=1)",
+                evidence=command, remediation="the specialist runs `crewline packet submit`; the orchestrator prefetches packets/refs")
+        return res.finish()
+    if re.search(r"\bsed\b", command) and re.search(r"(?i)(src/|[/\\]test[/\\]|test/)", command) \
+            and os.environ.get("CREWLINE_SUBAGENT") != "1":
+        res.add("GRD-016", BLOCK, "the orchestrator does not edit src or tests with sed; a developer records code_refs "
+                "and a later review covers the diff", evidence=command)
+        return res.finish()
+    if re.search(r"\bgh\s+issue\s+(create|comment)\b", command):
+        doc = _need_task(res, manifest_path, "tracker write")
+        if doc is None:
+            return res.finish()
+        need = "tracker_comment" if re.search(r"\bcomment\b", command) else "create_tracker_item"
+        if not any(a.get("action") == need for a in doc.get("approvals") or []):
+            res.add("GRD-017", BLOCK, f"record approval {need} before this tracker write",
+                    evidence=command, remediation="crewline tracker preview, then crewline approval add --for " + need)
+            return res.finish()
     if action == "other":
         return res.finish()
     if action == "commit" and not has_signoff(command):
-        res.add("GRD-005", BLOCK, "git commit must be signed off (`git commit -s`)", evidence=command)
+        res.add("GRD-005", BLOCK, "git commit must be signed off (`git commit -s`): DCO checks the human author, "
+                "and the harness Co-authored-by reminder is not a sign-off", evidence=command)
         return res.finish()
     if action == "commit" and re.search(r"co-authored-by:", command, re.I):
-        res.add("GRD-010", BLOCK, "a Crewline commit must not carry a Co-authored-by trailer", evidence=command)
+        res.add("GRD-010", BLOCK, "a Crewline commit must not carry a Co-authored-by trailer: DCO attributes the commit "
+                "to the human author, so the harness attribution trailer is refused", evidence=command)
         return res.finish()
     if action == "pr_edit" and not manifest_path:
         return res.finish()                  # renaming a PR outside a task is not a shipping action
@@ -345,8 +430,54 @@ def check_write(path: str, manifest_path: str | None = None, cwd: str | None = N
     return _name_task(_check_write(path, manifest_path, cwd), manifest_path)
 
 
+def _specialist_packet(path: str) -> bool:
+    text = path.replace("\\", "/")
+    if "/packets/refs/" in text or "/packets/decisions/" in text:
+        return False
+    name = text.rsplit("/", 1)[-1]
+    return "/packets/" in text and name.endswith(".md") and name[:-3].replace("-", "_").isupper()
+
+
+def post_shell(manifest_path: str, cwd: str | None = None) -> Result:
+    """After a shell call, new git changes must still sit inside scope, and the manifest checksum must hold."""
+    from .change_scope import SENSITIVE, _match
+    from .manifest import manifest_tampered
+    res = Result("guard-post", inputs={"manifest": manifest_path})
+    bad = manifest_tampered(manifest_path)
+    if bad:
+        res.add("GRD-013", BLOCK, bad)
+    try:
+        doc = _load(manifest_path)
+    except (OSError, json.JSONDecodeError) as e:
+        res.add("GRD-001", BLOCK, f"cannot read task manifest: {e}")
+        return res.finish()
+    approved = (doc.get("scope") or {}).get("approved_paths") or []
+    for entry in (doc.get("scope") or {}).get("repositories") or []:
+        repo = entry.get("path") or ""
+        if not repo or not Path(repo).is_dir():
+            continue
+        try:
+            out = subprocess.run(["git", "-C", repo, "status", "--porcelain"], capture_output=True, text=True,
+                                 encoding="utf-8", timeout=15)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        for line in out.stdout.splitlines():
+            path = line[3:].split(" -> ")[-1].strip().replace("\\", "/") if len(line) > 3 else ""
+            if not path:
+                continue
+            if any(_match(path, s) for s in SENSITIVE):
+                res.add("GRD-012", BLOCK, f"shell change touches sensitive path {path}", path=path)
+            elif approved and not any(_match(path, p) for p in approved):
+                res.add("GRD-011", BLOCK, f"shell change {path} is outside scope.approved_paths", path=path)
+    return res.finish()
+
+
 def _check_write(path: str, manifest_path: str | None = None, cwd: str | None = None) -> Result:
     res = Result("guard", inputs={"path": path, "manifest": manifest_path or ""})
+    if _specialist_packet(path) and os.environ.get("CREWLINE_SUBAGENT") != "1":
+        res.add("GRD-015", BLOCK, f"{path} is a specialist packet: the subagent submits it, the orchestrator does not write it",
+                path=path, remediation="CREWLINE_SUBAGENT=1 crewline packet submit")
+        return res.finish()
     rel = _rel_repo_path(path, cwd)
     if rel == "" or _scratch(path, cwd) or _outside_repos(path, cwd):
         return res.finish()

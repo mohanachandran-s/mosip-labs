@@ -60,9 +60,25 @@ def _require_packet(manifest_path: str, need: str, doc: dict, res: Result, *, wh
     except OSError as e:
         res.add("PKT-001", BLOCK, f"cannot read packets/{need}.md: {e}", path=str(path))
         return
+    recorded = ((doc.get("packets") or {}).get(need) or {}).get("sha256")
+    if recorded:
+        import hashlib
+        body = text.split("\n## Orchestrator notes", 1)[0]
+        if hashlib.sha256(body.encode("utf-8")).hexdigest() != recorded:
+            res.add("PKT-006", BLOCK, f"packets/{need}.md changed after hand-back", path=str(path),
+                    remediation="put later edits under ## Orchestrator notes, or submit the packet again")
     cap = load_budget(doc).get("packet_max_chars", 20000)
-    if len(text) > cap:
-        res.add("PKT-001", BLOCK, f"packets/{need}.md is {len(text)} chars (max {cap})", path=str(path))
+    extra = 0
+    for sib in path.parent.glob(f"{need}-*.md"):
+        if "decisions" in sib.parts:
+            continue
+        try:
+            extra += len(sib.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+    total = len(text) + extra
+    if total > cap:
+        res.add("PKT-001", BLOCK, f"packets/{need}.md and {need}-*.md are {total} chars (max {cap})", path=str(path))
     if DUMP_RX.search(text) or (len(text) > 8000 and "principles.md" in text):
         res.add("PKT-002", BLOCK, f"packets/{need}.md looks like a core/report dump", path=str(path))
 
@@ -243,8 +259,56 @@ def require_threat_review(manifest_path: str, doc: dict, res: Result, to_state: 
                 path=str(path), remediation="delegate the threat review (agents/security/security-engineer.md); limits it finds become ACs")
 
 
+def _open_questions(manifest_path: str, doc: dict, res: Result) -> None:
+    """Each bullet under `## Open questions` needs a decision whose key or value quotes it."""
+    path = packet_path(manifest_path, "IMPACT_ANALYSIS")
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8", errors="replace")
+    section = re.search(r"(?m)^## Open questions\s*\n(.*?)(?=^## |\Z)", text, re.S)
+    if not section:
+        return
+    questions = [ln.strip()[2:].strip() for ln in section.group(1).splitlines()
+                 if ln.strip().startswith(("- ", "* "))]
+    recorded = " ".join(f"{d.get('key', '')} {d.get('value', '')}" for d in doc.get("decisions") or []).lower()
+    missing = [q for q in questions if q.lower() not in recorded]
+    if missing:
+        res.add("PKT-007", BLOCK, f"{len(missing)} open question(s) have no decision, first: {missing[0][:120]}",
+                path=str(path), remediation="crewline decision add --key <question> --value <answer> --by <person>")
+
+
+def _baseline_unit(manifest_path: str, doc: dict, res: Result) -> None:
+    path = Path(manifest_path).resolve().parent / "evidence" / "baseline-unit.json"
+    if not path.is_file():
+        res.add("BLN-001", BLOCK, "refactor needs evidence/baseline-unit.json recorded on the base commit",
+                remediation="crewline run --role baseline --kind unit --out <task>/evidence/baseline-unit.json -- <unit tests>")
+        return
+    try:
+        rec = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        res.add("BLN-001", BLOCK, f"cannot read baseline-unit.json: {e}")
+        return
+    if rec.get("exit_code") not in (0, "0"):
+        res.add("BLN-001", BLOCK, "baseline-unit.json did not pass")
+    bases = []
+    scope = doc.get("scope") or {}
+    if scope.get("base_commit"):
+        bases.append(scope["base_commit"])
+    for entry in scope.get("repositories") or []:
+        for key in ("baseline_commit", "base_commit"):
+            if entry.get(key):
+                bases.append(entry[key])
+    commit = rec.get("commit") or ""
+    if bases and commit and commit not in bases:
+        res.add("BLN-001", BLOCK, f"baseline-unit.json commit {commit[:12]} is not the base commit")
+
+
 def enforce(manifest_path: str, to_state: str, doc: dict, res: Result) -> None:
     src = doc.get("current_state")
+    if src == "IMPACT_ANALYSIS":
+        _open_questions(manifest_path, doc, res)
+    if to_state == "IMPLEMENTATION" and (doc.get("task_type") or "") == "refactor":
+        _baseline_unit(manifest_path, doc, res)
     if src == "DESIGN":
         _require_packet(manifest_path, "DESIGN", doc, res, why="leaving DESIGN")
     if src in SPECIALIST_STATES:
@@ -270,3 +334,60 @@ def enforce(manifest_path: str, to_state: str, doc: dict, res: Result) -> None:
             res.add("PKT-003", BLOCK, "SYSTEM_TEST_EXECUTION needs reviews.reviewers for both reviews (different context ids)")
         elif a.lower() == b.lower():
             res.add("PKT-003", BLOCK, "fresh-context reviewer context_id matches review 1 (MAN-011 / new chat)")
+
+
+def build_fresh(manifest_path: str) -> Result:
+    """Write the fresh-review packet from the finding ids and a diff stat, without resolution prose."""
+    res = Result("fresh-review", inputs={"manifest": manifest_path})
+    doc = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    rows = ((doc.get("reviews") or {}).get("findings") or {}).get("implementation_review") or []
+    lines = ["# Fresh context review", "", "Findings:"]
+    for row in rows:
+        text = " ".join(str(row.get("text") or row.get("id") or "").split())
+        if re.search(r"(?i)\bresol", text):
+            text = str(row.get("id") or "")
+        lines.append(f"- {row.get('id', '?')}: {text}")
+    if not rows:
+        lines.append("- (no implementation_review findings recorded)")
+    lines += ["", "Diff stat:"]
+    for entry in (doc.get("scope") or {}).get("repositories") or []:
+        path = entry.get("path") or ""
+        base = (doc.get("scope") or {}).get("base_commit") or entry.get("baseline_commit") or ""
+        if not path or not base:
+            continue
+        try:
+            from .gitio import git
+            lines.append(git(path, "diff", "--stat", base).strip() or "(empty)")
+        except (RuntimeError, OSError) as e:
+            lines.append(str(e))
+    dest = packet_path(manifest_path, "FRESH_CONTEXT_REVIEW")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    res.add("PKT-008", INFO, f"wrote {dest.name} without resolution prose")
+    return res.finish()
+
+
+def prefetch(manifest_path: str, urls: list[str]) -> Result:
+    """Save reference pages under packets/refs so a read-only design specialist does not infer them."""
+    import urllib.error
+    import urllib.request
+    res = Result("refs", inputs={"manifest": manifest_path, "urls": urls})
+    dest = Path(manifest_path).resolve().parent / "packets" / "refs"
+    dest.mkdir(parents=True, exist_ok=True)
+    if not urls:
+        res.add("REF-001", BLOCK, "pass --url https://...")
+        return res.finish()
+    for url in urls:
+        if not url.startswith("https://"):
+            res.add("REF-001", BLOCK, f"refusing non-https ref {url}")
+            continue
+        name = re.sub(r"[^A-Za-z0-9._-]+", "_", url)[:120]
+        try:
+            with urllib.request.urlopen(url, timeout=20) as handle:
+                data = handle.read(1_000_000)
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            res.add("REF-002", WARN, f"{url}: {e}")
+            continue
+        (dest / name).write_bytes(data)
+        res.add("REF-003", INFO, f"wrote packets/refs/{name}")
+    return res.finish()

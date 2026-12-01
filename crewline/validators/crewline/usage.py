@@ -33,6 +33,10 @@ was written after started_at. `CLAUDE_CONFIG_DIR` overrides ~/.claude.
   USE-011  one subagent's total exceeds per_subagent (split its batch; brief from the facts packet)  BLOCK
   USE-012  a call's context exceeded context_warn (orchestrator: /compact or resume in a new session;
            subagent: smaller batch, do not keep SendMessage-ing it)                                  WARN
+  USE-013  a transition's recorded peak context is over context_warn: compact before the next stage  WARN
+  USE-014  hook refuses SendMessage/Agent to a subagent over per_subagent or context_warn             BLOCK
+  USE-015  task wall clock exceeds wall_min                                                           BLOCK
+  USE-016  wall clock is past 80% of the plan session (5h) or the week's task time                    WARN
 
 Exceeding a budget is WAITING_FOR_USER: continue (attributed exception on token_budget), split the task, or abort.
 """
@@ -101,8 +105,9 @@ def calls(transcripts: list[str]) -> list[dict]:
                 if not u or not d.get("timestamp"):
                     continue
                 key = msg.get("id") or f"{f.name}:{d.get('uuid')}"
+                session = f.parent.parent.name if f.parent.name == "subagents" else f.stem
                 seen[key] = {"at": _ts(d["timestamp"]), "model": msg.get("model", ""), "subagent": f.parent.name == "subagents",
-                             "source": f.stem if f.parent.name == "subagents" else "main",
+                             "source": f.stem if f.parent.name == "subagents" else "main", "session": session,
                              "input": u.get("input_tokens", 0) or 0, "cache_write": u.get("cache_creation_input_tokens", 0) or 0,
                              "cache_read": u.get("cache_read_input_tokens", 0) or 0, "output": u.get("output_tokens", 0) or 0}
     return sorted(seen.values(), key=lambda c: c["at"])
@@ -137,8 +142,18 @@ def discover(manifest_path: str, started_at: str) -> list[str]:
     return sorted(out)
 
 
+def _tier(raw: dict, doc: dict) -> dict:
+    """Task type, then risk tier, then the manifest's own budget. Higher layers replace named caps."""
+    merged = dict(raw)
+    for table, key in (("by_task_type", doc.get("task_type") or ""), ("by_risk", doc.get("risk_tier") or "")):
+        extra = (raw.get(table) or {}).get(key) or {}
+        if isinstance(extra, dict):
+            merged.update(extra)
+    return merged
+
+
 def load_budget(doc: dict) -> dict:
-    raw = yaml.safe_load(BUDGET_FILE.read_text(encoding="utf-8"))
+    raw = _tier(yaml.safe_load(BUDGET_FILE.read_text(encoding="utf-8")), doc)
     over = (doc.get("usage") or {}).get("budget") or {}
     hot = dict(raw.get("hot_states") or {})
     if over.get("hot_states"):
@@ -153,6 +168,9 @@ def load_budget(doc: dict) -> dict:
         "packet_max_chars": int(over.get("packet_max_chars", raw.get("packet_max_chars", 20000))),
         "per_subagent": int(over.get("per_subagent", raw.get("per_subagent", 1500000))),
         "context_warn": int(over.get("context_warn", raw.get("context_warn", 150000))),
+        "wall_min": int(over.get("wall_min", raw.get("wall_min", 0)) or 0),
+        "plan_session_min": int(over.get("plan_session_min", raw.get("plan_session_min", 300))),
+        "plan_weekly_min": int(over.get("plan_weekly_min", raw.get("plan_weekly_min", 2400))),
         "metric": str(over.get("metric", raw.get("metric", "total"))),
         "cache_read_weight": float(over.get("cache_read_weight", raw.get("cache_read_weight", 0.1))),
     }
@@ -223,8 +241,11 @@ def report(manifest_path: str, transcripts: list[str], out: str | None = None) -
 
     budget = load_budget(doc)
     metric, weight = budget["metric"], budget["cache_read_weight"]
-    overall, by_stage, by_step, by_agent, peak = _bucket(), {}, {}, {}, {}
+    overall, by_stage, by_step, by_agent, peak, session_peak = _bucket(), {}, {}, {}, {}, {}
+    seen_models: set[str] = set()
     for c in calls(transcripts):
+        if c.get("model"):
+            seen_models.add(str(c["model"]))
         if not start <= c["at"] <= end:
             continue
         stage = stage_name[bisect.bisect_right(stage_at, c["at"]) - 1]
@@ -236,6 +257,8 @@ def report(manifest_path: str, transcripts: list[str], out: str | None = None) -
             _add(b, c, weight, metric, waiting)
         ctx = c["input"] + c["cache_write"] + c["cache_read"]
         peak[c["source"]] = max(peak.get(c["source"], 0), ctx)
+        session_key = (c["source"], c.get("session") or "")
+        session_peak[session_key] = max(session_peak.get(session_key, 0), ctx)
     for src, b in by_agent.items():
         b["peak_context"] = peak.get(src, 0)
     if not overall["calls"]:
@@ -253,10 +276,15 @@ def report(manifest_path: str, transcripts: list[str], out: str | None = None) -
             if src != "main" and b["budgeted"] > budget["per_subagent"]:
                 res.add("USE-011", BLOCK, f"subagent {src}: {b['budgeted']:,} {metric} exceeds per_subagent {budget['per_subagent']:,} "
                         "(split its batch; brief it from packets/FACTS.md, not the source tree)")
-            if b["peak_context"] > budget["context_warn"]:
+            if src == "main":
+                peaks = [(sid, n) for (who, sid), n in session_peak.items() if who == "main" and n > budget["context_warn"]]
+            else:
+                peaks = [("", b["peak_context"])] if b["peak_context"] > budget["context_warn"] else []
+            for sid, reached in peaks:
                 fix = ("/compact or resume in a new session (crewline task resume)" if src == "main"
                        else "smaller batch; start a fresh subagent with a packet instead of SendMessage")
-                res.add("USE-012", WARN, f"{src}: context reached {b['peak_context']:,} "
+                which = f"main session {sid}" if src == "main" else src
+                res.add("USE-012", WARN, f"{which}: context reached {reached:,} "
                         f"(context_warn {budget['context_warn']:,}); every call re-reads it: {fix}")
         if overall["budgeted"] > budget["per_task"]:
             res.add("USE-003", BLOCK, f"task {metric} {overall['budgeted']:,} exceeds budget {budget['per_task']:,} "
@@ -270,6 +298,9 @@ def report(manifest_path: str, transcripts: list[str], out: str | None = None) -
                         "(do not re-read core, do not poll, do not paste reports)")
             elif b["budgeted"] > cap * budget["warn_ratio"]:
                 res.add("USE-005", WARN, f"{stage}: {b['budgeted']:,} {metric} is past {budget['warn_ratio']:.0%} of budget {cap:,}")
+    if seen_models:
+        res.add("USE-018", INFO, "models this window: " + ", ".join(sorted(seen_models)))
+    _wall(doc, budget, res, manifest_path)
     hist = doc.get("state_history") or []
     marks = doc.get("usage_marks") or []
     if hist and not marks:
@@ -297,6 +328,107 @@ def report(manifest_path: str, transcripts: list[str], out: str | None = None) -
     for stage, b in by_stage.items():
         res.add("USE-STAGE", INFO, f"{stage}: {b['calls']} calls, fresh {b['fresh']:,}, total {b['total']:,}")
     return res.finish()
+
+
+def _minutes_since(stamp: str) -> float:
+    try:
+        then = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return 0.0
+    return (datetime.now(timezone.utc) - then).total_seconds() / 60
+
+
+def _week_minutes(manifest_path: str) -> float:
+    root = Path(manifest_path).resolve().parent.parent
+    total = 0.0
+    if not root.is_dir():
+        return 0.0
+    for manifest in root.glob("*/task-manifest.json"):
+        try:
+            started = json.loads(manifest.read_text(encoding="utf-8")).get("started_at") or ""
+        except (OSError, ValueError):
+            continue
+        mins = _minutes_since(started)
+        if 0 < mins < 7 * 24 * 60:
+            total += mins
+    return total
+
+
+def _wall(doc: dict, budget: dict, res: Result, manifest_path: str) -> None:
+    mins = _minutes_since(doc.get("started_at") or "")
+    wall = budget.get("wall_min") or 0
+    if wall and wall < mins <= wall * 4:
+        res.add("USE-015", BLOCK, f"task wall clock {mins:.0f} min exceeds wall_min {wall}")
+    session, weekly = budget.get("plan_session_min") or 0, budget.get("plan_weekly_min") or 0
+    if session and 0.8 * session < mins <= session:
+        res.add("USE-016", WARN, f"task wall clock {mins:.0f} min is past 80% of the plan's {session} min session; "
+                "compact or stop before the 5-hour limit")
+    week = _week_minutes(manifest_path)
+    if weekly and week > 0.8 * weekly:
+        res.add("USE-016", WARN, f"tasks this week have {week:.0f} min of wall clock, past 80% of {weekly} min")
+
+
+def compact_hint(manifest_path: str) -> str:
+    """USE-013: the last usage report's peak context is over context_warn."""
+    path = Path(manifest_path).with_name("usage.json")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    budget = data.get("budget") or {}
+    cap = int(budget.get("context_warn") or 0)
+    peak = 0
+    for row in (data.get("by_agent") or {}).values():
+        peak = max(peak, int(row.get("peak_context") or 0))
+    if cap and peak > cap:
+        return f"USE-013 compact now: peak context {peak:,} exceeds context_warn {cap:,}"
+    return ""
+
+
+def hook_check(manifest_path: str, tool: str = "", event: str = "") -> Result:
+    """SubagentStop, Agent/SendMessage, and every Nth hook call. SendMessage over cap is refused."""
+    res = Result("usage-hook", inputs={"manifest": manifest_path, "tool": tool, "event": event})
+    watched = tool in ("SendMessage", "Agent") or event in ("SubagentStop", "PostToolUse")
+    if not watched and not _tick(manifest_path):
+        return res.finish()
+    data_path = Path(manifest_path).with_name("usage.json")
+    if not data_path.is_file():
+        try:
+            report(manifest_path, [])
+        except (OSError, ValueError):
+            return res.finish()
+    try:
+        data = json.loads(data_path.read_text(encoding="utf-8"))
+        doc = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return res.finish()
+    budget = data.get("budget") or load_budget(doc)
+    if tool in ("SendMessage", "Agent") or event == "SubagentStop":
+        cap, ctx = int(budget.get("per_subagent") or 0), int(budget.get("context_warn") or 0)
+        for name, row in (data.get("by_agent") or {}).items():
+            if name == "main":
+                continue
+            spent, peak = int(row.get("budgeted") or 0), int(row.get("peak_context") or 0)
+            if (cap and spent > cap) or (ctx and peak > ctx):
+                res.add("USE-014", BLOCK, f"refuse {tool or event} for {name}: {spent:,} weighted, context {peak:,} "
+                        f"(per_subagent {cap:,}, context_warn {ctx:,}); hand back a progress packet",
+                        remediation="start a fresh subagent with the packet; do not SendMessage this one")
+    _wall(doc, budget, res, manifest_path)
+    return res.finish()
+
+
+def _tick(manifest_path: str) -> bool:
+    every = int(os.environ.get("CREWLINE_USAGE_EVERY", "10") or "10")
+    counter = Path(manifest_path).with_name(".usage-hook-count")
+    try:
+        n = int(counter.read_text(encoding="utf-8") or "0") + 1
+    except (OSError, ValueError):
+        n = 1
+    try:
+        counter.write_text(str(n), encoding="utf-8")
+    except OSError:
+        return False
+    return every > 0 and n % every == 0
 
 
 def to_markdown(data: dict) -> str:

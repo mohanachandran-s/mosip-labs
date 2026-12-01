@@ -21,6 +21,7 @@
   TSK-010  worktree: create the task worktree and enable the plugin in it; context is found, not copied (ADR-0009)
   TSK-011  new: a --repo is not a git checkout, or no clone at all (the task would land in the plugin cache)   BLOCK
   TSK-012  close: record final_report_ref (--report), remove clean task worktrees, apply FINAL_REPORT -> DONE
+  TSK-013  activate: another open task shares this checkout and it has uncommitted changes                  BLOCK
 
 Workspace: CREWLINE_TASKS=<dir>, else `new --repo <clone>`, else <clone>/.crewline-work/tasks/ in a repository with .crewline/, else <core>/tasks/
 (see workspace.py).
@@ -43,6 +44,7 @@ ID_RX = re.compile(r"^[A-Za-z0-9._-]+$")
 KNOWN_TYPES = (
     "feature", "bug-fix", "refactor", "dependency-upgrade", "database-migration",
     "incident", "release", "test-automation", "module-onboarding", "documentation",
+    "dev-tooling", "bug-fix-fast", "service-consolidation",
 )
 
 
@@ -230,6 +232,13 @@ def _exclude(clone: Path, patterns: list[str]) -> None:
         info.write_text("\n".join(have + missing) + "\n", encoding="utf-8")
 
 
+def _in_place(doc: dict) -> bool:
+    if (doc.get("workspace") or {}).get("checkout_mode") == "in_place":
+        return True
+    return any(a.get("action") == "worktree_exception" and all(a.get(k) for k in manifest.APPROVAL_FIELDS)
+               for a in doc.get("approvals") or [])
+
+
 def _worktree(task_id: str | None, base: str | None, branch: str | None, res: Result) -> Result:
     if not task_id:
         res.add("TSK-001", BLOCK, "pass --id")
@@ -240,6 +249,15 @@ def _worktree(task_id: str | None, base: str | None, branch: str | None, res: Re
         return res.finish()
     wsp = doc.setdefault("workspace", {"checkout_mode": "worktree"})
     clone = Path(wsp.get("clone") or tasks_root().parent.parent)
+    if _in_place(doc):
+        wsp["checkout_mode"] = "in_place"
+        wsp["clone"] = clone.as_posix()
+        ctx = workspace.context_dir(clone, doc)
+        if ctx:
+            _enable_plugin(clone, ctx)
+        path.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        res.add("TSK-010", INFO, f"work in place at {clone.as_posix()}; no worktree is created")
+        return res.finish()
     tree = clone / ".crewline-work" / "worktrees" / task_id
     if not tree.is_dir():
         if not base or not branch:
@@ -302,6 +320,9 @@ def _close(task_id: str | None, report: str | None, res: Result) -> Result:
         tree = Path(w.get("path") or "")
         if w.get("removed_at") or not w.get("path"):
             continue
+        if wsp.get("checkout_mode") == "in_place" or (clone.exists() and tree.exists() and tree.resolve() == clone.resolve()):
+            res.add("TSK-012", INFO, f"work in place: {tree.as_posix()} is kept")
+            continue
         if tree.is_dir():
             dirty = gitio.git(tree, "status", "--porcelain", check=False).strip()
             if dirty:
@@ -334,9 +355,30 @@ def _close(task_id: str | None, report: str | None, res: Result) -> Result:
     return res.finish()
 
 
+def _repo_paths(doc: dict) -> set[str]:
+    return {str(Path(r["path"]).resolve()) for r in (doc.get("scope") or {}).get("repositories") or []
+            if r.get("path") and Path(r["path"]).is_dir()}
+
+
+def _dirty_shared(doc: dict, task_id: str) -> str:
+    """Another open task lists the same checkout, and that checkout has uncommitted changes."""
+    mine = _repo_paths(doc)
+    if not mine:
+        return ""
+    for tid, _path, other in _iter():
+        if tid == task_id or other.get("current_state") in workspace.TERMINAL_STATES or other.get("outcome") in workspace.TERMINAL_OUTCOMES:
+            continue
+        for shared in mine & _repo_paths(other):
+            dirty = gitio.git(Path(shared), "status", "--porcelain", check=False).strip()
+            if dirty:
+                return f"{shared} has uncommitted changes while {tid} is open"
+    return ""
+
+
 def run(action: str, task_id: str | None = None, task_type: str | None = None,
         out: str | None = None, archive: str | None = None, base: str | None = None, branch: str | None = None,
-        repos: list[str] | None = None, report: str | None = None) -> Result:
+        repos: list[str] | None = None, report: str | None = None, tracker_url: str | None = None,
+        inherit: str | None = None, from_jira: str | None = None, no_ticket: str | None = None) -> Result:
     res = Result("task", inputs={"action": action, "root": str(tasks_root())})
     if action == "close":
         return _close(task_id, report, res)
@@ -364,6 +406,10 @@ def run(action: str, task_id: str | None = None, task_type: str | None = None,
             return res.finish()
         if doc.get("current_state") in workspace.TERMINAL_STATES or doc.get("outcome") in workspace.TERMINAL_OUTCOMES:
             res.add("TSK-008", BLOCK, f"{task_id} is closed ({doc.get('current_state')}, {doc.get('outcome')})")
+            return res.finish()
+        shared = _dirty_shared(doc, task_id)
+        if shared:
+            res.add("TSK-013", BLOCK, shared, remediation="commit or stash the other task's changes, or use its worktree")
             return res.finish()
         workspace.active_file().write_text(task_id + "\n", encoding="utf-8")
         res.add("TSK-008", INFO, f"{task_id} is the active task ({workspace.active_file()}); a session inside another "
@@ -410,6 +456,31 @@ def run(action: str, task_id: str | None = None, task_type: str | None = None,
                                             for i, c in enumerate(clones)]
             for c in clones:
                 _exclude(c, [".crewline-work/"])
+        if inherit:
+            _, src, err = _load(inherit)
+            if src is None:
+                res.add("TSK-001", BLOCK, err)
+                return res.finish()
+            keep = {"create_tracker_item", "create_tracker_subtasks", "base_branch", "gate_exception"}
+            doc["approvals"] = [{**a, "inherited_from": inherit} for a in src.get("approvals") or []
+                                if a.get("action") in keep]
+            doc["exceptions"] = [{**e, "inherited_from": inherit} for e in src.get("exceptions") or []]
+            if src.get("tracker"):
+                doc["tracker"] = dict(src["tracker"])
+        if from_jira and no_ticket:
+            res.add("TSK-002", BLOCK, "pass either --from-jira or --no-ticket, not both")
+            return res.finish()
+        from datetime import datetime, timezone
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        if tracker_url:
+            key = tracker_url.rstrip("/").rsplit("/", 1)[-1]
+            doc["tracker"] = {"url": tracker_url, "key": key, "linked_at": stamp}
+        if from_jira:
+            key = from_jira.rstrip("/").rsplit("/", 1)[-1]
+            doc["tracker"] = {"system": "jira", "url": from_jira, "key": key, "linked_at": stamp}
+        if no_ticket:
+            doc["tracker"] = {"waived": {"action": "tracker_waiver", "approver": "user", "approver_type": "human",
+                                         "reason": no_ticket, "scope": "no ticket", "timestamp": stamp}}
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         res.add("TSK-004", INFO, f"created {dest} at INTAKE. Conductor: `python -m crewline start --id {task_id}`. "
@@ -429,9 +500,15 @@ def run(action: str, task_id: str | None = None, task_type: str | None = None,
         pending = [g.get("gate") for g in doc.get("gates") or [] if g.get("status") not in ("PASS", "NOT_APPLICABLE")]
         nxt = _next_state(doc)
         if action == "status":
+            why = ""
+            if doc.get("current_state") == "WAITING_FOR_USER":
+                why = f"; waiting because resume_state is {doc.get('resume_state') or 'unset'}"
+            from . import service
+            live = [f.message for f in service.listing().findings if "alive" in f.message]
+            running = "; running: " + (", ".join(live) if live else "no background services")
             res.add("TSK-004", INFO,
                     f"{task_id}: {doc.get('task_type')} {doc.get('current_state')} {doc.get('outcome')}; "
-                    f"next={nxt or 'none'}; pending_gates={pending or 'none'}; {_budget_note(doc)}")
+                    f"next={nxt or 'none'}; pending_gates={pending or 'none'}; {_budget_note(doc)}{why}{running}")
             return res.finish()
         src = doc.get("current_state")
         if src in ("WAITING_FOR_USER", "S_ESCALATE") and not doc.get("resume_state"):

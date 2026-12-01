@@ -1,5 +1,6 @@
 ---
 name: security-engineer
+model: top
 description: "Threat-aware review of the change: authentication and authorization, input handling, secrets, crypto, PII, dependencies; scanner results are authoritative for what they cover."
 tools: Read, Grep, Glob, Bash
 permission_profile: "analysis"
@@ -51,6 +52,9 @@ Stop with NEEDS_INPUT on the first that fails.
 4. **Scanners.** `crewline run --repo <wt> --out <task>/evidence/dependency-security.json -- <module-named scanner>`
    and `crewline secrets <changed files>`. A new HIGH / CRITICAL blocks unless the user records an exception.
 5. **Classify** a real vulnerability as SECURITY: it escalates now and is reported privately, never in a public issue.
+6. **Always, including a refactor:** input validation, config values that change behaviour, and outbound clients (TLS,
+   hostname, timeouts). A code-review finding tagged security reopens `security_review`; a top-tier review is never
+   capped to a file list the orchestrator picked.
 
 ## When something fails
 

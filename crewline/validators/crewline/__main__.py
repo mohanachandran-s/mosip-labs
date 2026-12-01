@@ -58,6 +58,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -102,6 +103,16 @@ def _latest_manifest() -> str:
     return str(max(found)[1]) if found else ""
 
 
+def _cheatsheet(ap: argparse.ArgumentParser) -> str:
+    lines = []
+    for group in ap._subparsers._group_actions:
+        for name, parser in sorted(group.choices.items()):
+            required = [opt.option_strings[0] for opt in parser._actions
+                        if getattr(opt, "required", False) and opt.option_strings]
+            lines.append(f"{name} " + " ".join(required) if required else name)
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     from . import version as _version
@@ -130,19 +141,26 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--base", required=True); p.add_argument("--approvals")
     p = sub.add_parser("secrets")
     p.add_argument("paths", nargs="+"); p.add_argument("--base-dir", default="."); p.add_argument("--no-gitleaks", action="store_true")
+    p.add_argument("--allowlist", help="task allow-list (path or sha256 per line), beside .crewline/secrets-allow.txt")
     p = sub.add_parser("dco")
     p.add_argument("--repo", required=True); p.add_argument("--range", required=True)
+    p.add_argument("--manifest", help="when set, the dco result is written onto this manifest")
     p = sub.add_parser("coverage")
-    p.add_argument("--commons-dir", required=True); p.add_argument("--module-root", required=True)
+    p.add_argument("--commons-dir", help="compile CoverageCli from this checkout")
+    p.add_argument("--commons-jar", help="run this built jar instead of compiling; its sha256 is recorded")
+    p.add_argument("--module-root", required=True)
     p.add_argument("--module-code", required=True); p.add_argument("--offline", action="store_true")
     p = sub.add_parser("branch")
-    p.add_argument("--repo", required=True); p.add_argument("--upstream", required=True, help="e.g. upstream/develop")
-    p.add_argument("--base", required=True, help="upstream base commit recorded at REPO_READY")
+    p.add_argument("--repo", help="default: scope.repositories[].path on --manifest")
+    p.add_argument("--upstream", help="e.g. upstream/develop; default: the manifest repository's remote and base branch")
+    p.add_argument("--base", help="default: scope.base_commit, else the repository baseline on --manifest")
     p.add_argument("--story", action="append", default=[], help="task key(s): Jira PROJ-1, GitHub #N or owner/repo#N")
     p.add_argument("--manifest", help="read tracker.key + requirements.story_keys"); p.add_argument("--allow", action="append", default=[])
     p.add_argument("--upstream-repo"); p.add_argument("--pr-repo"); p.add_argument("--pr-base")
     p = sub.add_parser("tools"); p.add_argument("--only", action="append", default=[])
     p.add_argument("--task-type", dest="tools_task_type", help="probe only what this task type needs (default: active task's)")
+    p = sub.add_parser("probe", help="probe: run read-only checks; a non-zero exit is a warning")
+    p.add_argument("--command", action="append", default=[], help="repeat for each check")
     p = sub.add_parser("pack")
     p.add_argument("--list", action="store_true", help="list pack ids")
     p.add_argument("--set", dest="set_pack", help="write packs/ACTIVE (committed default is mosip)")
@@ -180,6 +198,43 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--record", help="for --defer: evidence/full-regression*.json with the new breaks")
     p.add_argument("--class", dest="rgd_class", default="APPLICATION", help="for --defer: defect class (not CODE_UNDER_CHANGE)")
     p.add_argument("--follow-up", dest="rgd_follow_up", help="for --waive: ticket that closes what was waived")
+    p = sub.add_parser("compatibility", help="write evidence/compatibility.json from a base ref")
+    p.add_argument("--repo", required=True); p.add_argument("--ref", required=True); p.add_argument("--out", required=True)
+    p.add_argument("--retired", action="append", default=[])
+    p = sub.add_parser("config-merge", help="keys whose effective value changed, each needing a decision")
+    p.add_argument("--old", dest="old_config", action="append", required=True)
+    p.add_argument("--merged", required=True)
+    p.add_argument("--decision", dest="merge_decision", action="append", default=[])
+    p = sub.add_parser("beans", help="compare which bean each injection point resolves to")
+    p.add_argument("--old", dest="old_tree", required=True)
+    p.add_argument("--merged", dest="merged_tree", required=True)
+    p = sub.add_parser("mocks", help="Keycloak mock checklist and a source citation on each mapping")
+    p.add_argument("--repo", required=True)
+    p = sub.add_parser("split", help="flag a request that mixes task types")
+    p.add_argument("--text", dest="split_text")
+    p.add_argument("--file", dest="split_file")
+    p = sub.add_parser("deps", help="deps source: copy a resolved sources jar out of the local Maven repo")
+    p.add_argument("action", choices=["source"])
+    p.add_argument("gav")
+    p.add_argument("--out", required=True)
+    p = sub.add_parser("local-dev", help="scaffold local-dev-setup so the module suite can run locally")
+    p.add_argument("--dest", required=True)
+    p = sub.add_parser("practice", help="generic checks: smoke tags, URL paths, auth status, packaged secrets, actuator exposure")
+    p.add_argument("--repo", required=True)
+    p.add_argument("--manifest", help="decisions in this manifest waive an end-of-life pin")
+    p = sub.add_parser("http-contract", help="advice order and authorizedRoles keys in the test config")
+    p.add_argument("--repo", required=True)
+    p.add_argument("--evidence")
+    p = sub.add_parser("oracle", help="oracle endpoints: mappings from a base ref, not the working tree")
+    p.add_argument("action", choices=["endpoints"])
+    p.add_argument("--repo", required=True)
+    p.add_argument("--ref", required=True)
+    p.add_argument("--out", required=True)
+    p = sub.add_parser("report", help="report check: a capability claim needs a run record")
+    p.add_argument("action", choices=["check"])
+    p.add_argument("--file", dest="report_file", required=True)
+    p = sub.add_parser("show", help="show one run record: exit code and PASS/FAIL lines")
+    p.add_argument("record")
     p = sub.add_parser("run")
     p.add_argument("--repo", required=True); p.add_argument("--out", required=True)
     p.add_argument("--report"); p.add_argument("--cwd")
@@ -190,6 +245,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="stop the run when its log has not grown for this many minutes (a hung build; EVD-005)")
     p.add_argument("--fail-on", dest="fail_on", metavar="REGEX",
                    help="stop as soon as the log matches, e.g. 'HTTP 401|NotAuthorizedException' for a TestRig login")
+    p.add_argument("--role", choices=["baseline", "candidate"], help="baseline: a non-zero exit is INFO, and gates ignore the record")
+    p.add_argument("--kind", choices=["build", "unit", "component", "system", "regression"],
+                   help="which gate this record satisfies when the file name does not say so")
     p = sub.add_parser("service", help="start a background service and wait for its ready URL; health; stop; list")
     p.add_argument("svc_action", choices=["start", "health", "stop", "list"])
     p.add_argument("--name", dest="svc_name"); p.add_argument("--cwd", dest="svc_cwd")
@@ -202,9 +260,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--max-chars", type=int, dest="max_chars")
     p = sub.add_parser("evidence")
     p.add_argument("--record", required=True); p.add_argument("--repo", required=True)
-    p = sub.add_parser("change-scope"); repo_base(p); p.add_argument("--manifest", required=True)
+    p = sub.add_parser("change-scope")
+    p.add_argument("--repo"); p.add_argument("--base")
+    p.add_argument("--manifest", required=True)
     p = sub.add_parser("test-integrity"); repo_base(p)
     p.add_argument("--approvals"); p.add_argument("--strict", action="store_true")
+    p.add_argument("--manifest", dest="ti_manifest", help="when this is a refactor, say that the gate runs strict")
     p = sub.add_parser("migration"); repo_base(p)
     p = sub.add_parser("trace"); p.add_argument("manifest")
     p = sub.add_parser("coding-standards"); repo_base(p); p.add_argument("--manifest", required=True)
@@ -241,23 +302,82 @@ def main(argv: list[str] | None = None) -> int:
                         "keeps the task in <first clone>/.crewline-work/tasks")
     p.add_argument("--out", dest="task_out", help="for export: directory or .zip")
     p.add_argument("--from", dest="task_from", help="for import: directory or .zip")
+    p.add_argument("--tracker-url", dest="tracker_url", help="for new: link this ticket URL on the new manifest")
+    p.add_argument("--from-jira", dest="from_jira", help="for new: Jira issue URL")
+    p.add_argument("--no-ticket", dest="no_ticket", help="for new: reason there is no ticket")
+    p.add_argument("--inherit", dest="inherit_from", help="for new: copy tracker, base-branch and worktree approvals from this task id")
     p = sub.add_parser("status", help="state, repair attempts left, legal moves, open approvals")
     p.add_argument("task_id", nargs="?", help="default: the active task")
     p = sub.add_parser("review", help="review record: write a review result without hand-editing the manifest")
     p.add_argument("action", choices=["record"]); task_arg(p)
-    p.add_argument("--review", required=True, help="implementation_review, fresh_context_review or security_review")
-    p.add_argument("--result", required=True, help="PASS, FINDINGS, WAIVED (security_review: NOT_APPLICABLE)")
+    p.add_argument("--review", required=True,
+                   help="implementation_review, fresh_context_review, security_review, design_readiness, plan_readiness, testcase_readiness")
+    p.add_argument("--result", help="PASS, PASS_CONDITIONAL, FINDINGS, WAIVED (security_review: NOT_APPLICABLE)")
     p.add_argument("--reviewer", help="context id of the reviewer")
+    p.add_argument("--condition", help="with PASS_CONDITIONAL: what still had to be true")
+    p.add_argument("--evidence", dest="review_evidence", help="with PASS_CONDITIONAL: file that shows the condition was met")
+    p.add_argument("--findings", dest="findings_file", help="JSON list of {id, severity, path, status}")
+    p = sub.add_parser("packet", help="packet submit: hash the specialist packet at hand-back")
+    p.add_argument("action", choices=["submit"]); task_arg(p)
+    p.add_argument("--state", dest="packet_state", required=True)
+    p.add_argument("--agent", dest="packet_agent", required=True)
+    p.add_argument("--context-id", dest="packet_context", required=True)
+    p = sub.add_parser("fresh-review", help="write packets/FRESH_CONTEXT_REVIEW.md from findings and the diff, not resolution prose")
+    task_arg(p)
+    p = sub.add_parser("refs", help="refs prefetch: save https pages under packets/refs for read-only specialists")
+    p.add_argument("action", choices=["prefetch", "check"]); task_arg(p)
+    p.add_argument("--url", dest="ref_url", action="append", default=[])
+    p.add_argument("--path", dest="ref_path", action="append", default=[], help="for check: a reference path")
+    p.add_argument("--upstream", help="for check: checkout used when a local path is missing")
     p = sub.add_parser("approval", help="approval add: record what a person decided")
-    p.add_argument("action", choices=["add"]); task_arg(p)
-    p.add_argument("--for", dest="for_action", required=True, help="the action approved, e.g. commit_pr")
-    p.add_argument("--approver", required=True); p.add_argument("--reason", required=True); p.add_argument("--scope", required=True)
+    p.add_argument("action", choices=["add", "remove"]); task_arg(p)
+    p.add_argument("--for", dest="for_action", help="the action approved, e.g. commit_pr")
+    p.add_argument("--rule", help="rule id to record in approvals.yaml, e.g. TIN-005")
+    p.add_argument("--target", help="path or evidence the rule applies to")
+    p.add_argument("--file", dest="approvals_file", help="approvals.yaml to update (default: <task>/approvals.yaml)")
+    p.add_argument("--approver", required=True); p.add_argument("--reason", required=True); p.add_argument("--scope", default="")
     p.add_argument("--exception", action="store_true", help="a gate exception (with --gate)"); p.add_argument("--gate")
     p.add_argument("--follow-up"); p.add_argument("--no-follow-up")
-    p = sub.add_parser("tracker", help="tracker waive: the user declined a ticket (or --subtasks)")
-    p.add_argument("action", choices=["waive"]); task_arg(p)
-    p.add_argument("--approver", required=True); p.add_argument("--reason", required=True)
+    p.add_argument("--human-evidence", help="file quoting the person who answered (required from a subagent)")
+    p.add_argument("--targets", help="comma-separated finding ids the user named")
+    p.add_argument("--gates", help="standing approval: comma-separated gates")
+    p.add_argument("--expires", help="standing approval: ISO timestamp")
+    p = sub.add_parser("tracker", help="tracker link, waive, or preview")
+    p.add_argument("action", choices=["waive", "link", "preview"]); task_arg(p)
+    p.add_argument("--approver"); p.add_argument("--reason")
     p.add_argument("--scope", default="this task"); p.add_argument("--subtasks", action="store_true")
+    p.add_argument("--key"); p.add_argument("--url")
+    p = sub.add_parser("ac", help="ac add or import: record acceptance criteria")
+    p.add_argument("action", choices=["add", "import"]); task_arg(p)
+    p.add_argument("--ac", dest="ac_id", help="criterion id, e.g. AC-1"); p.add_argument("--text", dest="ac_text")
+    p.add_argument("--file", dest="ac_file", help="for import: a packet with AC-N: text lines")
+    p.add_argument("--api", action="store_true"); p.add_argument("--nfr", action="store_true")
+    p = sub.add_parser("paths", help="paths set: approved paths; paths base: the commit gates diff against")
+    p.add_argument("action", choices=["set", "base"]); task_arg(p)
+    p.add_argument("--path", dest="scope_path", action="append", default=[])
+    p.add_argument("--commit", dest="base_commit")
+    p = sub.add_parser("decision", help="decision add or reopen: a user decision that must survive compaction")
+    p.add_argument("action", choices=["add", "reopen"]); task_arg(p)
+    p.add_argument("--key", dest="decision_key", required=True); p.add_argument("--value", dest="decision_value", required=True)
+    p.add_argument("--by", dest="decision_by", required=True); p.add_argument("--source", dest="decision_source", default="user")
+    p = sub.add_parser("batch", help="batch record: one implementation batch and the containers it started")
+    p.add_argument("action", choices=["record"]); task_arg(p)
+    p.add_argument("--batch", dest="batch_id", required=True, help="batch id, e.g. b1")
+    p.add_argument("--status", dest="batch_status", required=True, choices=["running", "done", "stopped"])
+    p.add_argument("--file", dest="batch_file", action="append", default=[])
+    p.add_argument("--container", dest="batch_container", action="append", default=[])
+    p.add_argument("--evidence", dest="batch_evidence", default="")
+    p = sub.add_parser("impl", help="impl record: implementation.robustness")
+    p.add_argument("action", choices=["record"]); task_arg(p)
+    p.add_argument("--reuse", required=True, help="file:line of the exception handler or error constant reused")
+    p.add_argument("--notes", required=True, help="why this is not an extra round-trip or N+1")
+    p = sub.add_parser("input-readiness", help="input-readiness: stamp the gate when the tracker is linked or waived")
+    task_arg(p)
+    p = sub.add_parser("quality-gate", help="quality-gate: stamp PASS when every required gate is PASS, N/A, or waived")
+    task_arg(p)
+    p = sub.add_parser("results", help="results import: copy TEST-*.xml into test_results")
+    p.add_argument("action", choices=["import"]); task_arg(p)
+    p.add_argument("--from", dest="results_from", required=True, help="a TEST-*.xml file or a directory of them")
     p = sub.add_parser("limitation", help="limitation add: a known limitation and its follow-up")
     p.add_argument("action", choices=["add"]); task_arg(p)
     p.add_argument("--lim", required=True, help="limitation id, e.g. KL-PYSDK-001"); p.add_argument("--text")
@@ -266,6 +386,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--manifest", required=True)
     p = sub.add_parser("resume", help="write and print the hand-over of a task from its manifest, and make it active")
     p.add_argument("task_id", nargs="?", help="default: the active task")
+    p.add_argument("--all", dest="resume_all", action="store_true", help="hand-over for every open task; does not change which task is active")
     p = sub.add_parser("gates", help="gates refresh: re-run and re-record the gates a command decides")
     p.add_argument("action", choices=["refresh"])
     p.add_argument("--id", dest="task_id", help="default: the active task"); p.add_argument("--manifest")
@@ -283,11 +404,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--jacoco", required=True, help="jacoco.xml or a directory searched for jacoco.xml")
     p.add_argument("--threshold", type=float, default=80.0); p.add_argument("--include", help="default: every changed source file that is not a test")
     p = sub.add_parser("usage")
-    p.add_argument("--manifest", required=True); p.add_argument("--mark", help="start a named step now")
+    p.add_argument("--manifest", help="default: the active task"); p.add_argument("--mark", help="start a named step now")
     p.add_argument("--transcript", action="append", default=[]); p.add_argument("--out")
     p = sub.add_parser("version", help="print the Crewline version; with --base, check that shipped changes raise it")
     p.add_argument("--repo", help="git checkout that contains crewline/ (default: this Crewline)")
     p.add_argument("--base", help="base ref of the pull request, e.g. origin/develop")
+    p.add_argument("--ack", nargs="?", const="", help="record that CHANGELOG was read for this version (default: the running version)")
+    p.add_argument("--manifest", dest="version_manifest", help="task manifest for --ack; default: the active task")
+    sub.add_parser("doctor", help="which Crewline this process loaded, and whether PATH agrees")
+    sub.add_parser("cheatsheet", help="every subcommand and its required flags")
     p = sub.add_parser("guard")
     p.add_argument("--shell", help="classify and gate a shell command (git commit/push, gh pr create, ...)")
     p.add_argument("--write", dest="write_path", help="gate a file write against scope.approved_paths")
@@ -299,6 +424,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--next", action="store_true", help="every legal move and each precondition with its current state")
     p.add_argument("--apply", action="store_true", help="record the transition if every guard passes")
     p.add_argument("--note", default="")
+    p.add_argument("--resume-state", help="with --to WAITING_FOR_USER: the state to resume to")
 
     raw = list(sys.argv[1:] if argv is None else argv)
     if raw[:1] == ["cursor-rule"]:                # the live Cursor rule (.cursor/crewline.py rule)
@@ -324,14 +450,35 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 res = expected_diff.run(Module(a.module_root, load_profile(module_profile(a.module_root, a.profile))), a.base, a.approvals)
         elif a.cmd == "secrets":
-            res = secrets_scan.run(a.paths, a.base_dir, not a.no_gitleaks)
+            res = secrets_scan.run(a.paths, a.base_dir, not a.no_gitleaks, a.allowlist)
         elif a.cmd == "dco":
             res = dco.run(a.repo, a.range)
+            if getattr(a, "manifest", None) and res.status in ("PASS", "FAIL"):
+                from . import records
+                records.stamp_gate(a.manifest, "dco", res.status, "crewline dco")
         elif a.cmd == "branch":
-            keys = a.story + (branch.manifest_keys(a.manifest) if a.manifest else [])
-            res = branch.run(a.repo, a.upstream, a.base, keys, a.allow, a.pr_repo, a.pr_base, a.upstream_repo)
+            repo, upstream, base = a.repo, a.upstream, a.base
+            if a.manifest and not (repo and upstream and base):
+                doc = json.loads(Path(a.manifest).read_text(encoding="utf-8"))
+                scope = doc.get("scope") or {}
+                entry = next((r for r in scope.get("repositories") or [] if r.get("path")), {})
+                repo = repo or entry.get("path") or ""
+                base = base or scope.get("base_commit") or entry.get("baseline_commit") or entry.get("base_commit") or ""
+                if not upstream and entry.get("base_branch"):
+                    upstream = f"{entry.get('upstream_remote') or 'upstream'}/{entry['base_branch']}"
+            if not (repo and upstream and base):
+                res = Result.not_run("branch-scope", "pass --repo, --upstream and --base, or a --manifest that records them")
+            else:
+                keys = a.story + (branch.manifest_keys(a.manifest) if a.manifest else [])
+                res = branch.run(repo, upstream, base, keys, a.allow, a.pr_repo, a.pr_base, a.upstream_repo)
+                if a.manifest and res.status in ("PASS", "FAIL"):
+                    from . import records
+                    records.stamp_gate(a.manifest, "branch_scope", res.status, "crewline branch")
+                    records.stamp_gate(a.manifest, "repo_ready", res.status, "crewline branch")
         elif a.cmd == "tools":
             res = tools.run(a.only, a.tools_task_type)
+        elif a.cmd == "probe":
+            res = tools.probe(a.command)
         elif a.cmd == "pack":
             if a.list:
                 res = Result("pack", inputs={"packs": pack.list_ids(), "active": pack.active_id()})
@@ -361,7 +508,8 @@ def main(argv: list[str] | None = None) -> int:
                 res.inputs.update(baseline_sha256=systest.report_sha256(base_copy),
                                   candidate_sha256=systest.report_sha256(cand_copy),
                                   commit=systest.repo_head(a.candidate),     # REG-007 checks these
-                                  worktree_digest=systest.repo_digest(a.candidate))
+                                  worktree_digest=systest.repo_digest(a.candidate),
+                                  tested_commit=systest.tested_commit_from_runs(Path(a.out).parent, a.candidate))
                 Path(a.out).parent.mkdir(parents=True, exist_ok=True)
                 Path(a.out).write_text(res.to_json(), encoding="utf-8")
         elif a.cmd == "creds":
@@ -377,10 +525,55 @@ def main(argv: list[str] | None = None) -> int:
             if not pack.uses_coverage_cli():
                 res = Result.not_run("coverage", f"pack {pack.active_id()} has sdet.coverage_cli=false")
             else:
-                res = coverage.run(a.commons_dir, a.module_root, a.module_code, a.offline)
+                if not a.commons_jar and not a.commons_dir:
+                    res = Result.not_run("coverage", "pass --commons-dir or --commons-jar")
+                else:
+                    res = coverage.run(a.commons_dir or "", a.module_root, a.module_code, a.offline, commons_jar=a.commons_jar)
+        elif a.cmd == "compatibility":
+            from .capabilities import compatibility
+            res = compatibility(a.repo, a.ref, a.out, a.retired)
+        elif a.cmd == "config-merge":
+            from .capabilities import config_merge
+            res = config_merge(a.old_config, a.merged, a.merge_decision)
+        elif a.cmd == "beans":
+            from .capabilities import beans
+            res = beans(a.old_tree, a.merged_tree)
+        elif a.cmd == "mocks":
+            from .capabilities import mocks
+            res = mocks(a.repo)
+        elif a.cmd == "split":
+            from .capabilities import split_lint
+            text = a.split_text or ""
+            if a.split_file:
+                text = Path(a.split_file).read_text(encoding="utf-8")
+            res = split_lint(text)
+        elif a.cmd == "deps":
+            from .capabilities import deps_source
+            res = deps_source(a.gav, a.out)
+        elif a.cmd == "local-dev":
+            from .capabilities import scaffold
+            res = scaffold(a.dest)
+        elif a.cmd == "practice":
+            from .practice import run as practice_run
+            decisions = []
+            if a.manifest:
+                decisions = [str(row.get("key")) for row in json.loads(Path(a.manifest).read_text(encoding="utf-8")).get("decisions") or []
+                             if isinstance(row, dict)]
+            res = practice_run(a.repo, decisions)
+        elif a.cmd == "http-contract":
+            from . import http_contract
+            res = http_contract.run(a.repo, a.evidence)
+        elif a.cmd == "oracle":
+            from . import http_contract
+            res = http_contract.endpoints(a.repo, a.ref, a.out)
+        elif a.cmd == "report":
+            from . import http_contract
+            res = http_contract.report_claims(a.report_file)
+        elif a.cmd == "show":
+            res = evidence.show(a.record)
         elif a.cmd == "run":
             res = evidence.capture(a.repo, a.out, command, a.report, a.cwd, a.env, a.timeout, a.fail_on,
-                                   a.stall)
+                                   a.stall, a.role, a.kind, caller=os.getcwd())
         elif a.cmd == "service":
             from . import service
             if a.svc_action == "list":
@@ -405,9 +598,19 @@ def main(argv: list[str] | None = None) -> int:
         elif a.cmd == "evidence":
             res = evidence.run(a.record, a.repo)
         elif a.cmd == "change-scope":
-            res = change_scope.run(a.repo, a.base, a.manifest)
+            doc = json.loads(Path(a.manifest).read_text(encoding="utf-8"))
+            scope = doc.get("scope") or {}
+            repo, base = a.repo, a.base
+            repos = scope.get("repositories") or []
+            if not base:
+                base = scope.get("base_commit") or next((r.get("baseline_commit") or r.get("base_commit") or r.get("base_ref")
+                                                         for r in repos if r.get("baseline_commit") or r.get("base_commit") or r.get("base_ref")), "")
+            if not repo:
+                repo = next((r.get("path") for r in repos if r.get("path")), "")
+            res = change_scope.run(repo, base, a.manifest) if repo and base else Result.not_run(
+                "change-scope", "pass --repo and --base, or record scope.base_commit and a repository path")
         elif a.cmd == "test-integrity":
-            res = test_integrity.run(a.repo, a.base, a.approvals, a.strict)
+            res = test_integrity.run(a.repo, a.base, a.approvals, a.strict, a.ti_manifest)
         elif a.cmd == "migration":
             res = migration.run(a.repo, a.base)
         elif a.cmd == "trace":
@@ -438,8 +641,11 @@ def main(argv: list[str] | None = None) -> int:
             res = task.run("start", a.task_id, a.task_type)
         elif a.cmd == "task":
             res = task.run(a.action, a.task_id, a.task_type, getattr(a, "task_out", None), getattr(a, "task_from", None),
-                           a.task_base, a.task_branch, a.task_repos, a.task_report)
-        elif a.cmd in ("status", "review", "approval", "limitation", "tracker"):
+                           a.task_base, a.task_branch, a.task_repos, a.task_report, getattr(a, "tracker_url", None),
+                           getattr(a, "inherit_from", None), getattr(a, "from_jira", None), getattr(a, "no_ticket", None))
+        elif a.cmd in ("status", "review", "approval", "limitation", "tracker", "ac", "scope", "decision", "packet", "refs",
+                       "fresh-review",
+                       "results", "impl", "input-readiness", "quality-gate", "paths", "batch"):
             from . import records
             path = _task_manifest(getattr(a, "manifest", None), a.task_id)
             closed = False
@@ -449,12 +655,60 @@ def main(argv: list[str] | None = None) -> int:
                 res = Result.not_run(a.cmd, "no task manifest: pass --id, or activate a task")
             elif a.cmd == "status":
                 res = records.status(path, closed)
+            elif a.cmd == "tracker" and a.action == "link":
+                res = records.tracker_link(path, a.key or "", a.url or "", a.approver or "")
+            elif a.cmd == "tracker" and a.action == "preview":
+                res = records.tracker_preview(path)
             elif a.cmd == "tracker":
-                res = records.tracker_waive(path, a.approver, a.reason, a.scope, a.subtasks)
+                res = records.tracker_waive(path, a.approver or "", a.reason or "", a.scope, a.subtasks)
+            elif a.cmd == "ac" and a.action == "import":
+                res = records.ac_import(path, a.ac_file or "")
+            elif a.cmd == "ac":
+                res = records.ac_add(path, a.ac_id or "", a.ac_text or "", a.api, a.nfr)
+            elif a.cmd == "results":
+                res = records.import_results(path, a.results_from)
+            elif a.cmd == "impl":
+                res = records.impl_record(path, a.reuse, a.notes)
+            elif a.cmd == "batch":
+                res = records.batch_record(path, a.batch_id, a.batch_status, a.batch_file, a.batch_container,
+                                           a.batch_evidence)
+            elif a.cmd == "input-readiness":
+                res = records.input_ready(path)
+            elif a.cmd == "quality-gate":
+                res = records.quality_gate(path)
+            elif a.cmd == "paths":
+                res = records.scope_set(path, a.scope_path, a.base_commit)
+            elif a.cmd == "decision":
+                res = records.decision_add(path, a.decision_key, a.decision_value, a.decision_by, a.decision_source,
+                                           a.action == "reopen")
+            elif a.cmd == "review" and a.findings_file:
+                res = records.review_findings(path, a.review, a.findings_file)
+                if a.result and res.status == "PASS":
+                    res = records.review_record(path, a.review, a.result, a.reviewer, a.condition, a.review_evidence)
             elif a.cmd == "review":
-                res = records.review_record(path, a.review, a.result, a.reviewer)
+                res = records.review_record(path, a.review, a.result or "", a.reviewer, a.condition, a.review_evidence)
+            elif a.cmd == "packet":
+                res = records.packet_submit(path, a.packet_state, a.packet_agent, a.packet_context)
+            elif a.cmd == "fresh-review":
+                from . import packets
+                res = packets.build_fresh(path)
+            elif a.cmd == "refs" and a.action == "check":
+                from .capabilities import refs_check
+                res = refs_check(a.ref_path, a.upstream)
+            elif a.cmd == "refs":
+                from . import packets
+                res = packets.prefetch(path, a.ref_url)
+            elif a.cmd == "approval" and a.action == "remove":
+                res = records.approval_remove(path, a.gate or "", a.approver, a.reason)
+            elif a.cmd == "approval" and a.rule:
+                from .expected_diff import add_rule
+                target = a.approvals_file or str(Path(path).parent / "approvals.yaml")
+                res = add_rule(target, a.rule, a.target or "", a.approver, a.reason)
             elif a.cmd == "approval":
-                res = records.approval_add(path, a.for_action, a.approver, a.reason, a.scope, a.gate, a.exception, a.follow_up, a.no_follow_up)
+                targets = [t for t in (a.targets or "").split(",") if t]
+                gates = [g for g in (a.gates or "").split(",") if g]
+                res = records.approval_add(path, a.for_action or "", a.approver, a.reason, a.scope, a.gate, a.exception,
+                                           a.follow_up, a.no_follow_up, a.human_evidence, targets, gates, a.expires)
             else:
                 res = records.limitation_add(path, a.lim, a.text, a.ref, a.follow_up, a.no_follow_up)
         elif a.cmd == "ci-coverage":
@@ -462,7 +716,7 @@ def main(argv: list[str] | None = None) -> int:
             res = ci_coverage.run(a.manifest)
         elif a.cmd == "resume":
             from . import handover
-            res = handover.run(a.task_id)
+            res = handover.run(a.task_id, all_open=getattr(a, "resume_all", False))
         elif a.cmd == "gates":
             from . import gates
             path = a.manifest or (str(task.tasks_root() / a.task_id / "task-manifest.json") if a.task_id
@@ -474,10 +728,31 @@ def main(argv: list[str] | None = None) -> int:
         elif a.cmd == "diff-coverage":
             res = diff_coverage.run(a.repo, a.base, a.jacoco, a.threshold, a.include)
         elif a.cmd == "usage":
-            res = usage.mark(a.manifest, a.mark) if a.mark else usage.report(a.manifest, a.transcript, a.out)
+            path = a.manifest
+            if not path:
+                found, _why = workspace.active_manifest()
+                path = str(found) if found else ""
+            if not path or not Path(path).is_file():
+                res = Result.not_run("usage", "no task manifest: pass --manifest or activate a task")
+            else:
+                res = usage.mark(path, a.mark) if a.mark else usage.report(path, a.transcript, a.out)
+        elif a.cmd == "cheatsheet":
+            print(_cheatsheet(ap))
+            return 0
+        elif a.cmd == "doctor":
+            from . import version
+            res = version.doctor()
         elif a.cmd == "version":
             from . import version
-            res = version.run(a.repo, a.base)
+            if getattr(a, "ack", None) is not None:
+                path = a.version_manifest
+                if not path:
+                    found, _why = workspace.active_manifest()
+                    path = str(found) if found else ""
+                res = version.acknowledge(path, a.ack or None) if path else Result.not_run(
+                    "version", "pass --manifest or activate a task")
+            else:
+                res = version.run(a.repo, a.base)
         elif a.cmd == "guard":
             from .guard import find_active_manifest
             man = a.manifest or (str(find_active_manifest(cwd=a.cwd)) if find_active_manifest(cwd=a.cwd) else None)
@@ -490,6 +765,10 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 res = Result.not_run("guard", "pass --shell, --write or --read")
         else:
+            if getattr(a, "resume_state", None):
+                doc = json.loads(Path(a.manifest).read_text(encoding="utf-8"))
+                doc["resume_state"] = a.resume_state
+                Path(a.manifest).write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
             if a.next:
                 res = manifest.next_report(a.manifest)
             elif a.to and a.apply:

@@ -26,6 +26,9 @@ needs no guess of the total run time. The record says `stopped` and why.
   EVD-004  log or report path in the record does not exist (a kept copy counts)  BLOCK
   EVD-005  run stopped by --timeout, --stall or --fail-on                       BLOCK
   EVD-006  reports kept in <out dir>/reports/<out stem>/                          INFO
+  EVD-007  a report path could not be copied                                     WARN
+  EVD-008  `-f` pom is missing, or reports were also collected from its directory INFO/WARN
+  EVD-009  a rerun would use a different JDK, so the passing record was kept      BLOCK
 """
 from __future__ import annotations
 
@@ -40,7 +43,7 @@ from pathlib import Path
 
 from . import clip
 from .gitio import head, worktree_digest
-from .result import BLOCK, INFO, Result
+from .result import BLOCK, INFO, WARN, Result
 
 REQUIRED = ("command", "exit_code", "started_at", "commit", "worktree_digest", "log")
 REPORT_GLOBS = ("**/testng-report/*.html", "**/testng-report/*.xml", "**/surefire-reports/TEST-*.xml",
@@ -66,32 +69,105 @@ def _new_reports(root: Path, since: float) -> list[Path]:
     return list(found)
 
 
-def keep_reports(out: Path, cwd: Path, since: float, report: str | None) -> list[str]:
-    """Copy the run's reports to <out dir>/reports/<out stem>/ (layout kept) and return the copies."""
+def _win_long(path: Path) -> str:
+    text = str(path)
+    if os.name == "nt" and not text.startswith("\\\\?\\"):
+        return "\\\\?\\" + str(path.resolve())
+    return text
+
+
+def _maven_file(command: list[str] | None) -> str | None:
+    """The `-f` / `--file` path in a Maven (or any) command, when one was passed."""
+    command = command or []
+    for i, tok in enumerate(command):
+        if tok in ("-f", "--file") and i + 1 < len(command):
+            return command[i + 1]
+        if tok.startswith("--file="):
+            return tok.split("=", 1)[1]
+        if tok.startswith("-f") and len(tok) > 2 and not tok.startswith("--"):
+            return tok[2:]
+    return None
+
+
+def report_roots(cwd: Path, command: list[str] | None, caller: str | None = None) -> tuple[list[Path], str]:
+    """Directories to scan for reports. A relative `-f` is tried from the caller's cwd, then from `--cwd`."""
+    roots = [cwd]
+    raw = _maven_file(command)
+    if not raw:
+        return roots, ""
+    p = Path(raw)
+    if not p.is_absolute():
+        from_caller = Path(caller) / p if caller else None
+        from_cwd = cwd / p
+        if from_caller and from_caller.exists():
+            p = from_caller
+        else:
+            p = from_cwd
+    if not p.exists():
+        return roots, f"-f {raw} does not exist; reports were collected only under {cwd}"
+    root = (p.parent if p.is_file() else p).resolve()
+    if root != cwd.resolve():
+        roots.append(root)
+    return roots, ""
+
+
+def keep_reports(out: Path, cwd: Path, since: float, report: str | None,
+                 command: list[str] | None = None, caller: str | None = None) -> tuple[list[str], list[str], str]:
+    """Copy the run's reports to <out dir>/reports/<out stem>/. A path that cannot be copied is skipped.
+
+    Returns (kept paths, skipped messages, a note when `-f` changed where reports were collected).
+    """
     dest = out.resolve().parent / "reports" / out.stem
+    roots, note = report_roots(cwd, command, caller)
     sources: list[tuple[Path, Path]] = []
     if report and Path(report).exists():
         r = Path(report).resolve()
         files = [r] if r.is_file() else [f for f in r.rglob("*") if f.is_file()][:MAX_REPORT_FILES]
         sources += [(f, f.relative_to(r.parent)) for f in files]
-    for f in _new_reports(cwd, since):
-        try:
-            sources.append((f, f.resolve().relative_to(cwd.resolve())))
-        except ValueError:
-            sources.append((f, Path(f.name)))
+    for root in roots:
+        for f in _new_reports(root, since):
+            try:
+                sources.append((f, f.resolve().relative_to(root.resolve())))
+            except ValueError:
+                sources.append((f, Path(f.name)))
     if not sources:
-        return []
+        return [], [], note
     if dest.exists():
         shutil.rmtree(dest)
     kept: list[str] = []
+    skipped: list[str] = []
     for src, rel in sources:
         target = dest / rel
         if str(target) in kept:
             continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, target)
-        kept.append(str(target))
-    return kept
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, target)
+            kept.append(str(target))
+        except OSError:
+            try:
+                Path(_win_long(target.parent)).mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, _win_long(target))
+                kept.append(str(target))
+            except OSError as e:
+                skipped.append(f"{rel}: {e}")
+    return kept, skipped, note
+
+
+def _fail_on_hit(pattern: re.Pattern[str], text: str) -> str:
+    """The first match whose line does not start with PASS, with its line number. A smoke check's own PASS line is not a failure."""
+    cursor = 0
+    while True:
+        m = pattern.search(text, cursor)
+        if not m:
+            return ""
+        start = text.rfind("\n", 0, m.start()) + 1
+        end = text.find("\n", m.end())
+        line = text[start: end if end >= 0 else None]
+        if not line.lstrip().startswith("PASS"):
+            number = text[:m.start()].count("\n") + 1
+            return f"--fail-on matched line {number}: {m.group(0)[:120]}"
+        cursor = m.end()
 
 
 def _watch(argv: list[str], cwd: str, env: dict, log: Path, timeout_min: float | None,
@@ -120,15 +196,22 @@ def _watch(argv: list[str], cwd: str, env: dict, log: Path, timeout_min: float |
                     rd.seek(max(pos - 4096, 0))          # overlap, so a match split across reads is still seen
                     chunk = rd.read()
                     pos = rd.tell()
-                m = pattern.search(chunk.decode("utf-8", errors="replace"))
-                if m:
-                    why = f"--fail-on matched: {m.group(0)[:120]}"
+                hit = _fail_on_hit(pattern, chunk.decode("utf-8", errors="replace"))
+                if hit:
+                    why = hit
             if not why and deadline and time.monotonic() > deadline:
                 why = f"--timeout {timeout_min:g} min"
             if why:
                 _kill(proc)
                 break
-        return proc.wait(), why
+        fh.flush()
+        code = proc.wait()
+        if pattern and not why:
+            try:
+                why = _fail_on_hit(pattern, log.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                why = ""
+        return code, why
 
 
 def _kill(proc: subprocess.Popen) -> None:
@@ -142,24 +225,189 @@ def _kill(proc: subprocess.Popen) -> None:
         proc.kill()
 
 
+def _with_module_env(repo: str, env: list[str] | None) -> list[str]:
+    """Apply `build.java_home` from module.yaml when the caller did not pass JAVA_HOME."""
+    env = list(env or [])
+    if any(item.startswith("JAVA_HOME=") for item in env):
+        return env
+    try:
+        from .workspace import module_config
+        home = (module_config(repo).get("build") or {}).get("java_home")
+    except Exception:
+        home = None
+    if home:
+        env.append(f"JAVA_HOME={home}")
+    return env
+
+
+def _exclude_digest(repo: str) -> str:
+    """Hash of the exclude rules. A later edit can hide untracked files from the worktree digest."""
+    import hashlib
+    root = Path(repo)
+    try:
+        from .gitio import top
+        root = top(repo)
+    except RuntimeError:
+        pass
+    h = hashlib.sha256()
+    for rel in (".gitignore", ".git/info/exclude", ".git/config"):
+        h.update(rel.encode())
+        try:
+            h.update((root / rel).read_bytes())
+        except OSError:
+            h.update(b"-")
+    return h.hexdigest()
+
+
+def _place_cwd(repo: str, cwd: str | None) -> tuple[str | None, str]:
+    """A checkout path with a space uses build.path_alias when that directory exists. Crewline does not create a subst drive."""
+    if " " not in str(repo):
+        return cwd, ""
+    try:
+        from .workspace import module_config
+        alias = (module_config(repo).get("build") or {}).get("path_alias")
+    except Exception:
+        alias = None
+    if cwd is None and alias and Path(alias).is_dir():
+        return str(Path(alias)), ""
+    if alias and not Path(alias).is_dir():
+        return cwd, f"build.path_alias {alias} is not a directory; repo path contains a space"
+    if not alias:
+        return cwd, (f"repo path contains a space ({repo}). Record build.path_alias as a directory junction; "
+                     "Crewline will not create a subst drive.")
+    return cwd, ""
+
+
+def _use_reactor_cache(command: list[str], out: str) -> tuple[list[str], str]:
+    """A recorded `mvn install` means a later `-am` test does not rebuild the reactor."""
+    if "-am" not in command:
+        return command, ""
+    marker = Path(out).parent / "reactor-install.json"
+    try:
+        rec = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return command, ""
+    if rec.get("exit_code") not in (0, "0"):
+        return command, ""
+    return [c for c in command if c != "-am"], "dropped -am; reactor-install.json already passed"
+
+
+def _checks(log: Path) -> list[dict]:
+    found = []
+    try:
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return found
+    for line in lines:
+        parts = line.strip().split()
+        if len(parts) >= 2 and parts[0] in ("PASS", "FAIL", "ERROR", "SKIP"):
+            found.append({"status": parts[0], "name": parts[1]})
+    return found
+
+
+def _changed_since(out: str, env: list[str] | None, cwd: str) -> list[str]:
+    previous = sorted(Path(out).parent.glob("*.json"))
+    if not previous:
+        return []
+    try:
+        prior = json.loads(previous[-1].read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    changes = []
+    old_env = prior.get("env") or []
+    new_env = sorted(p.partition("=")[0] for p in (env or []))
+    if old_env != new_env:
+        changes.append("env")
+    pom = Path(cwd) / "pom.xml"
+    if pom.is_file():
+        text = pom.read_text(encoding="utf-8", errors="replace")
+        if text != (prior.get("pom_text_sample") or ""):
+            changes.append("pom.xml")
+    return changes
+
+
+def _isolate_maven(command: list[str], out: str) -> tuple[list[str], str]:
+    """`mvn install` writes the task's own repository, not ~/.m2."""
+    exe = Path(command[0]).name.lower()
+    if exe not in ("mvn", "mvn.cmd", "mvn.bat") or "install" not in command:
+        return command, ""
+    if any(str(c).startswith("-Dmaven.repo.local") for c in command):
+        return command, ""
+    folder = Path(out).parent
+    if folder.name != "evidence":
+        return command, "mvn install without -Dmaven.repo.local writes ~/.m2; pass -Dmaven.repo.local=<task>/m2"
+    local = folder.parent / "m2"
+    local.mkdir(parents=True, exist_ok=True)
+    return [command[0], f"-Dmaven.repo.local={local}", *command[1:]], f"mvn install uses {local}"
+
+
+def _repeat_failures(out: str, command: list[str]) -> int:
+    folder = Path(out).parent
+    sig = " ".join(command)
+    if not folder.is_dir():
+        return 0
+    n = 0
+    for path in folder.glob("*.json"):
+        try:
+            rec = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(rec, dict) and rec.get("command") == sig and rec.get("exit_code") not in (0, None):
+            n += 1
+    return n
+
+
 def capture(repo: str, out: str, command: list[str], report: str | None = None, cwd: str | None = None,
             env: list[str] | None = None, timeout_min: float | None = None, fail_on: str | None = None,
-            stall_min: float | None = None) -> Result:
+            stall_min: float | None = None, role: str | None = None, kind: str | None = None,
+            caller: str | None = None) -> Result:
     res = Result("run", inputs={"repo": repo, "command": " ".join(command)})
     if not command:
         return Result.not_run("run", "no command given (put it after --)")
+    if _repeat_failures(out, command) >= 2:
+        res.add("EVD-013", BLOCK, "the same command already failed twice: hand back instead of a third identical run")
+        return res.finish()
+    command, maven_note = _isolate_maven(command, out)
+    command, reactor_note = _use_reactor_cache(command, out)
+    if reactor_note:
+        res.add("EVD-016", INFO, reactor_note)
+    res.inputs["command"] = " ".join(command)
+    if maven_note:
+        res.add("EVD-014", WARN if "writes" in maven_note else INFO, maven_note)
+    from . import stack
+    if stack.local_command(command):
+        hosts = stack.check(cwd or repo)
+        res.findings += hosts.findings
+        if hosts.status == "FAIL":
+            return res.finish()
+    env = _with_module_env(repo, env)
     try:
         child = clip.child_env(env)
     except ValueError as e:
         return Result.not_run("run", str(e))
+    cwd, space_note = _place_cwd(repo, cwd)
+    if space_note:
+        res.add("EVD-011", INFO, space_note)
     outp = Path(out)
     outp.parent.mkdir(parents=True, exist_ok=True)
     log = outp.with_suffix(".log")
     rec = {"command": " ".join(command), "cwd": str(Path(cwd or repo).resolve()),
+           "repo": str(Path(repo).resolve()),
            "started_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-           "commit": head(repo), "worktree_digest": worktree_digest(repo), "log": str(log.resolve())}
+           "commit": head(repo), "worktree_digest": worktree_digest(repo),
+           "exclude_digest": _exclude_digest(repo), "log": str(log.resolve())}
+    if role:
+        rec["role"] = role
+    if kind:
+        rec["kind"] = kind
+        gate = {"build": "build", "unit": "unit_tests", "component": "component_tests",
+                "system": "system_tests", "dependency-security": "dependency_security"}.get(kind)
+        if gate:
+            res.add("EVD-015", INFO, f"this record could satisfy gate {gate}")
     if env:
         rec["env"] = sorted(p.partition("=")[0] for p in env)       # names only: values may be secrets
+    if child.get("JAVA_HOME"):
+        rec["env_values"] = {"JAVA_HOME": child["JAVA_HOME"]}       # a path, not a secret; a rerun reuses it
     jv = clip.java_version(child)
     if jv:
         rec["java_version"] = jv
@@ -176,7 +424,20 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
         rec["stopped"] = stopped
     if report:
         rec["report"] = str(Path(report).resolve())
-    kept = keep_reports(outp, Path(rec["cwd"]), wall0, report)
+    kept, skipped, note = keep_reports(outp, Path(rec["cwd"]), wall0, report, command, caller)
+    checks = _checks(log)
+    if checks:
+        rec["checks"] = checks
+    changed = _changed_since(out, env, rec["cwd"])
+    if changed:
+        rec["changed_since_previous_run"] = changed
+    pom = Path(rec["cwd"]) / "pom.xml"
+    if pom.is_file():
+        rec["pom_text_sample"] = pom.read_text(encoding="utf-8", errors="replace")[:500]
+    for msg in skipped:
+        res.add("EVD-007", WARN, f"report not kept: {msg}")
+    if note:
+        res.add("EVD-008", WARN, note)
     if kept:
         rec["reports"] = kept
         res.add("EVD-006", INFO, f"{len(kept)} report file(s) kept in {outp.resolve().parent / 'reports' / outp.stem}")
@@ -189,8 +450,89 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
         pass
     if stopped:
         res.add("EVD-005", BLOCK, f"stopped: {stopped} (log {log})")
-    elif rec["exit_code"] != 0:
+    elif rec["exit_code"] != 0 and role != "baseline":
         res.add("EVD-003", BLOCK, f"exit code {rec['exit_code']} (log {log})")
+    elif rec["exit_code"] != 0:
+        res.add("EVD-003", INFO, f"baseline exit code {rec['exit_code']} (log {log})")
+    if kind == "system":
+        ran = _executed_cases(log, report)
+        if not ran:
+            res.add("EVD-012", BLOCK, "system-test record has no parsed report or 0 executed cases",
+                    remediation="keep the TestNG or Surefire report; a runner that exits 0 with no cases is not a pass")
+    return res.finish()
+
+
+def _executed_cases(log: Path, report: str | None) -> int | None:
+    """How many cases a system-test log or report says ran. None when the text has no count."""
+    chunks = []
+    try:
+        chunks.append(log.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        pass
+    if report:
+        path = Path(report)
+        try:
+            files = [path] if path.is_file() else list(path.rglob("*.xml"))[:20] if path.is_dir() else []
+            chunks.extend(f.read_text(encoding="utf-8", errors="replace") for f in files)
+        except OSError:
+            pass
+    text = "\n".join(chunks)
+    found = [int(n) for n in re.findall(r"Tests run:\s*(\d+)", text)]
+    found += [int(n) for n in re.findall(r"\btests=\"(\d+)\"", text)]
+    if not found:
+        return None
+    return max(found)
+
+
+def rerun(record: str, repo: str) -> Result:
+    """Run a recorded command again. A different JDK never overwrites a passing record."""
+    path = Path(record)
+    try:
+        rec = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return Result.not_run("run", f"cannot read record: {e}")
+    command = rec.get("command") or ""
+    import shlex
+    argv = shlex.split(command, posix=os.name != "nt")
+    if not argv:
+        return Result.not_run("run", f"{path.name} has no command")
+    recorded_home = str((rec.get("env_values") or {}).get("JAVA_HOME") or "")
+    env = None
+    if recorded_home:
+        if not Path(recorded_home).is_dir():
+            return Result.not_run("run", f"recorded JAVA_HOME {recorded_home} is gone; {path.name} was not overwritten")
+        env = [f"JAVA_HOME={recorded_home}"]
+    elif rec.get("exit_code") == 0 and rec.get("java_version"):
+        now = clip.java_version()
+        if now and now != rec["java_version"]:
+            alt = path.with_name(path.stem + ".rerun.json")
+            one = capture(repo, str(alt), argv, rec.get("report"), rec.get("cwd"), env)
+            one.summary = ""
+            one.add("EVD-009", BLOCK,
+                    f"JDK changed ({rec['java_version']} -> {now}); kept {path.name}, wrote {alt.name}")
+            return one.finish()
+    return capture(repo, str(path), argv, rec.get("report"), rec.get("cwd"), env)
+
+
+def show(record: str) -> Result:
+    """One screen for a run record: exit, and every PASS/FAIL line kept in checks or the log."""
+    res = Result("show", inputs={"record": record})
+    path = Path(record)
+    try:
+        rec = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return Result.not_run("show", str(e))
+    checks = list(rec.get("checks") or [])
+    if not checks and rec.get("log"):
+        checks = _checks(Path(rec["log"]))
+    res.add("SHW-001", INFO, f"exit {rec.get('exit_code', '?')} command {rec.get('command', '')}")
+    if not checks:
+        res.add("SHW-002", INFO, "no PASS/FAIL lines in this record")
+    for row in checks:
+        res.add("SHW-002", INFO, f"{row.get('status')} {row.get('name')}")
+    changed = rec.get("changed_since_previous_run") or []
+    if changed:
+        res.add("SHW-003", INFO, "changed since previous run: " + ", ".join(changed))
     return res.finish()
 
 
@@ -208,10 +550,15 @@ def run(record: str, repo: str) -> Result:
             res.add("EVD-002", BLOCK, f"recorded at {rec['commit'][:10]}, HEAD is {head(repo)[:10]}: re-run on HEAD")
         elif rec.get("worktree_digest") and rec["worktree_digest"] != worktree_digest(repo):
             res.add("EVD-002", BLOCK, "uncommitted changes differ from what was tested: re-run")
+        if rec.get("exclude_digest") and rec["exclude_digest"] != _exclude_digest(repo):
+            res.add("EVD-010", WARN, "exclude rules changed after the run (.gitignore, .git/info/exclude, or .git/config)")
     except RuntimeError as e:
         return Result.not_run("evidence", str(e))
     if rec.get("exit_code") not in (None, 0):
-        res.add("EVD-003", BLOCK, f"exit code {rec['exit_code']}")
+        if rec.get("role") == "baseline":
+            res.add("EVD-003", INFO, f"baseline exit code {rec['exit_code']}")
+        else:
+            res.add("EVD-003", BLOCK, f"exit code {rec['exit_code']}")
     if rec.get("stopped"):
         res.add("EVD-005", BLOCK, f"the run was stopped: {rec['stopped']}")
     for key in ("log", "report"):

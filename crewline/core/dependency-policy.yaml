@@ -1,0 +1,10 @@
+# Generic dependency policy. Rows name an artifact and an API generation, not a module repository.
+symbols:
+  - symbol: org.hibernate.Criteria
+    artifact: hibernate-core
+    when_major_at_least: 6
+    message: source still calls an API that this major removed
+eol:
+  - artifact: hibernate-core
+    majors: [5]
+    message: this major is end of life; a pin needs a decision

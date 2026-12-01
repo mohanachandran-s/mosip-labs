@@ -54,10 +54,59 @@ def _ignored_fields(before: str, after: str) -> list[str]:
     return [k for k, v in a.items() if v.strip() == "$IGNORE$" and k in b and b[k].strip() != "$IGNORE$"]
 
 
+def _pair(before: dict, after: dict) -> tuple[list[tuple], set]:
+    """Match cases by (yml, name), then by uniqueIdentifier. A name-only change is a rename, not a removal."""
+    used: set = set()
+    rows: list[tuple] = []
+    for key, b in before.items():
+        a = after.get(key)
+        if a is not None:
+            rows.append((key, b, a, False))
+            used.add(key)
+            continue
+        uid = str(b.uid or "").strip().lower()
+        match = None
+        if uid:
+            for akey, cand in after.items():
+                if akey in used or akey[0] != key[0]:
+                    continue
+                if str(cand.uid or "").strip().lower() == uid:
+                    match = (akey, cand)
+                    break
+        if match:
+            rows.append((key, b, match[1], match[0][1] != key[1]))
+            used.add(match[0])
+        else:
+            rows.append((key, b, None, False))
+    return rows, used
+
+
 def load_approvals(path: str | None) -> list[dict]:
     if not path:
         return []
-    return (yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}).get("approvals", [])
+    try:
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as e:
+        raise ValueError(f"approvals file does not parse: {e}") from e
+    if not isinstance(data, dict) or not isinstance(data.get("approvals") or [], list):
+        raise ValueError("approvals file must be a mapping with an approvals list")
+    return data.get("approvals") or []
+
+
+def add_rule(path: str, rule_id: str, target: str, approver: str, reason: str) -> Result:
+    """Append one rule approval to approvals.yaml. A file that does not parse is left untouched."""
+    from .result import Result
+    p = Path(path)
+    try:
+        existing = load_approvals(str(p)) if p.is_file() else []
+    except (OSError, ValueError) as e:
+        return Result("approval-rule", status="FAIL", summary=str(e))
+    existing.append({"rule_id": rule_id, "target": target, "approver": approver, "reason": reason, "status": "APPROVED"})
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(yaml.safe_dump({"approvals": existing}, sort_keys=False), encoding="utf-8")
+    res = Result("approval-rule", inputs={"file": str(p), "rule_id": rule_id, "target": target})
+    res.summary = f"recorded {rule_id} for {target} in {p.name}"
+    return res.finish()
 
 
 def run(module: Module, base: str, approvals_file: str | None = None) -> Result:
@@ -81,13 +130,20 @@ def run(module: Module, base: str, approvals_file: str | None = None) -> Result:
     res.inputs["base_cases"] = len(before)
     res.inputs["working_cases"] = len(after)
 
-    for key, b in before.items():
-        a = after.get(key)
+    paired, used = _pair(before, after)
+    for key, b, a, renamed in paired:
         target = f"{key[0]}::{key[1]}"
         if a is None:
             res.add("EXP-005", BLOCK, "case removed", path=key[0], line=b.line, evidence=target,
                     remediation="removing a case needs approval; its matrix row must become 🟡 not_automated")
             continue
+        if renamed:
+            same = {k: v for k, v in b.fields.items() if k != "testCaseName"} == {
+                k: v for k, v in a.fields.items() if k != "testCaseName"}
+            if same and (b.fields.get("output") or "") == (a.fields.get("output") or ""):
+                res.add("EXP-010", WARN, f"case renamed {b.name} -> {a.name}", path=a.yml, line=a.line,
+                        evidence=f"{a.yml}::{a.name}")
+                continue
         at = dict(path=a.yml, line=a.line, evidence=target)
         bf, af = b.fields, a.fields
         if (bf.get("output") or "") != (af.get("output") or ""):
@@ -120,7 +176,12 @@ def run(module: Module, base: str, approvals_file: str | None = None) -> Result:
             for skipped in sorted(new - old):
                 res.add("EXP-008", BLOCK, f"case added to skip list: {skipped}", path=rel, evidence=skipped)
 
-    for appr in load_approvals(approvals_file):
+    try:
+        approvals = load_approvals(approvals_file)
+    except (OSError, ValueError) as e:
+        res.add("EXP-011", BLOCK, str(e), path=approvals_file or "")
+        return res.finish()
+    for appr in approvals:
         if str(appr.get("status", "")).upper().startswith(("SUPERSEDED", "REVOKED")):
             continue  # a withdrawn approval never covers a finding
         for f in res.findings:

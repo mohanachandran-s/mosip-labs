@@ -86,7 +86,10 @@ def discovery_gate(manifest_path: str) -> Result:
                 "run discover on a checkout of the base (`--base` names the difference)")
     elif (facts.get("base_diff") or {}).get("base_commit"):
         res.add("ONB-003", BLOCK, f"discover reported HEAD != --base {facts['base_diff']['base']} (DSC-012): re-run on the base")
-    if not res.findings:
+    from .capabilities import onboarding_notes
+    for rule, sev, msg in onboarding_notes(doc, facts):
+        res.add(rule, sev, msg)
+    if not any(f.severity == BLOCK for f in res.findings):
         res.add("ONB-001", INFO, f"discovery @ {head[:10]} with drafts in {root}")
     return res.finish()
 

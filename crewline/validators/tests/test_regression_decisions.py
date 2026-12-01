@@ -83,6 +83,7 @@ def test_waive_without_code_change_is_recorded_as_no_code_change(tmp_path):
     assert res.status == "PASS" and res.inputs["kind"] == "no_code_change"
     exc = load(m)["exceptions"][0]
     assert exc["gate"] == "full_regression" and exc["kind"] == "no_code_change" and exc["no_follow_up"]
+    assert next(g for g in load(m)["gates"] if g["gate"] == "full_regression")["status"] == "WAIVED"
     assert manifest.schema_errors(load(m)) == []
     d = load(m)
     d["gates"] = [{"gate": g, "status": "PASS"} for g in ("quality_gate", "secrets")]

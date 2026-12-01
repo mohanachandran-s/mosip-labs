@@ -16,7 +16,11 @@ from pathlib import Path
 from .result import BLOCK, Result
 
 # A value that is a framework placeholder is not a secret: $TOKEN$, {{hbs}}, ${env}, empty.
-PLACEHOLDER = re.compile(r"^\s*(\$[A-Za-z0-9_:]+\$|\{\{.*\}\}|\$\{.*\}|<.*>|\"?\"?|changeme|xxx+)\s*$", re.I)
+PLACEHOLDER = re.compile(
+    r"^\s*(\$[A-Za-z_][A-Za-z0-9_]*|\$[A-Za-z0-9_:]+\$|\{\{.*\}\}|\$\{.*\}|<.*>|"
+    r"process\.env\.[A-Za-z0-9_.]+|os\.environ(?:\.[A-Za-z0-9_]+|\[[^\]]+\])|"
+    r"local-dummy-\S+|\"?\"?|changeme|xxx+)\s*$", re.I)
+KEYSTORE_EXT = {".p12", ".pfx", ".jks", ".keystore"}
 PATTERNS = [
     ("SEC-001", "private key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----")),
     ("SEC-002", "AWS access key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
@@ -33,7 +37,45 @@ def _fp(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()[:10]
 
 
-def _builtin(files: list[Path], base_dir: Path, res: Result) -> None:
+def _allow_entries(base: Path, allowlist: str | None) -> set[str]:
+    found: set[str] = set()
+    paths = [base / ".crewline" / "secrets-allow.txt"]
+    if allowlist:
+        paths.append(Path(allowlist))
+    for p in paths:
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            item = line.split("#", 1)[0].strip().replace("\\", "/")
+            if item:
+                found.add(item)
+    return found
+
+
+def _allowed(rel: str, fingerprint: str, allow: set[str]) -> bool:
+    rel = rel.replace("\\", "/")
+    if rel in allow or fingerprint in allow or f"sha256:{fingerprint}" in allow:
+        return True
+    return any(rel == item or rel.endswith("/" + item) for item in allow)
+
+
+def _dummy(base: Path) -> re.Pattern[str] | None:
+    try:
+        from .workspace import module_config
+        raw = module_config(base).get("dummy_value_pattern")
+    except Exception:
+        return None
+    if not raw:
+        return None
+    try:
+        return re.compile(str(raw))
+    except re.error:
+        return None
+
+
+def _builtin(files: list[Path], base_dir: Path, res: Result, allow: set[str], dummy: re.Pattern[str] | None) -> None:
     for p in files:
         if p.suffix.lower() not in TEXT_EXT or not p.is_file():
             continue
@@ -42,21 +84,30 @@ def _builtin(files: list[Path], base_dir: Path, res: Result) -> None:
         except OSError:
             continue
         for n, line in enumerate(lines, 1):
+            rel = p.relative_to(base_dir).as_posix() if p.is_relative_to(base_dir) else str(p)
             for rule, label, pat in PATTERNS:
                 for m in pat.finditer(line):
                     val = m.groupdict().get("val") or m.group(0)
-                    if rule == "SEC-005" and (PLACEHOLDER.match(val) or len(val.strip("'\"")) < 6):
+                    bare = val.strip("'\"")
+                    if rule == "SEC-005" and (PLACEHOLDER.match(val) or PLACEHOLDER.match(bare)
+                                              or bare.startswith("$") or "process.env" in bare or "os.environ" in bare
+                                              or "(" in bare or len(bare) < 6
+                                              or (dummy is not None and (dummy.search(bare) or dummy.search(val)))):
                         continue
-                    res.add(rule, BLOCK, f"possible {label}", path=p.relative_to(base_dir).as_posix()
-                            if p.is_relative_to(base_dir) else str(p), line=n,
-                            evidence=f"sha256:{_fp(val)}",
+                    fp = _fp(val)
+                    if _allowed(rel, fp, allow):
+                        continue
+                    res.add(rule, BLOCK, f"possible {label}", path=rel, line=n,
+                            evidence=f"sha256:{fp}",
                             remediation="remove the value, rotate it if it was ever committed, "
                                         "and follow the incident procedure")
 
 
-def run(paths: list[str], base_dir: str = ".", use_gitleaks: bool = True) -> Result:
+def run(paths: list[str], base_dir: str = ".", use_gitleaks: bool = True, allowlist: str | None = None) -> Result:
     base = Path(base_dir).resolve()
-    res = Result("secrets", inputs={"paths": len(paths), "engine": "builtin"})
+    res = Result("secrets", inputs={"paths": len(paths), "engine": "builtin", "allowlist": allowlist or ""})
+    allow = _allow_entries(base, allowlist)
+    dummy = _dummy(base)
     files = []
     for raw in paths:
         p = (base / raw).resolve()
@@ -74,5 +125,31 @@ def run(paths: list[str], base_dir: str = ".", use_gitleaks: bool = True) -> Res
                         res.add("SEC-GL", BLOCK, f"gitleaks: {item.get('RuleID')}", path=str(f),
                                 line=item.get("StartLine"), evidence=f"fingerprint:{item.get('Fingerprint', '')[-10:]}")
     else:
-        _builtin(files, base, res)
+        _builtin(files, base, res, allow, dummy)
+    for f in files:
+        if f.suffix.lower() not in KEYSTORE_EXT or not f.is_file():
+            continue
+        try:
+            magic = f.read_bytes()[:4]
+        except OSError:
+            continue
+        if magic[:2] == b"\x30\x82" or magic == b"\xfe\xed\xfe\xed":
+            rel = f.relative_to(base).as_posix() if f.is_relative_to(base) else str(f)
+            if _allowed(rel, _fp(magic.hex()), allow):
+                continue
+            res.add("SEC-006", BLOCK, "binary keystore may contain a private key", path=rel,
+                    evidence=f"sha256:{_fp(magic.hex())}",
+                    remediation="keep keystores out of the repo, or allow-list a test path by fingerprint")
+    for f in files:
+        rel = f.relative_to(base).as_posix() if f.is_relative_to(base) else str(f)
+        name = rel.lower()
+        if not (name.endswith("dockerfile") or "/dockerfile" in name or name.startswith("helm/") or "/helm/" in name):
+            continue
+        try:
+            text = f.read_text(encoding="utf-8", errors="replace").lower()
+        except OSError:
+            continue
+        if any(ext in text for ext in KEYSTORE_EXT):
+            res.add("SEC-008", BLOCK, "a keystore path is packaged by a Dockerfile or Helm chart", path=rel,
+                    remediation="do not COPY a .p12, .pfx, .jks, or .keystore into an image or chart")
     return res.finish()

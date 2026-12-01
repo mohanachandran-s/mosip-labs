@@ -279,6 +279,43 @@ def test_resume_writes_the_handover_in_one_command(tmp_path, repo, monkeypatch):
     assert handover.run(None).inputs["manifest"] == str(m)                  # no id: the active task
 
 
+def _full_report(path, groups):
+    body = "".join(f"<h3>{s} — {st}</h3>" + "".join(f"<td>{u}</td><td>desc</td>" for u in uids)
+                   for (s, st), uids in groups.items())
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "mosip-x-full-report_T-1.html").write_text(f"<html><body>{body}</body></html>", encoding="utf-8")
+    return str(path)
+
+
+def test_gates_refresh_finds_coverage_regression_and_usage(tmp_path, repo):
+    m = wired(tmp_path, repo, current_state="QUALITY_GATE")
+    ev = m.parent / "evidence"
+    ev.mkdir()
+    report = repo / "target" / "site" / "jacoco" / "jacoco.xml"
+    report.parent.mkdir(parents=True)
+    report.write_text('<report><package name="src"><sourcefile name="a.py">'
+                      '<line nr="1" mi="0" ci="1"/></sourcefile></package></report>', encoding="utf-8")
+    (ev / "unit.json").write_text(json.dumps({"kind": "unit", "cwd": str(repo), "command": "mvn test",
+                                              "exit_code": 0}), encoding="utf-8")
+    base = _full_report(tmp_path / "base", {("A", "Passed"): ["TC_x_A_01"]})
+    cand = _full_report(tmp_path / "cand", {("A", "Passed"): ["TC_x_A_01"]})
+    (ev / "full-regression.json").write_text(json.dumps({"inputs": {"baseline": base, "candidate": cand}}),
+                                             encoding="utf-8")
+    gates.refresh(str(m), every=True)
+    diff = json.loads((ev / "gates" / "diff_coverage.json").read_text(encoding="utf-8"))
+    assert "jacoco.xml" in diff["inputs"]["jacoco"] and gate(m, "diff_coverage")["status"] == "PASS"
+    assert gate(m, "full_regression")["status"] == "PASS"
+    assert gate(m, "token_budget")["status"] == "PASS"
+    d = json.loads(m.read_text(encoding="utf-8"))
+    d["exceptions"] = [{"gate": "full_regression", "approver": "mohan", "reason": "docs only",
+                        "timestamp": "2026-11-12T00:00:00Z"}]
+    d["gates"] = [g for g in d["gates"] if g["gate"] != "full_regression"] + [
+        {"gate": "full_regression", "status": "WAIVED", "rationale": "waived"}]
+    m.write_text(json.dumps(d), encoding="utf-8")
+    text = gates.refresh(str(m), every=True).to_text()
+    assert "stays waived" in text and gate(m, "full_regression")["status"] == "WAIVED"
+
+
 def test_resume_names_the_forward_move_not_a_loop_back(tmp_path, repo, monkeypatch):
     monkeypatch.setenv("CREWLINE_TASKS", str(tmp_path / "tasks"))
     m = wired(tmp_path, repo, current_state="PR_CLOSEOUT")

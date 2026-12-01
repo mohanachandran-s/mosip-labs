@@ -33,10 +33,11 @@ ROUTE = re.compile(r"\b(?:GET|POST|PUT|PATCH|DELETE)\s+(\/\S+)", re.I)
 
 
 def observables(text: str) -> list[str]:
+    cleaned = re.sub(r"\b[\w./\\-]+\.(?:java|py|ts|js|yml|yaml|md|json):\d+(?:-\d+)?", " ", text or "")
     found: list[str] = []
     for rx in (STATUS, ERROR, ROUTE):
-        found.extend(rx.findall(text or ""))
-    for m in QUOTED.finditer(text or ""):
+        found.extend(rx.findall(cleaned))
+    for m in QUOTED.finditer(cleaned):
         found.append(m.group(1) or m.group(2))
     out, seen = [], set()
     for tok in found:

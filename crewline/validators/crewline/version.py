@@ -58,6 +58,53 @@ def stale_install(core: Path = CORE) -> str:
             f"restart the session so it loads {best.name} (do not call an older copy by full path)")
 
 
+def acknowledge(manifest_path: str, ver: str | None = None, core: Path = CORE) -> Result:
+    """Record that CHANGELOG.md was read for the running version, so MAN-016 does not repeat."""
+    ver = ver or current(core)
+    res = Result("version", inputs={"version": ver, "manifest": manifest_path})
+    if not _key(ver):
+        res.add("VER-003", BLOCK, f"--ack {ver!r} is not MAJOR.MINOR.PATCH")
+        return res.finish()
+    try:
+        doc = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        res.add("VER-006", BLOCK, f"cannot read {manifest_path}: {e}")
+        return res.finish()
+    doc["version_ack"] = ver
+    Path(manifest_path).write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    res.add("VER-006", INFO, f"acknowledged Crewline {ver} on {manifest_path}")
+    return res.finish()
+
+
+def _where(core: Path) -> str:
+    """Dev checkout or plugin cache, plus branch, commit and whether the tree is dirty."""
+    kind = "plugin cache" if "cache" in core.parts else "dev checkout"
+    try:
+        branch = git(str(core), "rev-parse", "--abbrev-ref", "HEAD").strip()
+        commit = git(str(core), "rev-parse", "--short", "HEAD").strip()
+        dirty = " dirty" if git(str(core), "status", "--porcelain").strip() else ""
+        loc = f"{branch}@{commit}{dirty}"
+    except (RuntimeError, OSError):
+        loc = "not a git checkout"
+    return f"from {kind} at {core} ({loc})"
+
+
+def doctor(core: Path = CORE) -> Result:
+    """Which Crewline this process loaded, and whether PATH points at the same tree."""
+    import shutil
+    res = run(core=core)
+    which = shutil.which("crewline") or shutil.which("crewline.cmd") or ""
+    res.add("VER-007", INFO, f"PATH crewline: {which or 'not on PATH'}")
+    if which:
+        try:
+            target = Path(which).resolve()
+        except OSError:
+            target = Path(which)
+        if core.resolve() not in target.parents and target != core.resolve():
+            res.add("VER-007", WARN, f"PATH points at {target}, this process loaded {core.resolve()}")
+    return res.finish()
+
+
 def run(repo: str | None = None, base: str | None = None, core: Path = CORE) -> Result:
     v = current(core)
     res = Result("version", inputs={"version": v, "base": base or ""})
@@ -71,7 +118,8 @@ def run(repo: str | None = None, base: str | None = None, core: Path = CORE) -> 
         res.add("VER-002", BLOCK, f"VERSION says {vf.read_text(encoding='utf-8').strip()!r} but plugin.json says {v!r}",
                 path="VERSION", remediation="keep both at the same version")
     if not base:
-        res.add("VER-004", INFO, f"Crewline {v}")
+        place = _where(core)
+        res.add("VER-004", INFO, f"Crewline {v} {place}")
         return res.finish()
     top = Path(git(repo or str(core), "rev-parse", "--show-toplevel").strip())
     prefix = core.resolve().relative_to(top.resolve()).as_posix()

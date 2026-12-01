@@ -12,6 +12,7 @@ record), never by words in its command.
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 
 import yaml
@@ -68,8 +69,44 @@ def ran_in(rec: dict, root: str, project: str) -> bool:
 
 
 def compared(rec: dict, root: str, project: str) -> bool:
-    """A full-regression record's candidate (branch) report is inside `project`."""
-    return _under(str((rec.get("inputs") or {}).get("candidate") or ""), root, project)
+    """The candidate report is inside `project`, and the suite run record names this checkout's HEAD.
+
+    A report copied into the worktree from another checkout has no `tested_commit` for this HEAD.
+    """
+    inputs = rec.get("inputs") or {}
+    if not _under(str(inputs.get("candidate") or ""), root, project):
+        return False
+    tested = str(inputs.get("tested_commit") or "")
+    current = repo_head(root)
+    return bool(tested) and bool(current) and tested == current
+
+
+def tested_commit_from_runs(evidence_dir: str | Path, candidate: str) -> str:
+    """Commit from a system-test run whose cwd is inside the candidate's checkout and matches its HEAD."""
+    top = ""
+    try:
+        import subprocess
+        top = subprocess.run(["git", "-C", str(_existing_dir(candidate)), "rev-parse", "--show-toplevel"],
+                             check=False, capture_output=True, text=True, encoding="utf-8").stdout.strip()
+    except OSError:
+        top = ""
+    current = repo_head(top) if top else ""
+    if not top or not current:
+        return ""
+    root = Path(top).resolve()
+    for path in sorted(Path(evidence_dir).glob("system-tests*.json")):
+        try:
+            rec = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        cwd = str((rec or {}).get("cwd") or (rec or {}).get("repo") or "")
+        try:
+            inside = bool(cwd) and Path(cwd).resolve().is_relative_to(root)
+        except OSError:
+            inside = False
+        if inside and rec.get("commit") == current:
+            return current
+    return ""
 
 
 def missing_run_fields(rec: dict) -> list[str]:

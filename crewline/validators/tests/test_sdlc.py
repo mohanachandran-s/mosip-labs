@@ -117,7 +117,8 @@ def regression_record(tmp_path, candidate="branch-report", status="PASS", name="
     fields = {"baseline": str(tmp_path / baseline), "candidate": str(tmp_path / candidate),
               "baseline_sha256": systest.report_sha256(tmp_path / baseline),
               "candidate_sha256": systest.report_sha256(tmp_path / candidate),
-              "commit": systest.repo_head(tmp_path / candidate), "worktree_digest": systest.repo_digest(tmp_path / candidate)}
+              "commit": systest.repo_head(tmp_path / candidate), "worktree_digest": systest.repo_digest(tmp_path / candidate),
+              "tested_commit": systest.repo_head(tmp_path)}
     fields.update(inputs)
     (tmp_path / "evidence" / name).write_text(json.dumps(
         {"validator": "full-regression", "status": status, "summary": "", "findings": [], "inputs": fields}))
@@ -321,6 +322,73 @@ def test_commit_needs_a_system_suite_regression_record(tmp_path):
              gates=[{"gate": g, "status": "PASS"} for g in ["quality_gate"] + manifest.load_template("documentation")["required_gates"]])
     (tmp_path / "evidence").rename(tmp_path / "evidence-old")
     assert "REG-007" not in ids(manifest.transition(write(tmp_path, d2), "COMMIT_PR"))
+
+
+def test_commit_blocks_a_staged_change_that_differs_from_the_task_worktree(tmp_path):
+    main, tree = tmp_path / "main", tmp_path / "tree"
+    main.mkdir()
+    git(main, "init", "-q")
+    (main / "a.txt").write_text("old\n", encoding="utf-8")
+    base = commit_all(main, "base")
+    git(main, "worktree", "add", "-q", "-b", "task", str(tree), "HEAD")
+    (main / "a.txt").write_text("staged\n", encoding="utf-8")
+    git(main, "add", "a.txt")
+    (tree / "a.txt").write_text("worktree\n", encoding="utf-8")
+    d = doc(current_state="QUALITY_GATE",
+            workspace={"worktrees": [{"path": str(tree), "purpose": "task", "branch": "task"}]},
+            scope={"module": "m", "base_commit": base, "approved_paths": ["a.txt"],
+                   "repositories": [{"name": "m", "path": str(main), "branch": "task", "baseline_commit": base}]})
+    assert "MAN-022" in ids(manifest.transition(write(tmp_path, d), "COMMIT_PR"))
+    (tree / "a.txt").write_text("staged\n", encoding="utf-8")
+    assert "MAN-022" not in ids(manifest.transition(write(tmp_path, d), "COMMIT_PR"))
+
+
+def test_stack_waiver_refactor_baseline_and_off_path(tmp_path):
+    from crewline import evidence, records, requirement_clarity
+    repo = tmp_path / "svc"
+    repo.mkdir()
+    (repo / "docker-compose.yml").write_text("url: https://dev.example.com/api\n", encoding="utf-8")
+    blocked = evidence.capture(str(repo), str(tmp_path / "evidence" / "stack.json"), ["docker", "compose", "up"])
+    assert blocked.status == "FAIL" and "STK-001" in ids(blocked)
+    cmd, note = evidence._isolate_maven(["mvn", "install"], str(tmp_path / "evidence" / "unit.json"))
+    assert any(c.startswith("-Dmaven.repo.local=") for c in cmd) and "m2" in note
+    bare = requirement_clarity.run(write(tmp_path, doc(task_type="refactor")))
+    assert "REQ-007" in ids(bare)
+    kept = doc(task_type="refactor", requirements={"acceptance_criteria": [
+        {"id": "AC-1", "text": "same endpoints, error bodies and auth outcomes; base tests stay green"}]})
+    assert requirement_clarity.run(write(tmp_path, kept, "kept.json")).status == "PASS"
+    d = doc()
+    d["exceptions"] = [{"gate": "full_regression", "approver": "mohan", "reason": "r", "scope": "s",
+                        "timestamp": "2026-11-12T00:00:00Z"}]
+    assert "full_regression" in manifest.pr_body_problem(d, "Closes MOSIP-1")
+    assert manifest.pr_body_problem(d, "Closes MOSIP-1\nfull_regression waived") == ""
+    assert json.loads(bare.to_json())["results"][0]["code"] == "REQ-007"
+    m = write(tmp_path, doc(task_type="refactor", current_state="REPO_READY"), "refactor.json")
+    assert "BLN-001" in ids(manifest.transition(m, "IMPLEMENTATION"))
+    side = write(tmp_path, doc(current_state="SYSTEM_TEST_EXECUTION"), "side.json")
+    assert "TRN-007" in ids(manifest.apply(side, "FAILURE_TRIAGE"))
+    saved = records.batch_record(side, "b1", "running", ["other/X.java"], [], "")
+    assert "REC-004" in ids(saved)
+    git(repo, "init", "-q", "-b", "release")
+    (repo / "pom.xml").write_text("<version>1.0.0-SNAPSHOT</version>\n", encoding="utf-8")
+    commit_all(repo, "snap")
+    rel = doc(current_state="QUALITY_GATE", scope={"module": "svc", "approved_paths": ["pom.xml"],
+             "repositories": [{"name": "svc", "path": str(repo), "base_branch": "release"}]})
+    assert "DEPSEC-003" in ids(manifest.transition(write(tmp_path, rel, "rel.json"), "COMMIT_PR"))
+
+
+def test_open_questions_block_until_a_decision_quotes_them(tmp_path):
+    d = doc(current_state="IMPACT_ANALYSIS")
+    m = write(tmp_path, d)
+    pkt = tmp_path / "packets"
+    pkt.mkdir()
+    (pkt / "IMPACT_ANALYSIS.md").write_text("## Open questions\n- which client is retired?\n- keep the old port?\n",
+                                           encoding="utf-8")
+    assert "PKT-007" in ids(manifest.transition(m, "DESIGN"))
+    d["decisions"] = [{"key": "which client is retired?", "value": "old-auth", "by": "mohan"},
+                      {"key": "ports", "value": "keep the old port?", "by": "mohan"}]
+    write(tmp_path, d)
+    assert "PKT-007" not in ids(manifest.transition(m, "DESIGN"))
 
 
 def test_specialist_states_need_the_specialists_packet(tmp_path):
@@ -551,6 +619,410 @@ def test_unit_test_deletion_blocks_and_approval_covers(svc, tmp_path):
     assert test_integrity.run(str(svc), "HEAD", str(appr)).status == "PASS"
 
 
+def test_renamed_test_is_compared_with_its_source(svc):
+    git(svc, "mv", "src/test/java/x/SvcTest.java", "src/test/java/x/MovedTest.java")
+    assert test_integrity.run(str(svc), "HEAD").status == "PASS"
+    moved = svc / "src/test/java/x/MovedTest.java"
+    moved.write_text(moved.read_text().replace("assertEquals(1, new Svc().f());", "new Svc().f();"))
+    assert "TIN-003" in ids(test_integrity.run(str(svc), "HEAD"))
+    assert "TIN-004" not in ids(test_integrity.run(str(svc), "HEAD"))
+
+
+def test_moved_source_is_not_all_new_lines(svc):
+    from crewline.diff_coverage import changed_lines
+    git(svc, "mv", "src/main/java/x/Svc.java", "src/main/java/x/Moved.java")
+    lines = changed_lines(str(svc), "HEAD")
+    assert lines.get("src/main/java/x/Moved.java", set()) == set()
+
+
+def test_planned_deletion_and_markdown_are_not_extra_scope(svc, tmp_path):
+    (svc / "README.md").write_text("notes\n", encoding="utf-8")
+    commit_all(svc, "readme")
+    (svc / "README.md").unlink()
+    (svc / "deploy").mkdir()
+    (svc / "deploy/AGENTS.md").write_text("agents\n", encoding="utf-8")
+    d = doc(scope={"module": "svc", "repositories": [], "approved_paths": ["src/**"],
+                   "approved_deletions": ["README.md"]})
+    res = change_scope.run(str(svc), "HEAD", write(tmp_path, d))
+    assert not any(f.rule_id == "SCP-001" and "README.md" in f.message for f in res.findings)
+    assert not any(f.rule_id == "SCP-002" and str(f.path).endswith(".md") for f in res.findings)
+
+
+def test_file_line_citation_is_not_an_http_status():
+    from crewline.requirement_fit import observables
+    assert "230" not in observables("see Svc.java:230-244 and return 400")
+    assert "400" in observables("see Svc.java:230-244 and return 400")
+
+
+def test_secret_references_and_keystores(tmp_path):
+    from crewline import secrets_scan
+    env = tmp_path / "stack.env"
+    env.write_text('password=$POSTGRES_PASSWORD\nclient_secret=local-dummy-value\n', encoding="utf-8")
+    assert secrets_scan.run([str(env)], str(tmp_path), use_gitleaks=False).status == "PASS"
+    store = tmp_path / "local.p12"
+    store.write_bytes(b"\x30\x82\x00\x01" + b"k" * 16)
+    assert "SEC-006" in ids(secrets_scan.run([str(store)], str(tmp_path), False))
+    (tmp_path / ".crewline").mkdir()
+    (tmp_path / ".crewline" / "module.yaml").write_text("dummy_value_pattern: '^fixture-'\n", encoding="utf-8")
+    dummy = tmp_path / "dummy.env"
+    dummy.write_text("password=fixture-not-real\n", encoding="utf-8")
+    assert secrets_scan.run([str(dummy)], str(tmp_path), False).status == "PASS"
+    real = tmp_path / "real.env"
+    real.write_text("password=supersecretvalue\n", encoding="utf-8")
+    assert "SEC-005" in ids(secrets_scan.run([str(real)], str(tmp_path), False))
+    allow = tmp_path / "secrets-allow.txt"
+    allow.write_text("real.env\n", encoding="utf-8")
+    assert secrets_scan.run([str(real)], str(tmp_path), False, allowlist=str(allow)).status == "PASS"
+
+
+def test_reports_follow_the_reactor_pom(svc, tmp_path):
+    mod = svc / "api"
+    (mod / "target" / "surefire-reports").mkdir(parents=True)
+    pom = mod / "pom.xml"
+    pom.write_text("<project/>\n", encoding="utf-8")
+    xml = mod / "target" / "surefire-reports" / "TEST-A.xml"
+    other = svc / "other"
+    other.mkdir()
+    code = "import pathlib,sys; pathlib.Path(sys.argv[1]).write_text('<testsuite/>', encoding='utf-8')"
+    out = tmp_path / "ev" / "unit.json"
+    res = evidence.capture(str(svc), str(out), [sys.executable, "-c", code, str(xml), "-f", str(pom)], cwd=str(other))
+    assert res.status == "PASS"
+    assert any("TEST-A.xml" in p for p in json.loads(out.read_text()).get("reports") or [])
+
+
+def test_generated_files_and_module_jdk(svc, tmp_path, monkeypatch):
+    jdk = tmp_path / "jdk21"
+    (jdk / "bin").mkdir(parents=True)
+    (svc / ".crewline").mkdir()
+    (svc / ".crewline" / "module.yaml").write_text(
+        "build:\n  java_home: " + json.dumps(str(jdk)) + "\n  generated:\n    - '**/scratch.tmp'\n", encoding="utf-8")
+    out = tmp_path / "ev" / "unit.json"
+    assert evidence.capture(str(svc), str(out), [sys.executable, "-c", "print('ok')"]).status == "PASS"
+    rec = json.loads(out.read_text())
+    assert rec["env_values"]["JAVA_HOME"] == str(jdk)
+    (svc / "src" / "git.properties").write_text("git.commit=1\n", encoding="utf-8")
+    (svc / "scratch.tmp").write_text("build output\n", encoding="utf-8")
+    assert evidence.run(str(out), str(svc)).status == "PASS"
+    (svc / ".gitignore").write_text("target/\n", encoding="utf-8")
+    scope = change_scope.run(str(svc), "HEAD", write(tmp_path, doc()))
+    assert not any("git.properties" in (f.path or "") or "scratch.tmp" in (f.path or "") for f in scope.findings)
+    assert any(f.rule_id == "SCP-002" and f.path == ".gitignore" for f in scope.findings)
+    rec["java_version"] = "old-jdk"
+    rec.pop("env_values", None)
+    out.write_text(json.dumps(rec), encoding="utf-8")
+    before = out.read_text(encoding="utf-8")
+    monkeypatch.setattr(evidence.clip, "java_version", lambda env=None: "new-jdk")
+    again = evidence.rerun(str(out), str(svc))
+    assert "EVD-009" in ids(again) and out.read_text(encoding="utf-8") == before
+    assert (tmp_path / "ev" / "unit.rerun.json").is_file()
+    rec["env_values"] = {"JAVA_HOME": str(tmp_path / "missing-jdk")}
+    out.write_text(json.dumps(rec), encoding="utf-8")
+    refused = evidence.rerun(str(out), str(svc))
+    assert refused.status == "NOT_RUN" and "not overwritten" in refused.summary
+
+
+def test_rule_approval_is_valid_yaml_and_a_bad_file_blocks(svc, tmp_path):
+    import yaml
+    from crewline.expected_diff import add_rule
+    dest = tmp_path / "approvals.yaml"
+    res = add_rule(str(dest), "TIN-005", "src/test/java/x/SvcTest.java", "mohan", "keep: the assertion")
+    assert res.status == "PASS"
+    loaded = yaml.safe_load(dest.read_text(encoding="utf-8"))
+    assert loaded["approvals"][0]["reason"] == "keep: the assertion"
+    dest.write_text("approvals: [\n", encoding="utf-8")
+    assert "TIN-007" in ids(test_integrity.run(str(svc), "HEAD", str(dest)))
+
+
+def test_recording_commands_and_a_removed_exception(tmp_path):
+    from crewline import records
+    m = write(tmp_path, doc())
+    assert records.tracker_link(m, "MOSIP-9", "https://jira.example/MOSIP-9", "mohan").status == "PASS"
+    assert records.ac_add(m, "AC-9", "POST /x returns 400", api=True).status == "PASS"
+    assert records.scope_set(m, ["src/**"], "abc1234").status == "PASS"
+    assert records.decision_add(m, "jdk", "21", "mohan", "chat").status == "PASS"
+    assert records.approval_add(m, "gate_exception", "mohan", "deferred", "this gate", gate="unit_tests", exception=True,
+                                 no_follow_up="local only").status == "PASS"
+    assert records.approval_remove(m, "unit_tests", "mohan", "run it").status == "PASS"
+    saved = json.loads(Path(m).read_text(encoding="utf-8"))
+    assert saved["tracker"]["key"] == "MOSIP-9"
+    assert saved["requirements"]["acceptance_criteria"][0]["api"] is True
+    assert saved["scope"]["base_commit"] == "abc1234"
+    assert saved["decisions"][0]["value"] == "21"
+    assert saved["exceptions"][0]["removed_by"] == "mohan"
+    names = ["quality_gate", "full_regression", "secrets"] + manifest.load_template("feature")["required_gates"]
+    d = doc(current_state="QUALITY_GATE",
+            gates=[{"gate": g, "status": "PASS"} for g in names if g != "unit_tests"],
+            approvals=[{"action": "commit_pr", **HUMAN}],
+            exceptions=[{"action": "gate_exception", "gate": "unit_tests", **HUMAN}])
+    regression_record(tmp_path)
+    bind(d)
+    missing = {f.message.split()[2] for f in manifest.transition(write(tmp_path, d, "commit.json"), "COMMIT_PR").findings
+               if f.rule_id == "MAN-012"}
+    assert "unit_tests" not in missing
+    d["exceptions"][0]["removed_at"] = "2026-12-01T00:00:00Z"
+    missing = {f.message.split()[2] for f in manifest.transition(write(tmp_path, d, "removed.json"), "COMMIT_PR").findings
+               if f.rule_id == "MAN-012"}
+    assert "unit_tests" in missing
+
+
+def test_packet_appendix_counts_toward_the_cap(tmp_path):
+    d = doc(current_state="DESIGN",
+            gates=[{"gate": "requirement_clarity", "status": "PASS"},
+                   {"gate": "acceptance_readiness", "status": "PASS"},
+                   {"gate": "design_readiness", "status": "PASS"}])
+    (tmp_path / "packets").mkdir()
+    (tmp_path / "packets" / "DESIGN.md").write_text("ACs: AC-1\noptions: A vs B\nrecommendation: A\n", encoding="utf-8")
+    (tmp_path / "packets" / "DESIGN-extra.md").write_text("x" * 20000, encoding="utf-8")
+    (tmp_path / "packets" / "decisions").mkdir()
+    (tmp_path / "packets" / "decisions" / "ADR.md").write_text("y" * 20000, encoding="utf-8")
+    assert "PKT-001" in ids(manifest.transition(write(tmp_path, d), "TESTCASE_DESIGN"))
+
+
+def test_fail_on_ignores_a_pass_line(svc, tmp_path):
+    code = "print('PASS log has no Connection refused')\nprint('still fine')\n"
+    out = tmp_path / "ev" / "smoke.json"
+    res = evidence.capture(str(svc), str(out), [sys.executable, "-c", code], fail_on="Connection refused")
+    assert res.status == "PASS" and "EVD-005" not in ids(res)
+    bad = "print('Connection refused')\n"
+    res = evidence.capture(str(svc), str(tmp_path / "ev" / "bad.json"), [sys.executable, "-c", bad], fail_on="Connection refused")
+    assert "EVD-005" in ids(res) and "line 1" in res.to_text()
+
+
+def test_exclude_change_and_a_path_with_a_space(svc, tmp_path):
+    out = tmp_path / "ev" / "unit.json"
+    assert evidence.capture(str(svc), str(out), [sys.executable, "-c", "print('ok')"]).status == "PASS"
+    (svc / ".gitignore").write_text("target/\n", encoding="utf-8")
+    assert "EVD-010" in ids(evidence.run(str(out), str(svc)))
+    spaced = tmp_path / "my svc"
+    spaced.mkdir()
+    git(tmp_path, "init", "-q", str(spaced))
+    (spaced / "a.txt").write_text("a\n", encoding="utf-8")
+    commit_all(spaced, "base")
+    noted = evidence.capture(str(spaced), str(tmp_path / "ev" / "space.json"), [sys.executable, "-c", "print('ok')"])
+    assert "EVD-011" in ids(noted) and "subst" in noted.to_text()
+    alias = tmp_path / "alias"
+    alias.mkdir()
+    (spaced / ".crewline").mkdir()
+    (spaced / ".crewline" / "module.yaml").write_text("build:\n  path_alias: " + json.dumps(str(alias)) + "\n", encoding="utf-8")
+    used = evidence.capture(str(spaced), str(tmp_path / "ev" / "alias.json"), [sys.executable, "-c", "print('ok')"])
+    assert json.loads((tmp_path / "ev" / "alias.json").read_text(encoding="utf-8"))["cwd"] == str(alias.resolve())
+    assert "EVD-011" not in ids(used)
+
+
+def test_run_role_kind_base_findings_and_packet_hash(svc, tmp_path):
+    from crewline import records
+    from crewline.gates import Repo, _record_matches
+    out = tmp_path / "ev" / "unit-base.json"
+    base = evidence.capture(str(svc), str(out), [sys.executable, "-c", "raise SystemExit(1)"], role="baseline", kind="unit")
+    assert base.status == "PASS" and evidence.run(str(out), str(svc)).status == "PASS"
+    assert not _record_matches("unit_tests", out, {"role": "baseline", "kind": "unit"})
+    assert _record_matches("unit_tests", tmp_path / "ran.json", {"kind": "unit", "role": "candidate"})
+    assert Repo("m.json", {"scope": {"base_commit": "abc"}}, {"baseline_commit": "old"}).base == "abc"
+    d = doc(current_state="DESIGN",
+            gates=[{"gate": "requirement_clarity", "status": "PASS"},
+                   {"gate": "acceptance_readiness", "status": "PASS"},
+                   {"gate": "design_readiness", "status": "PASS"}])
+    (tmp_path / "packets").mkdir()
+    pkt = tmp_path / "packets" / "DESIGN.md"
+    pkt.write_text("ACs: AC-1\noptions: A vs B\nrecommendation: A\n", encoding="utf-8")
+    m = write(tmp_path, d)
+    assert records.packet_submit(m, "DESIGN", "solution-architect", "ctx").status == "PASS"
+    findings = tmp_path / "findings.json"
+    findings.write_text(json.dumps([{"id": "R1", "severity": "high", "path": "Svc.java:10", "status": "open"}]),
+                        encoding="utf-8")
+    assert records.review_findings(m, "implementation_review", str(findings)).status == "PASS"
+    assert manifest.transition(m, "TESTCASE_DESIGN").status == "PASS"
+    pkt.write_text(pkt.read_text(encoding="utf-8") + "changed\n", encoding="utf-8")
+    assert "PKT-006" in ids(manifest.transition(m, "TESTCASE_DESIGN"))
+    body, _, _ = pkt.read_text(encoding="utf-8").partition("changed")
+    pkt.write_text(body + "\n## Orchestrator notes\nchanged\n", encoding="utf-8")
+    assert "PKT-006" not in ids(manifest.transition(m, "TESTCASE_DESIGN"))
+    docker = tmp_path / "Dockerfile"
+    docker.write_text("COPY local.p12 /opt/app/\n", encoding="utf-8")
+    from crewline import secrets_scan
+    assert "SEC-008" in ids(secrets_scan.run([str(docker)], str(tmp_path), False))
+    assert "TIN-008" in ids(test_integrity.run(str(svc), "HEAD", manifest_path=write(tmp_path, doc(task_type="refactor"), "refactor.json")))
+
+
+def test_gate_hash_local_config_and_shared_dirty_tree(tmp_path, monkeypatch):
+    from crewline import records, task
+    path = write(tmp_path, doc())
+    assert records.stamp_gate(path, "input_readiness", "PASS", "tracker linked").status == "PASS"
+    saved = json.loads(Path(path).read_text(encoding="utf-8"))
+    saved["gates"][0]["status"] = "FAIL"
+    Path(path).write_text(json.dumps(saved), encoding="utf-8")
+    assert "MAN-021" in ids(manifest.check(path))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    (repo / "README.md").write_text("r\n", encoding="utf-8")
+    base = commit_all(repo, "base")
+    (repo / "local-dev-setup").mkdir()
+    (repo / "local-dev-setup" / "application-local.properties").write_text("a=b\n", encoding="utf-8")
+    (repo / "deploy").mkdir()
+    (repo / "deploy" / "down.sh").write_text("helm uninstall old\n", encoding="utf-8")
+    commit_all(repo, "change")
+    scope = doc(scope={"module": "m", "approved_paths": ["local-dev-setup/**", "deploy/**"], "repositories": []})
+    res = change_scope.run(str(repo), base, write(tmp_path, scope, name="scope.json"))
+    assert "SCP-007" in ids(res)
+    assert not any(f.rule_id == "SCP-002" and "local-dev-setup" in (f.path or "") for f in res.findings)
+    monkeypatch.setenv("CREWLINE_TASKS", str(tmp_path / "tasks"))
+    first = task.run("new", "T-one", "feature", None, None, None, None, [str(repo)])
+    second = task.run("new", "T-two", "bug-fix", None, None, None, None, [str(repo)])
+    assert first.status == "PASS" and second.status == "PASS"
+    (repo / "README.md").write_text("dirty\n", encoding="utf-8")
+    blocked = task.run("activate", "T-two")
+    assert "TSK-013" in ids(blocked)
+    (repo / "README.md").write_text("r\n", encoding="utf-8")
+    assert task.run("activate", "T-two").status == "PASS"
+
+
+def test_cheatsheet_batch_coverage_jar_and_doctor(tmp_path, monkeypatch):
+    from crewline import coverage, records, version
+    from crewline.__main__ import main
+    assert main(["cheatsheet"]) == 0
+    path = write(tmp_path, doc())
+    saved = records.batch_record(path, "b1", "running", ["src/A.java"], ["mosip-api"], "evidence/unit.json")
+    assert saved.status == "PASS"
+    row = json.loads(Path(path).read_text(encoding="utf-8"))["implementation"]["batches"][0]
+    assert row["status"] == "running" and row["containers"] == ["mosip-api"]
+    missing = coverage.run("", str(tmp_path), "m", commons_jar=str(tmp_path / "no-such.jar"))
+    assert missing.status == "NOT_RUN"
+    jar = tmp_path / "commons.jar"
+    jar.write_bytes(b"not a jar")
+    ran = coverage.run("", str(tmp_path), "m", commons_jar=str(jar))
+    assert ran.inputs["commons_version"] == "commons.jar" and len(ran.inputs["commons_sha256"]) == 64
+    where = version.run()
+    assert "dev checkout" in where.to_text() or "plugin cache" in where.to_text()
+
+
+def test_version_ack_budget_block_and_every_handover(tmp_path, monkeypatch):
+    from crewline import handover, task, version
+    running = version.current()
+    path = write(tmp_path, doc(crewline_version="0.0.1"))
+    assert "MAN-016" in ids(manifest.check(path))
+    assert version.acknowledge(path, running).status == "PASS"
+    assert "MAN-016" not in ids(manifest.check(path))
+    (tmp_path / "usage.json").write_text(json.dumps({"overall": {"budgeted": 50}, "budget": {"per_task": 10}}),
+                                        encoding="utf-8")
+    assert "USE-003" in ids(manifest.transition(path, "DESIGN"))
+    monkeypatch.setenv("CREWLINE_TASKS", str(tmp_path / "tasks"))
+    assert task.run("new", "T-a", "feature").status == "PASS"
+    assert task.run("new", "T-b", "bug-fix").status == "PASS"
+    both = handover.run(None, all_open=True)
+    assert both.status == "PASS" and "T-a" in both.to_text() and "T-b" in both.to_text()
+
+
+def test_scope_filename_probe_inherit_and_gate_owners(svc, tmp_path, monkeypatch):
+    from crewline import cold_start, tools
+    from crewline.result import Result
+    assert change_scope._match("src/main/java/Svc.java", "Svc.java")
+    assert not change_scope._match("src/main/java/Svc.java", "src/{main,test}/**")
+    owners = Result("cold-start")
+    cold_start.gate_owners(owners)
+    assert "CS-006" not in ids(owners)
+    batch = tools.probe([f"{sys.executable} -c \"raise SystemExit(2)\"", f"{sys.executable} -c \"print(1)\""])
+    assert batch.status == "PASS" and "PRB-001" in ids(batch) and "PRB-002" in ids(batch)
+    monkeypatch.setenv("CREWLINE_TASKS", str(tmp_path / "tasks"))
+    from crewline import task
+    first = task.run("new", "T-first", "feature")
+    assert first.status == "PASS"
+    src = json.loads(Path(first.inputs["manifest"]).read_text(encoding="utf-8"))
+    src["approvals"] = [{"action": "base_branch", "approver": "ada", "reason": "develop", "scope": "develop",
+                         "timestamp": "2026-01-01T00:00:00Z"}]
+    src["tracker"] = {"key": "MOSIP-1", "url": "https://jira.example/browse/MOSIP-1"}
+    Path(first.inputs["manifest"]).write_text(json.dumps(src), encoding="utf-8")
+    second = task.run("new", "T-second", "bug-fix", inherit="T-first")
+    assert second.status == "PASS"
+    copied = json.loads(Path(second.inputs["manifest"]).read_text(encoding="utf-8"))
+    assert copied["approvals"][0]["inherited_from"] == "T-first"
+    assert copied["tracker"]["key"] == "MOSIP-1"
+
+
+def test_readiness_impl_quality_and_tested_commit(svc, tmp_path, monkeypatch):
+    from crewline import hook, records
+    d = doc(current_state="DESIGN", tracker={"key": "MOSIP-9", "url": "https://jira.example/browse/MOSIP-9"})
+    path = write(tmp_path, d)
+    assert records.input_ready(path).status == "PASS"
+    saved = json.loads(Path(path).read_text(encoding="utf-8"))
+    assert next(g for g in saved["gates"] if g["gate"] == "input_readiness")["status"] == "PASS"
+    refused = records.review_record(path, "design_readiness", "PASS", "ctx-architect")
+    assert "REC-003" in ids(refused)
+    monkeypatch.setenv("CREWLINE_SUBAGENT", "1")
+    reviewed = records.review_record(path, "design_readiness", "PASS", "ctx-architect")
+    assert reviewed.status == "PASS"
+    saved = json.loads(Path(path).read_text(encoding="utf-8"))
+    assert saved["reviews"]["design_readiness"] == "PASS"
+    assert next(g for g in saved["gates"] if g["gate"] == "design_readiness")["recorded_by"] == "command"
+    recorded = records.impl_record(path, "src/App.java:10", "reuses the existing repository call")
+    assert recorded.status == "PASS"
+    rob = json.loads(Path(path).read_text(encoding="utf-8"))["implementation"]["robustness"]
+    assert rob["exception_reuse"].endswith(":10")
+    bare = doc(task_type="documentation", current_state="QUALITY_GATE",
+               gates=[{"gate": g, "status": "PASS"} for g in manifest.load_template("documentation")["required_gates"]])
+    qpath = write(tmp_path, bare, name="quality.json")
+    assert records.quality_gate(qpath).status == "PASS"
+    assert any(g["gate"] == "quality_gate" and g["status"] == "PASS"
+               for g in json.loads(Path(qpath).read_text(encoding="utf-8"))["gates"])
+    monkeypatch.setenv("CREWLINE_TASK_MANIFEST", path)
+    assert hook.detect_mode({"tool_name": "AskUserQuestion"}) == "ask"
+    assert hook.handle("ask", {"tool_name": "AskUserQuestion"})["permission"] == "allow"
+    marks = json.loads(Path(path).read_text(encoding="utf-8"))["usage_marks"]
+    assert marks[-1]["label"] == "wait: AskUserQuestion"
+    repo = ui_module(tmp_path)
+    gates = [{"gate": g, "status": "PASS"} for g in ["quality_gate", "full_regression", "secrets"]
+             + manifest.load_template("bug-fix")["required_gates"]]
+    bug = doc(task_type="bug-fix", current_state="QUALITY_GATE", gates=gates,
+              approvals=[{"action": "commit_pr", **HUMAN}],
+              scope={"module": "m", "repositories": [{"name": "m", "path": str(repo)}], "approved_paths": ["web-ui/src/**"]})
+    bind(bug)
+    regression_record(tmp_path, candidate="mod/ui-test/target/cucumber.json", name="full-regression-ui.json",
+                      tested_commit="deadbeef")
+    assert "REG-008" in ids(manifest.transition(write(tmp_path, bug), "COMMIT_PR"))
+
+
+def test_import_results_system_run_and_ac_file(svc, tmp_path, monkeypatch):
+    from crewline import records, task
+    monkeypatch.setenv("CREWLINE_TASKS", str(tmp_path / "tasks"))
+    made = task.run("new", "T-import", "feature", tracker_url="https://jira.example/browse/MOSIP-9")
+    assert made.status == "PASS"
+    manifest_path = made.inputs["manifest"]
+    saved = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    assert saved["tracker"]["key"] == "MOSIP-9"
+    packet = tmp_path / "DESIGN.md"
+    packet.write_text("AC-1: POST /x returns 400\n", encoding="utf-8")
+    assert records.ac_import(manifest_path, str(packet)).status == "PASS"
+    xml = tmp_path / "TEST-Svc.xml"
+    xml.write_text('<testsuite tests="1"><testcase name="returnsOne" classname="x.SvcTest"></testcase></testsuite>',
+                   encoding="utf-8")
+    assert records.import_results(manifest_path, str(xml)).status == "PASS"
+    assert json.loads(Path(manifest_path).read_text(encoding="utf-8"))["test_results"]["x.SvcTest.returnsOne"] == "PASS"
+    empty = evidence.capture(str(svc), str(tmp_path / "system.json"), [sys.executable, "-c", "print('Tests run: 0')"],
+                             kind="system")
+    assert "EVD-012" in ids(empty)
+    good = evidence.capture(str(svc), str(tmp_path / "system-ok.json"), [sys.executable, "-c", "print('Tests run: 2')"],
+                            kind="system")
+    assert "EVD-012" not in ids(good)
+
+
+def test_usage_mark_defaults_to_the_active_task(tmp_path, monkeypatch):
+    m = tmp_path / "task-manifest.json"
+    m.write_text(json.dumps(doc()), encoding="utf-8")
+    monkeypatch.setattr("crewline.workspace.active_manifest", lambda *a, **k: (m, "active"))
+    from crewline.__main__ import main
+    assert main(["usage", "--mark", "wait: user"]) == 0
+    assert json.loads(m.read_text(encoding="utf-8"))["usage_marks"][-1]["label"] == "wait: user"
+
+
+def test_cases_paired_by_unique_identifier_are_renames():
+    from crewline.apitestrig import Case
+    from crewline.expected_diff import _pair
+    before = Case("Create", "R", "a.yml", 1, {"uniqueIdentifier": "U1", "output": "ok"})
+    after = Case("Create_Smoke", "R", "a.yml", 1, {"uniqueIdentifier": "U1", "output": "ok"})
+    rows, _used = _pair({("a.yml", "Create"): before}, {("a.yml", "Create_Smoke"): after})
+    assert rows[0][2].name == "Create_Smoke" and rows[0][3] is True
+
+
 def test_adding_tests_passes_and_strict_blocks_edits(svc):
     p = svc / "src/test/java/x/SvcTest.java"
     p.write_text(p.read_text().replace("}\n}\n", "}\n  @Test\n  void three() { assertTrue(true); }\n}\n"))
@@ -734,6 +1206,56 @@ def test_usage_blind_meter_blocks(tmp_path, monkeypatch):
     assert "USE-001" in ids(res) and res.status != "PASS"
     monkeypatch.delenv("CLAUDECODE")
     assert "USE-006" in ids(usage.report(m, []))
+
+
+def test_usage_hook_refuses_sendmessage_and_wall_budget(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from crewline import evidence, guard, usage
+    from crewline.hook import handle
+    started = (datetime.now(timezone.utc) - timedelta(minutes=50)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    d = doc(started_at=started, task_type="bug-fix", risk_tier="L2")
+    m = write(tmp_path, d)
+    (tmp_path / "usage.json").write_text(json.dumps({
+        "budget": {"per_subagent": 100, "context_warn": 50, "per_task": 10**9, "wall_min": 100000,
+                   "plan_session_min": 100000, "plan_weekly_min": 100000},
+        "overall": {"budgeted": 1},
+        "by_agent": {"dev": {"budgeted": 500, "peak_context": 900}},
+    }), encoding="utf-8")
+    blocked = usage.hook_check(m, "SendMessage", "PreToolUse")
+    assert blocked.status == "FAIL" and "USE-014" in ids(blocked)
+    monkeypatch.setenv("CREWLINE_TASK_MANIFEST", m)
+    assert handle("usage", {"tool_name": "SendMessage", "hook_event_name": "PreToolUse"})["permission"] == "deny"
+    d["usage"] = {"budget": {"wall_min": 30, "plan_session_min": 100, "plan_weekly_min": 100000, "per_task": 10**9}}
+    m2 = write(tmp_path, d, "wall.json")
+    assert "USE-015" in ids(usage.report(m2, []))
+    assert usage.load_budget(doc(task_type="feature", risk_tier="L3"))["per_task"] >= 8000000
+    monkeypatch.delenv("CREWLINE_SUBAGENT", raising=False)
+    pkt = tmp_path / "packets" / "DESIGN.md"
+    assert "GRD-015" in ids(guard.check_write(str(pkt), m))
+    assert "GRD-014" in ids(guard.check_shell("python -m crewline packet submit --state DESIGN", m))
+    monkeypatch.setenv("CREWLINE_SUBAGENT", "1")
+    assert "GRD-014" not in ids(guard.check_shell("python -m crewline packet submit --state DESIGN", m))
+    assert "GRD-015" not in ids(guard.check_write(str(pkt), m))
+    repo = tmp_path / "svc"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    (repo / "src").mkdir()
+    (repo / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    commit_all(repo, "base")
+    (repo / "src" / "b.py").write_text("y = 2\n", encoding="utf-8")
+    d["scope"] = {"module": "svc", "approved_paths": ["src/a.py"], "repositories": [{"name": "svc", "path": str(repo)}]}
+    write(tmp_path, d)
+    assert "GRD-011" in ids(guard.post_shell(m))
+    manifest.stamp_manifest(m)
+    Path(m).write_text(Path(m).read_text(encoding="utf-8").replace("MOSIP-1", "MOSIP-9"), encoding="utf-8")
+    assert "MAN-023" in ids(manifest.transition(m, "DESIGN"))
+    ev = tmp_path / "evidence"
+    ev.mkdir()
+    sig = ["python", "-c", "raise SystemExit(1)"]
+    for name in ("a.json", "b.json"):
+        (ev / name).write_text(json.dumps({"command": " ".join(sig), "exit_code": 1}), encoding="utf-8")
+    third = evidence.capture(str(repo), str(ev / "c.json"), sig)
+    assert third.status == "FAIL" and "EVD-013" in ids(third)
 
 
 def test_usage_per_subagent_and_context_caps(tmp_path):
@@ -1893,3 +2415,271 @@ def test_dependency_is_checked_against_upstream_before_the_local_branch(tmp_path
     d = doc(hard_dependencies=[{"repo": str(local), "sha": side}], scope=scope)
     res = integration.dependencies(write(tmp_path, d))
     assert res.status == "FAIL" and "HD-002" in ids(res) and "upstream/develop" in res.to_text()
+
+
+def test_conditional_review_fast_path_and_run_summary(svc, tmp_path):
+    from crewline import guard, packets, records
+    from crewline.result import Result
+
+    path = write(tmp_path, doc())
+    refused = records.review_record(path, "implementation_review", "PASS_CONDITIONAL", "rev-1")
+    assert "REC-001" in ids(refused)
+    proof = tmp_path / "proof.txt"
+    proof.write_text("green\n", encoding="utf-8")
+    ok = records.review_record(path, "implementation_review", "PASS_CONDITIONAL", "rev-1", "suite green on Java 17", str(proof))
+    assert ok.status == "PASS", ok.to_text()
+    saved = json.loads(Path(path).read_text(encoding="utf-8"))
+    assert saved["reviews"]["implementation_review"] == "PASS_CONDITIONAL"
+    assert "suite green" in saved["reviews"]["conditional"]["implementation_review"]["condition"]
+
+    tracker = dict(doc()["tracker"])
+    tracker["issue_type"] = "Sub-task"
+    tracker["subtasks"] = []
+    sub = manifest.transition(write(tmp_path, doc(current_state="GITHUB_PLANNING", tracker=tracker), "sub.json"), "REPO_READY")
+    assert "MAN-018" in ids(sub) and "Sub-task" in sub.to_text()
+
+    tooling = manifest.load_template("dev-tooling")
+    fast = manifest.load_template("bug-fix-fast")
+    assert tooling["task_type"] == "dev-tooling" and "Smoke-level" in tooling["notes"]
+    assert "TESTCASE_DESIGN" not in fast["path"] and fast["entry_guards"]["IMPLEMENTATION"]
+
+    tasks = tmp_path / "tasks"
+    (tasks / "T2").mkdir(parents=True)
+    (tasks / "T2" / "task-manifest.json").write_text(json.dumps({"test_results": {"ac-9": "PASS"}}), encoding="utf-8")
+    ac = {"id": "AC-1", "text": "the stack stays up", "depends_on": {"task": "T2"}, "test_ids": ["ac-9"]}
+    trace_doc = doc(requirements={"source_refs": [], "acceptance_criteria": [ac], "open_ambiguities": 0}, test_results={})
+    trace_path = tasks / "T1" / "task-manifest.json"
+    trace_path.parent.mkdir()
+    trace_path.write_text(json.dumps(trace_doc), encoding="utf-8")
+    traced = traceability.run(str(trace_path))
+    assert "TRC-010" in ids(traced)
+
+    assert "DCO" in guard.check_shell("git commit -m hi").to_text()
+    assert "DCO" in guard.check_shell("git commit -s -m 'Co-authored-by: Bot <b@b.example>'").to_text()
+    assert "GRD-016" in ids(guard.check_shell("sed -i s/a/b/ src/A.java"))
+
+    fresh = doc(reviews={"implementation_review": "FINDINGS", "fresh_context_review": "NOT_STARTED",
+                         "findings": {"implementation_review": [{"id": "F1", "text": "resolved by a null check"}]}})
+    fresh_path = write(tmp_path, fresh, "fresh.json")
+    assert packets.build_fresh(fresh_path).status == "PASS"
+    packet = (tmp_path / "packets" / "FRESH_CONTEXT_REVIEW.md").read_text(encoding="utf-8")
+    assert "F1" in packet and "resolved" not in packet.lower()
+
+    sec = Result("x")
+    manifest._security_reopen({"reviews": {"security_review": "NOT_APPLICABLE",
+                                            "findings": {"implementation_review": [{"id": "S1", "severity": "security"}]}}}, sec)
+    assert "MAN-027" in ids(sec)
+    proof_res = Result("x")
+    manifest._fix_proof(str(tmp_path / "task-manifest.json"), fresh, proof_res)
+    assert "FIX-001" in ids(proof_res)
+    (tmp_path / "evidence").mkdir(exist_ok=True)
+    (tmp_path / "evidence" / "fix-proof.json").write_text(
+        json.dumps({"before_exit_code": 1, "after_exit_code": 0}), encoding="utf-8")
+    proof_ok = Result("x")
+    manifest._fix_proof(str(tmp_path / "task-manifest.json"), fresh, proof_ok)
+    assert "FIX-001" not in ids(proof_ok)
+
+    ev = tmp_path / "evidence"
+    ev.mkdir(exist_ok=True)
+    (ev / "earlier.json").write_text(json.dumps({"env": ["OLD"], "exit_code": 0}), encoding="utf-8")
+    (ev / "reactor-install.json").write_text(json.dumps({"exit_code": 0}), encoding="utf-8")
+    out = ev / "run.json"
+    ran = evidence.capture(str(svc), str(out), [sys.executable, "-c", "print('PASS com.example.One'); print('FAIL com.example.Two')", "-am"],
+                           env=["NEW=1"])
+    assert ran.status == "PASS", ran.to_text()
+    rec = json.loads(out.read_text(encoding="utf-8"))
+    assert rec["checks"] == [{"status": "PASS", "name": "com.example.One"}, {"status": "FAIL", "name": "com.example.Two"}]
+    assert "-am" not in rec["command"] and "env" in rec["changed_since_previous_run"]
+    assert "PASS com.example.One" in evidence.show(str(out)).to_text()
+
+    caller = tmp_path / "caller"
+    caller.mkdir()
+    (caller / "pom.xml").write_text("<project/>", encoding="utf-8")
+    roots, note = evidence.report_roots(tmp_path / "missing-repo", ["mvn", "-f", "pom.xml", "test"], caller=str(caller))
+    assert caller.resolve() in roots and note == ""
+
+
+def test_http_contract_approvals_and_oracle(svc, tmp_path, monkeypatch):
+    from crewline import guard, http_contract, records
+    from crewline.result import Result
+
+    src = svc / "src/main/java/x"
+    (src / "Advice.java").write_text(
+        "@ControllerAdvice\n@Order(HIGHEST_PRECEDENCE)\nclass Advice {}\n"
+        "@GetMapping(\"/old\")\nvoid f(){ authorizedRoles.getPolicy();\n}\n", encoding="utf-8")
+    (svc / "src/test/resources").mkdir(parents=True)
+    (svc / "src/test/resources/application-test.properties").write_text("Policy=\n", encoding="utf-8")
+    blocked = http_contract.run(str(svc), evidence=str(tmp_path / "evidence"))
+    assert "ADV-002" in ids(blocked) and "ROLE-001" in ids(blocked)
+    (tmp_path / "evidence").mkdir(exist_ok=True)
+    (tmp_path / "evidence" / "status.json").write_text('{"codes": [401, 403]}\n', encoding="utf-8")
+    (svc / "src/test/resources/application-test.properties").write_text("Policy=ADMIN\n", encoding="utf-8")
+    (tmp_path / "evidence" / "http-status-base.json").write_text('{"t": 200}\n', encoding="utf-8")
+    (tmp_path / "evidence" / "http-status-branch.json").write_text('{"t": 403}\n', encoding="utf-8")
+    again = http_contract.run(str(svc), evidence=str(tmp_path / "evidence"))
+    assert "ADV-002" not in ids(again) and "ROLE-001" not in ids(again) and "ROLE-002" in ids(again)
+
+    commit_all(svc, "advice")
+    (src / "Advice.java").write_text("@GetMapping(\"/new\")\nclass Advice {}\n", encoding="utf-8")
+    out = tmp_path / "oracle.json"
+    oracle = http_contract.endpoints(str(svc), "HEAD", str(out))
+    assert oracle.status == "PASS", oracle.to_text()
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    assert saved["endpoints"][0]["path"] == "/old"
+
+    report = tmp_path / "report.md"
+    report.write_text("It works on Windows via .bat\n", encoding="utf-8")
+    assert "RPT-001" in ids(http_contract.report_claims(str(report)))
+    (tmp_path / "evidence" / "win.json").write_text("{}\n", encoding="utf-8")
+    report.write_text("It works on Windows via .bat evidence/win.json\n", encoding="utf-8")
+    assert http_contract.report_claims(str(report)).status == "PASS"
+
+    path = write(tmp_path, doc(reviews={"implementation_review": "FINDINGS", "fresh_context_review": "NOT_STARTED",
+                                        "findings": {"implementation_review": [{"id": "F1", "severity": "low"}]}}))
+    monkeypatch.setenv("CREWLINE_SUBAGENT", "1")
+    monkeypatch.setenv("CREWLINE_REVIEWER", "ctx-review")
+    assert "REC-005" in ids(records.review_record(path, "implementation_review", "FINDINGS", "someone-else"))
+    assert "APR-001" in ids(records.approval_add(path, "commit_pr", "mohan", "yes", "this"))
+    proof = tmp_path / "answer.txt"
+    proof.write_text("mohan said yes\n", encoding="utf-8")
+    assert records.approval_add(path, "commit_pr", "mohan", "yes", "this", evidence=str(proof)).status == "PASS"
+    assert "APR-002" in ids(records.approval_add(path, "design", "mohan", "yes", "F9", targets=["F9"], evidence=str(proof)))
+    stood = records.approval_add(path, "standing", "mohan", "yes", "gates", gates=["unit_tests"], expires="2099-01-01T00:00:00Z",
+                                 evidence=str(proof))
+    assert stood.status == "PASS", stood.to_text()
+    monkeypatch.delenv("CREWLINE_SUBAGENT")
+    preview = records.tracker_preview(path)
+    assert "will create 1 parent" in preview.to_text() and "TRK-002" in ids(preview)
+    assert "GRD-017" in ids(guard.check_shell("gh issue create --title t", path))
+    covered = Result("x")
+    manifest._required_gates(manifest.Ctx(json.loads(Path(path).read_text(encoding="utf-8"))), covered)
+    assert not any("unit_tests" in f.message for f in covered.findings)
+
+
+def test_section_17_capabilities(svc, tmp_path, monkeypatch):
+    from crewline import capabilities, records, task
+
+    assert "helm_ingress" in capabilities.missing_decisions({"task_type": "service-consolidation", "decisions": []})
+    assert capabilities.missing_decisions({"task_type": "feature"}) == []
+    assert manifest.load_template("service-consolidation")["task_type"] == "service-consolidation"
+
+    old = tmp_path / "old.properties"
+    merged = tmp_path / "merged.properties"
+    old.write_text("limit=3\n", encoding="utf-8")
+    merged.write_text("limit=9\n", encoding="utf-8")
+    assert "CFG-001" in ids(capabilities.config_merge([str(old)], str(merged)))
+    assert capabilities.config_merge([str(old)], str(merged), ["limit"]).status == "PASS"
+
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "Old.java").write_text("@Service\nclass Pool {}\n", encoding="utf-8")
+    (tmp_path / "merged").mkdir()
+    (tmp_path / "merged" / "New.java").write_text(
+        "@Service\nclass Tls {}\n@Bean\nPool client() { return null; }\nprivate final Pool client;\n", encoding="utf-8")
+    (tmp_path / "merged" / "Pool.java").write_text("@Configuration\nclass Pool {}\n", encoding="utf-8")
+    beans = capabilities.beans(str(tmp_path / "app"), str(tmp_path / "merged"))
+    assert "BEAN-001" in ids(beans)
+
+    mock = tmp_path / "mocks" / "keycloak.json"
+    mock.parent.mkdir()
+    mock.write_text('{"request": {}, "client": "a", "admin": true, "error": 401, "keys": [{"kty": "R"}]}\n', encoding="utf-8")
+    assert "MCK-001" in ids(capabilities.mocks(str(tmp_path))) and "MCK-002" in ids(capabilities.mocks(str(tmp_path)))
+
+    assert "SPL-001" in ids(capabilities.split_lint("refactor the client and upgrade the dependency"))
+    assert "REF-004" in ids(capabilities.refs_check([str(tmp_path / "missing.txt")]))
+    upstream = tmp_path / "up"
+    upstream.mkdir()
+    (upstream / "note.md").write_text("x\n", encoding="utf-8")
+    assert capabilities.refs_check(["note.md"], str(upstream)).status == "PASS"
+
+    made = capabilities.scaffold(str(tmp_path / "mod"))
+    assert (tmp_path / "mod" / "local-dev-setup" / "docker-compose.yml").is_file() and made.status == "PASS"
+    assert "sources jar" in capabilities.deps_source("no.such:missing:1", str(tmp_path / "src.jar")).summary
+
+    (svc / "openapi.yaml").write_text("openapi: 3\n", encoding="utf-8")
+    commit_all(svc, "api")
+    (svc / "openapi.yaml").write_text("openapi: 4\n", encoding="utf-8")
+    (svc / "retired.txt").write_text("old.svc.mosip\n", encoding="utf-8")
+    report = capabilities.compatibility(str(svc), "HEAD", str(tmp_path / "compatibility.json"), ["old.svc.mosip"])
+    body = json.loads((tmp_path / "compatibility.json").read_text(encoding="utf-8"))
+    assert report.status == "PASS" and "openapi.yaml" in body["openapi_or_yaml_changed"] and body["retired"]
+
+    (svc / "helm").mkdir()
+    (svc / "helm" / "Chart.yaml").write_text("name: a\n", encoding="utf-8")
+    git(svc, "add", "helm/Chart.yaml")
+    assert "helm/**" in capabilities.helm_gap(str(svc), str(tmp_path / "evidence"))
+    (tmp_path / "evidence").mkdir(exist_ok=True)
+    (tmp_path / "evidence" / "helm-template.json").write_text("helm template\nct lint\n", encoding="utf-8")
+    assert capabilities.helm_gap(str(svc), str(tmp_path / "evidence")) == ""
+
+    monkeypatch.setenv("CREWLINE_TASKS", str(tmp_path / "tasks"))
+    created = task.run("new", "jira-1", "documentation", from_jira="https://jira.example/browse/MOSIP-3")
+    assert created.status == "PASS", created.to_text()
+    saved = json.loads((tmp_path / "tasks" / "jira-1" / "task-manifest.json").read_text(encoding="utf-8"))
+    assert saved["tracker"]["system"] == "jira" and saved["tracker"]["key"] == "MOSIP-3"
+    bare = task.run("new", "none-1", "documentation", no_ticket="spike with no ticket")
+    assert json.loads((tmp_path / "tasks" / "none-1" / "task-manifest.json").read_text())["tracker"]["waived"]["reason"].startswith("spike")
+    assert bare.status == "PASS"
+
+    clone = tmp_path / "clone"
+    clone.mkdir()
+    place = json.loads((tmp_path / "tasks" / "jira-1" / "task-manifest.json").read_text(encoding="utf-8"))
+    place["workspace"] = {"checkout_mode": "in_place", "clone": str(clone),
+                          "worktrees": [{"path": str(clone), "branch": "develop", "purpose": "task"}]}
+    (tmp_path / "tasks" / "jira-1" / "task-manifest.json").write_text(json.dumps(place), encoding="utf-8")
+    assert "work in place" in task.run("worktree", "jira-1").to_text()
+    (tmp_path / "tasks" / "jira-1" / "final-report.md").write_text("done\n", encoding="utf-8")
+    closed = task.run("close", "jira-1", report=str(tmp_path / "tasks" / "jira-1" / "final-report.md"))
+    assert "kept" in closed.to_text() and clone.is_dir()
+
+    packet = tmp_path / "tasks" / "none-1" / "packets" / "DESIGN.md"
+    packet.parent.mkdir()
+    (tmp_path / "tasks" / "none-1" / "evidence").mkdir()
+    (tmp_path / "tasks" / "none-1" / "evidence" / "run.json").write_text("{}\n", encoding="utf-8")
+    packet.write_text("see evidence/run.json\n", encoding="utf-8")
+    submitted = records.packet_submit(str(tmp_path / "tasks" / "none-1" / "task-manifest.json"), "DESIGN", "architect", "ctx-1")
+    assert submitted.status == "PASS", submitted.to_text()
+    stored = json.loads((tmp_path / "tasks" / "none-1" / "task-manifest.json").read_text(encoding="utf-8"))
+    assert stored["packets"]["DESIGN"]["evidence_paths"] == ["evidence/run.json"]
+
+    cov = doc(current_state="INTAKE", requirements={"source_refs": [], "acceptance_criteria": [], "open_ambiguities": 0,
+                                                    "goal": "raise coverage"})
+    cov_path = write(tmp_path, cov, "cov.json")
+    moved = manifest.transition(cov_path, "INPUT_VALIDATION")
+    assert "COV-010" in ids(moved)
+
+
+def test_generic_practice_checks(tmp_path):
+    from crewline.practice import run
+
+    root = tmp_path / "mod"
+    java = root / "src/main/java"
+    test = root / "src/test/java"
+    res = root / "src/main/resources"
+    for folder in (java, test, res):
+        folder.mkdir(parents=True)
+    (root / "cases.yml").write_text(
+        "uniqueIdentifier: smoke-1\ntags: Smoke\ndependsOn: producer-1\n---\n"
+        "uniqueIdentifier: producer-1\ntags: Regression\n", encoding="utf-8")
+    (java / "Paths.java").write_text("class Paths { void f(java.net.URL u) { new File(u.getPath()); } }\n", encoding="utf-8")
+    (java / "Token.java").write_text("class TokenFilter { void f() { throw new JWTDecodeException(); } }\n", encoding="utf-8")
+    (java / "Advice.java").write_text(
+        "@ExceptionHandler(AuthException.class)\nResponseEntity x() { return ResponseEntity.ok(null); }\n", encoding="utf-8")
+    (java / "Run.java").write_text("class Run { void f() { try { } catch (Exception e) { System.exit(0); } } }\n", encoding="utf-8")
+    (java / "Log.java").write_text("class Log { void f(HttpServletRequest r) { log.info(r.getRemoteAddr()); } }\n", encoding="utf-8")
+    (test / "Web.java").write_text("@Mock Service svc; void t(MockMvc mvc) { mvc.perform(get(\"/x\")).andExpect(status().isOk()); }\n", encoding="utf-8")
+    (res / "app.properties").write_text("db.password=local-secret\npolicy.role=\nmanagement.endpoints.web.exposure.include=refresh,health\n", encoding="utf-8")
+    (root / "pom.xml").write_text(
+        "<dependency><artifactId>hibernate-core</artifactId><version>6.4.0</version></dependency>\n", encoding="utf-8")
+    (java / "OldApi.java").write_text("import org.hibernate.Criteria;\nclass OldApi {}\n", encoding="utf-8")
+    found = ids(run(str(root)))
+    for rule in ("SMK-001", "PTH-001", "API-001", "AUTH-001", "AUTH-002", "RUN-001", "TST-001", "PKG-001", "CFG-003", "LOG-001", "ACT-001"):
+        assert rule in found, found
+    (root / "pom.xml").write_text(
+        "<dependency><artifactId>hibernate-core</artifactId><version>5.3.0</version></dependency>\n", encoding="utf-8")
+    (java / "OldApi.java").write_text("class OldApi {}\n", encoding="utf-8")
+    assert "EOL-001" in ids(run(str(root)))
+    assert "EOL-001" not in ids(run(str(root), decisions=["eol:hibernate-core"]))
+    clean = tmp_path / "clean"
+    clean.mkdir()
+    (clean / "Ok.java").write_text("class Ok {}\n", encoding="utf-8")
+    assert run(str(clean)).status == "PASS"

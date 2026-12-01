@@ -197,6 +197,13 @@
                 },
                 "description": "uniqueIdentifier or fully qualified unit test name"
               },
+              "depends_on": {
+                "type": "object",
+                "description": "another task whose test_results count for this AC (TRC-010)",
+                "properties": {
+                  "task": {"type": "string"}
+                }
+              },
               "nfr": {
                 "type": "boolean"
               },
@@ -373,6 +380,7 @@
           "enum": [
             "NOT_STARTED",
             "PASS",
+            "PASS_CONDITIONAL",
             "FINDINGS",
             "WAIVED"
           ]
@@ -381,6 +389,7 @@
           "enum": [
             "NOT_STARTED",
             "PASS",
+            "PASS_CONDITIONAL",
             "FINDINGS",
             "WAIVED"
           ]
@@ -400,6 +409,26 @@
             "WAIVED",
             "NOT_APPLICABLE"
           ]
+        },
+        "design_readiness": {
+          "enum": ["NOT_STARTED", "PASS", "FINDINGS", "WAIVED", "NOT_APPLICABLE"]
+        },
+        "plan_readiness": {
+          "enum": ["NOT_STARTED", "PASS", "FINDINGS", "WAIVED", "NOT_APPLICABLE"]
+        },
+        "testcase_readiness": {
+          "enum": ["NOT_STARTED", "PASS", "FINDINGS", "WAIVED", "NOT_APPLICABLE"]
+        },
+        "conditional": {
+          "type": "object",
+          "description": "PASS_CONDITIONAL: the condition and the evidence that met it. It is not a PASS.",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "condition": {"type": "string"},
+              "evidence": {"type": "string"}
+            }
+          }
         }
       }
     },
@@ -421,7 +450,8 @@
               "FAIL",
               "BLOCKED",
               "NOT_RUN",
-              "NOT_APPLICABLE"
+              "NOT_APPLICABLE",
+              "WAIVED"
             ]
           },
           "required": {
@@ -453,6 +483,13 @@
           "checked_at": {
             "type": "string",
             "description": "when the gate was last run (crewline gates refresh)"
+          },
+          "entry_hash": {
+            "type": "string",
+            "description": "sha256 of the recorded gate fields. A hand edit fails MAN-021."
+          },
+          "recorded_by": {
+            "type": "string"
           }
         }
       }
@@ -684,7 +721,10 @@
         "release",
         "test-automation",
         "module-onboarding",
-        "documentation"
+        "documentation",
+        "dev-tooling",
+        "bug-fix-fast",
+        "service-consolidation"
       ],
       "description": "selects core/workflows/<task_type>.yaml; absent = test-automation (SDET assistant manifests)"
     },
@@ -725,6 +765,21 @@
     "implementation": {
       "type": "object",
       "properties": {
+        "batches": {
+          "type": "array",
+          "description": "implementation batches recorded as the developer goes (crewline batch record)",
+          "items": {
+            "type": "object",
+            "required": ["id", "status"],
+            "properties": {
+              "id": {"type": "string"},
+              "status": {"enum": ["running", "done", "stopped"]},
+              "files": {"type": "array", "items": {"type": "string"}},
+              "containers": {"type": "array", "items": {"type": "string"}},
+              "evidence": {"type": "string"}
+            }
+          }
+        },
         "authors": {
           "type": "array",
           "items": {
@@ -1124,6 +1179,10 @@
         }
       }
     },
+    "version_ack": {
+      "type": "string",
+      "description": "Crewline version the user acknowledged after reading CHANGELOG.md (crewline version --ack). MAN-016 stays quiet for this version."
+    },
     "crewline_version": {
       "type": "string",
       "pattern": "^\\d+\\.\\d+\\.\\d+$",
@@ -1228,7 +1287,23 @@
             "user_waiver"
           ],
           "description": "full_regression_waiver: why it was not run"
-        }
+        },
+        "human_evidence": {
+          "type": "string",
+          "description": "file quoting the person's answer (APR-001)"
+        },
+        "targets": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "finding ids present when the user answered (APR-002)"
+        },
+        "gates": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "standing approval: gates this one decision covers"
+        },
+        "expires": {"type": "string"},
+        "task_id": {"type": "string"}
       }
     }
   }
