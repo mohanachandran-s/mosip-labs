@@ -460,10 +460,10 @@ def main(argv: list[str] | None = None) -> int:
             repo, upstream, base = a.repo, a.upstream, a.base
             if a.manifest and not (repo and upstream and base):
                 doc = json.loads(Path(a.manifest).read_text(encoding="utf-8"))
-                scope = doc.get("scope") or {}
-                entry = next((r for r in scope.get("repositories") or [] if r.get("path")), {})
+                manifest_scope = doc.get("scope") or {}
+                entry = next((r for r in manifest_scope.get("repositories") or [] if r.get("path")), {})
                 repo = repo or entry.get("path") or ""
-                base = base or scope.get("base_commit") or entry.get("baseline_commit") or entry.get("base_commit") or ""
+                base = base or manifest_scope.get("base_commit") or entry.get("baseline_commit") or entry.get("base_commit") or ""
                 if not upstream and entry.get("base_branch"):
                     upstream = f"{entry.get('upstream_remote') or 'upstream'}/{entry['base_branch']}"
             if not (repo and upstream and base):
@@ -599,11 +599,11 @@ def main(argv: list[str] | None = None) -> int:
             res = evidence.run(a.record, a.repo)
         elif a.cmd == "change-scope":
             doc = json.loads(Path(a.manifest).read_text(encoding="utf-8"))
-            scope = doc.get("scope") or {}
+            manifest_scope = doc.get("scope") or {}
             repo, base = a.repo, a.base
-            repos = scope.get("repositories") or []
+            repos = manifest_scope.get("repositories") or []
             if not base:
-                base = scope.get("base_commit") or next((r.get("baseline_commit") or r.get("base_commit") or r.get("base_ref")
+                base = manifest_scope.get("base_commit") or next((r.get("baseline_commit") or r.get("base_commit") or r.get("base_ref")
                                                          for r in repos if r.get("baseline_commit") or r.get("base_commit") or r.get("base_ref")), "")
             if not repo:
                 repo = next((r.get("path") for r in repos if r.get("path")), "")

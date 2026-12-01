@@ -62,7 +62,9 @@ def path_ignored(path: str, patterns: list[str]) -> bool:
     path = path.replace("\\", "/")
     name = path.rsplit("/", 1)[-1]
     for pattern in patterns:
-        pattern = pattern.replace("\\", "/").lstrip("./")
+        pattern = pattern.replace("\\", "/")
+        if pattern.startswith("./"):
+            pattern = pattern[2:]
         if fnmatch.fnmatchcase(path, pattern) or fnmatch.fnmatchcase(name, pattern):
             return True
         if pattern.startswith("**/"):

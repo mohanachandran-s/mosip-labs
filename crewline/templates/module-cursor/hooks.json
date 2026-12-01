@@ -24,25 +24,25 @@
         "failClosed": true
       },
       {
-        "command": "python .cursor/crewline.py hook usage",
-        "matcher": "Agent|SendMessage",
+        "command": "python .cursor/crewline.py hook usage --cursor",
+        "matcher": "Agent|SendMessage|Task|AskUserQuestion",
         "failClosed": true
       }
     ],
     "postToolUse": [
       {
-        "command": "python .cursor/crewline.py hook post",
+        "command": "python .cursor/crewline.py hook post --cursor",
         "matcher": "Bash|PowerShell|Shell"
       }
     ],
     "subagentStop": [
       {
-        "command": "python .cursor/crewline.py hook usage"
+        "command": "python .cursor/crewline.py hook usage --cursor"
       }
     ],
     "preCompact": [
       {
-        "command": "python .cursor/crewline.py hook precompact"
+        "command": "python .cursor/crewline.py hook precompact --cursor"
       }
     ]
   }

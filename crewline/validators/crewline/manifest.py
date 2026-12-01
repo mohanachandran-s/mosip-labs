@@ -166,8 +166,8 @@ class Ctx:
             return ok, f"approval '{guard['approval']}' recorded with {', '.join(APPROVAL_FIELDS)}"
         gate = guard.get("gate") or (guard["path"].split(".", 1)[1] if guard.get("path", "").startswith("reviews.") else "")
         owner = self.gate_state.get(gate)
-        if owner and owner not in self.path:
-            return True, ""                  # the gate's (or review's) state is not on this task type's path: not applicable
+        if owner and owner not in self.path and gate not in (self.tpl.get("required_gates") or []):
+            return True, ""                  # off this path, unless the template still requires the gate
         if gate in self.tpl.get("not_applicable_gates", {}) and gate not in self.tpl.get("required_gates", []) \
                 and gate not in NEVER_WAIVABLE:
             return True, ""                  # the template states why this type has nothing for the gate to measure
@@ -857,17 +857,20 @@ def _release_snapshots(doc: dict, res: Result) -> None:
 
 
 def _review_moved(doc: dict, res: Result) -> None:
-    recorded = ((doc.get("reviews") or {}).get("reviewed_at_commit") or {}).get("implementation_review")
+    reviews = doc.get("reviews") or {}
+    recorded = (reviews.get("reviewed_at_commit") or {}).get("implementation_review")
+    recorded_digest = (reviews.get("reviewed_at_digest") or {}).get("implementation_review")
     repos = (doc.get("scope") or {}).get("repositories") or []
     path = repos[0].get("path") if repos else ""
-    if not recorded or not path:
+    if not path or not (recorded or recorded_digest):
         return
     try:
-        from .gitio import head
-        now = head(path)
+        from .gitio import head, worktree_digest
+        now = head(path) if recorded else ""
+        digest = worktree_digest(path) if recorded_digest else ""
     except (RuntimeError, OSError):
         return
-    if now and now != recorded:
+    if (recorded and now and now != recorded) or (recorded_digest and digest != recorded_digest):
         res.add("MAN-025", BLOCK, "the checkout moved after implementation_review; record the review again",
                 remediation="crewline review record --review implementation_review")
 

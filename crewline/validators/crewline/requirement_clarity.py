@@ -40,7 +40,7 @@ def _refactor_behaviour(doc: dict, res: Result) -> Result:
     acs = (doc.get("requirements") or {}).get("acceptance_criteria") or []
     text = " ".join(str(ac.get("text") or "") for ac in acs).lower()
     missing = [word for word in ("endpoint", "error", "auth") if word not in text]
-    if not acs or missing or "green" not in text and "pass" not in text:
+    if not acs or missing or not re.search(r"\b(?:green|pass(?:ed|es|ing)?)\b", text):
         res.add("REQ-007", BLOCK, "refactor needs behaviour-preservation ACs: same endpoints, error bodies, auth outcomes, "
                 "and the base tests stay green",
                 remediation="record those ACs before leaving INPUT_VALIDATION")

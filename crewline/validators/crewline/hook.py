@@ -36,6 +36,16 @@ def _permission(res, *, ask_on_fail: bool = False) -> dict:
 
 
 def to_claude(cursor_out: dict, event: str) -> dict:
+    if event in ("PostToolUse", "postToolUse"):
+        text = cursor_out.get("additional_context") or ""
+        if not text:
+            return {}
+        return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
+    if event in ("SubagentStop", "subagentStop"):
+        if cursor_out.get("permission", "allow") == "allow":
+            return {}
+        return {"decision": "block",
+                "reason": cursor_out.get("agent_message") or cursor_out.get("user_message") or ""}
     if "additional_context" in cursor_out:
         return {"hookSpecificOutput": {
             "hookEventName": event or "SessionStart",
@@ -130,21 +140,29 @@ def handle(mode: str, payload: dict, cwd: str | None = None) -> dict:
             return {"permission": "allow"}
         from . import usage
         tool = str(payload.get("tool_name") or "")
+        if tool == "Task":
+            tool = "Agent"
         event = str(payload.get("hook_event_name") or "")
         return _permission(usage.hook_check(manifest, tool, event))
     if mode == "post":
         if not manifest:
             return {"permission": "allow"}
         from .guard import post_shell
-        return _permission(post_shell(manifest, _cwd_from(payload)))
+        res = post_shell(manifest, _cwd_from(payload))
+        blocking = [f for f in res.findings if f.severity == BLOCK and not f.approved_by]
+        if not blocking and res.status != "NOT_RUN":
+            return {"permission": "allow"}
+        msg = "Crewline guard: " + "; ".join(f"{f.rule_id}: {f.message}" for f in blocking)
+        return {"additional_context": msg, "user_message": msg}
     if mode == "precompact":
         if manifest:
             from . import handover
-            handover.run(None)
+            handover.run(manifest)
             brief = session.task_brief(Path(manifest))
         else:
             brief = ""
-        return {"additional_context": ("Crewline resume written before compact. " + brief).strip()}
+        msg = ("Crewline resume written before compact. " + brief).strip()
+        return {"user_message": msg, "additional_context": msg}
     if mode == "shell":
         return _permission(check_shell(_command_from(payload), manifest))
     if mode == "write":
@@ -205,7 +223,7 @@ def detect_mode(payload: dict) -> str:
     tool = str(payload.get("tool_name") or "")
     if event in ("PostToolUse", "postToolUse") and tool in ("Bash", "PowerShell", "Shell"):
         return "post"
-    if tool in ("Agent", "SendMessage"):
+    if tool in ("Agent", "SendMessage", "Task"):
         return "usage"
     if tool in ("Write", "Edit", "StrReplace"):
         return "write"

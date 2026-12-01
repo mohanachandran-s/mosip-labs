@@ -125,11 +125,23 @@ def _synthetic(res: Result) -> None:
 def gate_owners(res: Result) -> None:
     """Every gate a template requires names a command or a reviewer. A stamp with neither can be hand-written."""
     import yaml
-    spec = yaml.safe_load(manifest.GATES.read_text(encoding="utf-8"))["gates"]
-    required: set[str] = set()
-    for path in manifest.TEMPLATES.glob("*.yaml"):
-        doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        required.update(doc.get("required_gates") or [])
+    try:
+        spec_doc = yaml.safe_load(manifest.GATES.read_text(encoding="utf-8"))
+        if not isinstance(spec_doc, dict) or not isinstance(spec_doc.get("gates"), dict):
+            raise ValueError("quality-gates.yaml has no gates mapping")
+        spec = spec_doc["gates"]
+        required: set[str] = set()
+        for path in manifest.TEMPLATES.glob("*.yaml"):
+            doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+            if not isinstance(doc, dict):
+                raise ValueError(f"{path.name} is not a mapping")
+            gates = doc.get("required_gates") or []
+            if not isinstance(gates, list):
+                raise ValueError(f"{path.name} required_gates is not a list")
+            required.update(gates)
+    except (OSError, yaml.YAMLError, ValueError, AttributeError) as e:
+        res.add("CS-006", BLOCK, f"cannot read gate owners: {e}")
+        return
     for name in sorted(required):
         gate = spec.get(name) or {}
         owner = gate.get("commands") or gate.get("agent") or ""

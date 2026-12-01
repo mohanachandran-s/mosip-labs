@@ -1,6 +1,6 @@
 ---
 name: impact-analyst
-model: top
+model: opus
 description: "Find what the change touches, with file:line: code, contracts, data, config, dependent modules, tests and rows, `$ID:` chains, commons; propose scope.approved_paths and the regression scope, each item Verified or Inferred."
 tools: Read, Grep, Glob, Bash
 permission_profile: "analysis"

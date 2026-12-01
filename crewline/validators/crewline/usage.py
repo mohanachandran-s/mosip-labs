@@ -244,10 +244,10 @@ def report(manifest_path: str, transcripts: list[str], out: str | None = None) -
     overall, by_stage, by_step, by_agent, peak, session_peak = _bucket(), {}, {}, {}, {}, {}
     seen_models: set[str] = set()
     for c in calls(transcripts):
-        if c.get("model"):
-            seen_models.add(str(c["model"]))
         if not start <= c["at"] <= end:
             continue
+        if c.get("model"):
+            seen_models.add(str(c["model"]))
         stage = stage_name[bisect.bisect_right(stage_at, c["at"]) - 1]
         i = bisect.bisect_right(mark_at, c["at"]) - 1
         step = marks[i]["label"] if i >= 0 else "(before first step mark)"
@@ -388,7 +388,8 @@ def compact_hint(manifest_path: str) -> str:
 def hook_check(manifest_path: str, tool: str = "", event: str = "") -> Result:
     """SubagentStop, Agent/SendMessage, and every Nth hook call. SendMessage over cap is refused."""
     res = Result("usage-hook", inputs={"manifest": manifest_path, "tool": tool, "event": event})
-    watched = tool in ("SendMessage", "Agent") or event in ("SubagentStop", "PostToolUse")
+    stop = event in ("SubagentStop", "subagentStop")
+    watched = tool in ("SendMessage", "Agent", "Task") or stop or event in ("PostToolUse", "postToolUse")
     if not watched and not _tick(manifest_path):
         return res.finish()
     data_path = Path(manifest_path).with_name("usage.json")
@@ -403,7 +404,7 @@ def hook_check(manifest_path: str, tool: str = "", event: str = "") -> Result:
     except (OSError, ValueError):
         return res.finish()
     budget = data.get("budget") or load_budget(doc)
-    if tool in ("SendMessage", "Agent") or event == "SubagentStop":
+    if tool in ("SendMessage", "Agent", "Task") or stop:
         cap, ctx = int(budget.get("per_subagent") or 0), int(budget.get("context_warn") or 0)
         for name, row in (data.get("by_agent") or {}).items():
             if name == "main":

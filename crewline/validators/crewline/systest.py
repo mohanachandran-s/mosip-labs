@@ -99,7 +99,9 @@ def tested_commit_from_runs(evidence_dir: str | Path, candidate: str) -> str:
             rec = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        cwd = str((rec or {}).get("cwd") or (rec or {}).get("repo") or "")
+        if not isinstance(rec, dict):
+            continue
+        cwd = str(rec.get("cwd") or rec.get("repo") or "")
         try:
             inside = bool(cwd) and Path(cwd).resolve().is_relative_to(root)
         except OSError:

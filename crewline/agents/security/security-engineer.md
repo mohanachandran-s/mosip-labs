@@ -1,6 +1,6 @@
 ---
 name: security-engineer
-model: top
+model: opus
 description: "Threat-aware review of the change: authentication and authorization, input handling, secrets, crypto, PII, dependencies; scanner results are authoritative for what they cover."
 tools: Read, Grep, Glob, Bash
 permission_profile: "analysis"

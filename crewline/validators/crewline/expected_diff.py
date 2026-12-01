@@ -90,7 +90,10 @@ def load_approvals(path: str | None) -> list[dict]:
         raise ValueError(f"approvals file does not parse: {e}") from e
     if not isinstance(data, dict) or not isinstance(data.get("approvals") or [], list):
         raise ValueError("approvals file must be a mapping with an approvals list")
-    return data.get("approvals") or []
+    rows = data.get("approvals") or []
+    if any(not isinstance(row, dict) for row in rows):
+        raise ValueError("each approval must be a mapping")
+    return rows
 
 
 def add_rule(path: str, rule_id: str, target: str, approver: str, reason: str) -> Result:

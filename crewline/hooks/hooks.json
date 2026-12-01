@@ -43,7 +43,7 @@
         ]
       },
       {
-        "matcher": "Agent|SendMessage",
+        "matcher": "Agent|SendMessage|Task|AskUserQuestion",
         "hooks": [
           {
             "type": "command",

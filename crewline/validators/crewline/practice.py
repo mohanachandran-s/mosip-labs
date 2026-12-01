@@ -26,7 +26,7 @@ CORE = Path(__file__).resolve().parents[2]
 SKIP = {"target", "node_modules", ".git", "build"}
 URL_PATH = re.compile(r"(?:new File|Paths\.get|Path\.of|FileInputStream)\s*\([^)]*(?:getPath\s*\(|https?:)")
 EXIT_OK = re.compile(r"catch\s*\([^)]*\)\s*\{[^}]*System\.exit\s*\(\s*0\s*\)", re.S)
-HANDLER = re.compile(r"@ExceptionHandler\s*\(([^)]*)\)([\s\S]{0,600})")
+HANDLER = re.compile(r"@ExceptionHandler\s*\(([^)]*)\)")
 CRED = re.compile(r"(?i)\b([a-z0-9_.\-]*(?:secret|password|passwd|pwd|api[_-]?key))\b\s*[:=]\s*(\S+)")
 EMPTY_KEY = re.compile(r"(?im)^([A-Za-z0-9_.\-]*(?:secret|password|role)[A-Za-z0-9_.\-]*)\s*[:=]\s*$")
 INFO_PII = re.compile(r"(?i)(?:log|logger)\.info\s*\([^)]*(?:getInputStream|getReader|getRemoteAddr|request body|getBody)")
@@ -114,29 +114,62 @@ def _dependencies(root: Path, texts: list[tuple[str, str]], decisions: set[str],
         if SKIP & set(path.parts):
             continue
         poms.append(path.read_text(encoding="utf-8", errors="replace"))
-    blob = "\n".join(poms)
     java = "\n".join(text for name, text in texts if name.endswith(".java"))
+
+    def seen(artifact: str) -> int:
+        return max((_major(pom, artifact) for pom in poms), default=-1)
+
     for row in policy.get("symbols") or []:
         symbol, artifact = row.get("symbol") or "", row.get("artifact") or ""
         major = int(row.get("when_major_at_least") or 0)
-        if symbol and symbol in java and _major(blob, artifact) >= major > 0:
-            res.add("API-001", BLOCK, f"{artifact} { _major(blob, artifact) }.x but source still references {symbol}",
+        found = seen(artifact)
+        if symbol and symbol in java and found >= major > 0:
+            res.add("API-001", BLOCK, f"{artifact} {found}.x but source still references {symbol}",
                     remediation=row.get("message") or "move the source to the API this major provides")
     for row in policy.get("eol") or []:
         artifact = row.get("artifact") or ""
         majors = {int(m) for m in row.get("majors") or []}
-        if _major(blob, artifact) in majors and f"eol:{artifact}" not in decisions:
-            res.add("EOL-001", BLOCK, f"{artifact} major {_major(blob, artifact)} is end of life and has no decision",
+        found = seen(artifact)
+        if found in majors and f"eol:{artifact}" not in decisions:
+            res.add("EOL-001", BLOCK, f"{artifact} major {found} is end of life and has no decision",
                     remediation=f"record decision eol:{artifact}, or move off that major")
 
 
 def _major(pom: str, artifact: str) -> int:
-    if not artifact or artifact not in pom:
+    """Major of this artifact inside its own dependency block. A ${property} resolves in this pom only."""
+    if not artifact:
         return -1
-    match = re.search(rf"<artifactId>\s*{re.escape(artifact)}\s*</artifactId>\s*<version>\s*(\d+)", pom)
-    if not match:
-        match = re.search(rf"<artifactId>\s*{re.escape(artifact)}\s*</artifactId>[\s\S]{{0,200}}<version>\s*(\d+)", pom)
-    return int(match.group(1)) if match else -1
+    props = {key: value.strip() for key, value in re.findall(r"<([^<>/\s]+)>\s*([^<]+)\s*</\1>", pom)}
+    for block in re.findall(r"<dependency>\s*([\s\S]*?)\s*</dependency>", pom):
+        if not re.search(rf"<artifactId>\s*{re.escape(artifact)}\s*</artifactId>", block):
+            continue
+        ver = re.search(r"<version>\s*([^<]+)\s*</version>", block)
+        if not ver:
+            return -1
+        raw = ver.group(1).strip()
+        named = re.fullmatch(r"\$\{([^}]+)\}", raw)
+        if named:
+            raw = props.get(named.group(1), "")
+        number = re.match(r"(\d+)", raw.strip())
+        return int(number.group(1)) if number else -1
+    return -1
+
+
+def _handler_bodies(text: str):
+    """Each @ExceptionHandler and only the method body that follows it."""
+    for match in HANDLER.finditer(text):
+        start = text.find("{", match.end())
+        if start < 0:
+            continue
+        depth = 0
+        for index in range(start, len(text)):
+            if text[index] == "{":
+                depth += 1
+            elif text[index] == "}":
+                depth -= 1
+                if depth == 0:
+                    yield match.group(1), text[start:index + 1]
+                    break
 
 
 def _auth(texts: list[tuple[str, str]], res: Result) -> None:
@@ -146,8 +179,8 @@ def _auth(texts: list[tuple[str, str]], res: Result) -> None:
         if re.search(r"JWTDecodeException|getTokenIssuer|MalformedJwt|empty token", text) and not re.search(r"401|UNAUTHORIZED", text):
             res.add("AUTH-001", BLOCK, f"{name}: token failure is not mapped to 401",
                     remediation="malformed, empty, and undecodable tokens answer 401, not 500")
-        for match in HANDLER.finditer(text):
-            if re.search(r"(?i)auth|token|credential|jwt", match.group(1)) and re.search(r"HttpStatus\.OK|\.ok\(|\b200\b", match.group(2)):
+        for exc, body in _handler_bodies(text):
+            if re.search(r"(?i)auth|token|credential|jwt", exc) and re.search(r"HttpStatus\.OK|\.ok\(|\b200\b", body):
                 res.add("AUTH-002", BLOCK, f"{name}: an auth exception handler returns success",
                         remediation="map that exception to 401 or 403")
 
@@ -175,7 +208,10 @@ def _packaged_secrets(texts: list[tuple[str, str]], res: Result) -> None:
         if not packaged:
             continue
         for match in CRED.finditer(text):
-            if PLACEHOLDER.match(match.group(2)):
+            value = match.group(2).strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+                value = value[1:-1]
+            if PLACEHOLDER.match(value):
                 continue
             res.add("PKG-001", BLOCK, f"{name}: credential {match.group(1)} is in a packaged file",
                     remediation="inject it at run time; do not compile it into the jar")

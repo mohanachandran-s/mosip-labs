@@ -1,6 +1,6 @@
 ---
 name: fresh-context-reviewer
-model: top
+model: opus
 description: "Independently look for missed scenarios, false positives, weak assertions, flakiness and regressions."
 tools: Read, Grep, Glob, Bash
 permission_profile: "analysis"

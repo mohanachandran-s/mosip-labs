@@ -1,6 +1,6 @@
 ---
 name: code-reviewer
-model: top
+model: opus
 description: "Review the diff against requirements, design, approved scope, repository conventions and validator output: correctness, maintainability, regression risk and test strength."
 tools: Read, Grep, Glob, Bash
 permission_profile: "analysis"

@@ -632,7 +632,7 @@ def test_moved_source_is_not_all_new_lines(svc):
     from crewline.diff_coverage import changed_lines
     git(svc, "mv", "src/main/java/x/Svc.java", "src/main/java/x/Moved.java")
     lines = changed_lines(str(svc), "HEAD")
-    assert lines.get("src/main/java/x/Moved.java", set()) == set()
+    assert lines["src/main/java/x/Moved.java"] == set()
 
 
 def test_planned_deletion_and_markdown_are_not_extra_scope(svc, tmp_path):
@@ -894,6 +894,12 @@ def test_cheatsheet_batch_coverage_jar_and_doctor(tmp_path, monkeypatch):
     assert ran.inputs["commons_version"] == "commons.jar" and len(ran.inputs["commons_sha256"]) == 64
     where = version.run()
     assert "dev checkout" in where.to_text() or "plugin cache" in where.to_text()
+    monkeypatch.setattr("shutil.which", lambda name: str(version.CORE / "crewline") if name.startswith("crewline") else None)
+    inside = version.doctor()
+    assert inside.status == "PASS" and not any(f.severity == "WARN" for f in inside.findings)
+    monkeypatch.setattr("shutil.which", lambda name: "C:/other/crewline.cmd" if name.startswith("crewline") else None)
+    outside = version.doctor()
+    assert any(f.severity == "WARN" and "PATH points" in f.message for f in outside.findings)
 
 
 def test_version_ack_budget_block_and_every_handover(tmp_path, monkeypatch):
@@ -1793,8 +1799,13 @@ def test_requirement_clarity_blocks_vague_ac_and_open_questions(tmp_path):
 
 
 def test_requirement_clarity_skips_non_story_types(tmp_path):
-    d = doc(task_type="refactor")
+    d = doc(task_type="documentation")
     assert requirement_clarity.run(write(tmp_path, d)).status == "PASS"
+    d = doc(task_type="refactor", requirements={"acceptance_criteria": [
+        {"id": "AC-1", "text": "same endpoints, error bodies and auth outcomes; base tests stay green"}]})
+    assert requirement_clarity.run(write(tmp_path, d, "refactor.json")).status == "PASS"
+    d["requirements"]["acceptance_criteria"][0]["text"] = "same endpoints, error bodies and auth outcomes; password stays set"
+    assert "REQ-007" in ids(requirement_clarity.run(write(tmp_path, d, "password.json")))
 
 
 def test_impact_refused_until_requirement_clarity(tmp_path):

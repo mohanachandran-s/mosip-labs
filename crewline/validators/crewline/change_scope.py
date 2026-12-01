@@ -57,8 +57,8 @@ def run(repo: str, base: str, manifest_path: str) -> Result:
 
     def granted(path: str) -> str | None:
         for a in grants:
-            for item in a["scope"].split(","):
-                if item.strip() and _match(path, item.strip()):
+            for item in str(a.get("scope", "")).replace(",", " ").split():
+                if item and _match(path, item):
                     return a["approver"]
         return None
 
@@ -66,14 +66,13 @@ def run(repo: str, base: str, manifest_path: str) -> Result:
     for path, kind in sorted(changed.items()):
         if path_ignored(path, generated):
             continue
-        if kind == "D" and (path in rename_sources_set or any(_match(path, d) for d in deletions)):
-            continue
+        planned_delete = kind == "D" and (path in rename_sources_set or any(_match(path, d) for d in deletions))
         look = [path]
         if path in renames:
             look.append(renames[path])
         hits = [p for p in approved if any(_match(one, p) for one in look)]
         used.update(hits)
-        if not hits:
+        if not hits and not planned_delete:
             f = res.add("SCP-001", BLOCK, f"{kind} {path} is outside the approved paths", path=path,
                         remediation="impact analysis + approval scope_change naming the file, or revert it")
             f.approved_by = granted(path)
@@ -83,7 +82,7 @@ def run(repo: str, base: str, manifest_path: str) -> Result:
             f = res.add("SCP-002", BLOCK, f"{kind} {path} is a CI/build/deploy/config file", path=path,
                         remediation="needs an explicit scope_change approval even when inside approved paths")
             f.approved_by = granted(path)
-        if kind != "D":
+        if kind != "D" and not path.endswith(".md"):
             try:
                 text = (Path(repo) / path).read_text(encoding="utf-8", errors="replace")
             except OSError:

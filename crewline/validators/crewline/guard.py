@@ -476,7 +476,7 @@ def _check_write(path: str, manifest_path: str | None = None, cwd: str | None = 
     res = Result("guard", inputs={"path": path, "manifest": manifest_path or ""})
     if _specialist_packet(path) and os.environ.get("CREWLINE_SUBAGENT") != "1":
         res.add("GRD-015", BLOCK, f"{path} is a specialist packet: the subagent submits it, the orchestrator does not write it",
-                path=path, remediation="CREWLINE_SUBAGENT=1 crewline packet submit")
+                path=path, remediation="the specialist writes the packet, then runs crewline packet submit")
         return res.finish()
     rel = _rel_repo_path(path, cwd)
     if rel == "" or _scratch(path, cwd) or _outside_repos(path, cwd):

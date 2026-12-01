@@ -409,7 +409,7 @@ def run(action: str, task_id: str | None = None, task_type: str | None = None,
             return res.finish()
         shared = _dirty_shared(doc, task_id)
         if shared:
-            res.add("TSK-013", BLOCK, shared, remediation="commit or stash the other task's changes, or use its worktree")
+            res.add("TSK-013", BLOCK, shared, remediation="commit the other task's changes through its workflow, or use a separate task worktree")
             return res.finish()
         workspace.active_file().write_text(task_id + "\n", encoding="utf-8")
         res.add("TSK-008", INFO, f"{task_id} is the active task ({workspace.active_file()}); a session inside another "
@@ -461,7 +461,7 @@ def run(action: str, task_id: str | None = None, task_type: str | None = None,
             if src is None:
                 res.add("TSK-001", BLOCK, err)
                 return res.finish()
-            keep = {"create_tracker_item", "create_tracker_subtasks", "base_branch", "gate_exception"}
+            keep = {"create_tracker_item", "create_tracker_subtasks", "base_branch", "gate_exception", "worktree_exception"}
             doc["approvals"] = [{**a, "inherited_from": inherit} for a in src.get("approvals") or []
                                 if a.get("action") in keep]
             doc["exceptions"] = [{**e, "inherited_from": inherit} for e in src.get("exceptions") or []]

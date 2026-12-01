@@ -32,7 +32,7 @@ def _save(path: str, doc: dict, res: Result, done: str) -> Result:
     schema = json.loads(manifest.SCHEMA.read_text(encoding="utf-8"))
     for err in jsonschema.Draft202012Validator(schema).iter_errors(doc):
         res.add("REC-001", BLOCK, f"{'/'.join(map(str, err.path)) or '<root>'}: {err.message}")
-    if res.findings:
+    if any(f.severity == BLOCK and not f.approved_by for f in res.findings):
         return res.finish()
     Path(path).write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     manifest.stamp_manifest(path)
@@ -116,8 +116,9 @@ def review_record(path: str, review: str, result: str, reviewer: str | None = No
     repos = (doc.get("scope") or {}).get("repositories") or []
     if repos and repos[0].get("path"):
         try:
-            from .gitio import head
+            from .gitio import head, worktree_digest
             reviews.setdefault("reviewed_at_commit", {})[review] = head(repos[0]["path"])
+            reviews.setdefault("reviewed_at_digest", {})[review] = worktree_digest(repos[0]["path"])
         except (RuntimeError, OSError):
             pass
     if review in ("design_readiness", "plan_readiness", "testcase_readiness"):
@@ -333,8 +334,10 @@ def quality_gate(path: str) -> Result:
     for msg in missing:
         res.add("QG-001", BLOCK, msg)
     _stamp(doc, "quality_gate", status, "crewline quality-gate")
-    saved = _save(path, doc, res, f"quality_gate = {status}")
-    return saved
+    saved = _save(path, doc, Result("quality-gate", inputs=res.inputs), f"quality_gate = {status}")
+    saved.findings = res.findings + saved.findings
+    saved.summary = ""
+    return saved.finish()
 
 
 def ac_import(path: str, source: str) -> Result:
@@ -345,7 +348,7 @@ def ac_import(path: str, source: str) -> Result:
     except OSError as e:
         res.add("REC-001", BLOCK, f"cannot read {source}: {e}")
         return res.finish()
-    found = re.findall(r"(?:^|\|)\s*(AC-\d+)\s*[:|]\s*([^|\n]+)", text)
+    found = re.findall(r"(?:^|\|)\s*(AC-\d+)\s*[:|]\s*([^|\n]+)", text, re.M)
     if not found:
         res.add("REC-001", BLOCK, f"no AC-N: text lines in {source}")
         return res.finish()
@@ -364,7 +367,7 @@ def ac_import(path: str, source: str) -> Result:
     return _save(path, doc, res, f"{added} acceptance criterion(s) from {Path(source).name}")
 
 
-_CASE = re.compile(r"<testcase\b([^>]*)>(.*?)</testcase>|<testcase\b([^>]*)/>", re.S)
+_CASE = re.compile(r"<testcase\b([^>]*)(?<!/)>(.*?)</testcase>|<testcase\b([^>]*)/>", re.S)
 
 
 def import_results(path: str, source: str) -> Result:
@@ -389,7 +392,12 @@ def import_results(path: str, source: str) -> Result:
             if not name:
                 continue
             key = f"{cls.group(1)}.{name.group(1)}" if cls else name.group(1)
-            results[key] = "FAIL" if re.search(r"<failure\b|<error\b", body) else "PASS"
+            if re.search(r"<skipped\b", body):
+                results[key] = "SKIP"
+            elif re.search(r"<failure\b|<error\b", body):
+                results[key] = "FAIL"
+            else:
+                results[key] = "PASS"
     if not results:
         res.add("REC-001", BLOCK, f"no <testcase> in {source}")
         return res.finish()

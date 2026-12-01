@@ -105,6 +105,7 @@ def _require_reproduction(manifest_path: str, res: Result) -> None:
 
 def _has_exception(doc: dict, gate: str) -> bool:
     return any(e.get("gate") == gate and all(e.get(k) for k in APPROVAL_FIELDS) and not e.get("test_ids")
+               and not e.get("removed_at")
                for e in doc.get("exceptions") or [])
 
 
@@ -288,6 +289,9 @@ def _baseline_unit(manifest_path: str, doc: dict, res: Result) -> None:
     except (OSError, ValueError) as e:
         res.add("BLN-001", BLOCK, f"cannot read baseline-unit.json: {e}")
         return
+    if rec.get("kind") not in (None, "", "unit"):
+        res.add("BLN-001", BLOCK, f"baseline-unit.json kind is {rec.get('kind')!r}; it must be a unit run",
+                remediation="crewline run --role baseline --kind unit --out <task>/evidence/baseline-unit.json -- <unit tests>")
     if rec.get("exit_code") not in (0, "0"):
         res.add("BLN-001", BLOCK, "baseline-unit.json did not pass")
     bases = []
@@ -317,7 +321,10 @@ def enforce(manifest_path: str, to_state: str, doc: dict, res: Result) -> None:
         _require_system_tests(manifest_path, doc, res)
     if src == "QUALITY_GATE" and to_state == "COMMIT_PR":
         _require_full_regression(manifest_path, doc, res)
-    if to_state == "IMPLEMENTATION_PLAN" and (doc.get("task_type") or "") == "bug-fix":
+    task_type = doc.get("task_type") or ""
+    if to_state == "IMPLEMENTATION_PLAN" and task_type == "bug-fix":
+        _require_reproduction(manifest_path, res)
+    if to_state == "IMPLEMENTATION" and task_type == "bug-fix-fast":
         _require_reproduction(manifest_path, res)
     if to_state == "IMPLEMENTATION_REVIEW":
         _require_depsec(manifest_path, doc, res)

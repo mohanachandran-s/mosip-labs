@@ -40,11 +40,12 @@ def _usage(task_dir: Path) -> list[str]:
     weighted = overall.get("budgeted", overall.get("weighted", 0))
     raw = overall.get("total", 0)
     cap = budget.get("per_task")
-    lines = [f"- task: {weighted:,} weighted ({raw:,} raw) of {cap:,}"
-             if isinstance(cap, int) else f"- task: {weighted:,} weighted ({raw:,} raw)"]
+    metric = str(budget.get("metric") or "weighted")
+    lines = [f"- task: {weighted:,} {metric} ({raw:,} raw) of {cap:,}"
+             if isinstance(cap, int) else f"- task: {weighted:,} {metric} ({raw:,} raw)"]
     stages = sorted((data.get("by_stage") or {}).items(), key=lambda kv: -(kv[1] or {}).get("budgeted", 0))[:5]
     lines += [f"- {'state ' + name if name == 'WAITING_FOR_USER' else name}: "
-              f"{(row or {}).get('budgeted', 0):,} weighted ({(row or {}).get('total', 0):,} raw)" for name, row in stages]
+              f"{(row or {}).get('budgeted', 0):,} {metric} ({(row or {}).get('total', 0):,} raw)" for name, row in stages]
     return lines
 
 
@@ -145,7 +146,11 @@ def run(task_id: str | None, cwd: str | None = None, all_open: bool = False) -> 
             parts.append(text)
         res.add("TSK-009", INFO, f"{len(rows)} open task(s)\n\n" + "\n".join(parts))
         return res.finish()
-    if task_id:
+    if task_id and str(task_id).endswith("task-manifest.json") and Path(task_id).is_file():
+        path = Path(task_id)
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        err = ""
+    elif task_id:
         path, doc, err = task._load(task_id)
     else:
         path = workspace.active_manifest(cwd=cwd)[0]

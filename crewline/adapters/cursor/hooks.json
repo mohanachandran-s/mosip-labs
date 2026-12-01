@@ -19,8 +19,8 @@
         "failClosed": true
       },
       {
-        "command": "{{PYTHON}} .cursor/hooks/crewline_hook.py usage",
-        "matcher": "Agent|SendMessage",
+        "command": "{{PYTHON}} .cursor/hooks/crewline_hook.py usage --cursor",
+        "matcher": "Agent|SendMessage|Task|AskUserQuestion",
         "failClosed": true
       }
     ],
@@ -31,18 +31,18 @@
     ],
     "postToolUse": [
       {
-        "command": "{{PYTHON}} .cursor/hooks/crewline_hook.py post",
+        "command": "{{PYTHON}} .cursor/hooks/crewline_hook.py post --cursor",
         "matcher": "Bash|PowerShell|Shell"
       }
     ],
     "subagentStop": [
       {
-        "command": "{{PYTHON}} .cursor/hooks/crewline_hook.py usage"
+        "command": "{{PYTHON}} .cursor/hooks/crewline_hook.py usage --cursor"
       }
     ],
     "preCompact": [
       {
-        "command": "{{PYTHON}} .cursor/hooks/crewline_hook.py precompact"
+        "command": "{{PYTHON}} .cursor/hooks/crewline_hook.py precompact --cursor"
       }
     ]
   }

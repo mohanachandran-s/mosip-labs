@@ -35,6 +35,7 @@ def run(manifest_path: str) -> Result:
     task_type = doc.get("task_type") or "test-automation"
     approved = doc.get("scope", {}).get("approved_paths", [])
     results = {k.lower(): v for k, v in doc.get("test_results", {}).items()}
+    borrowed_for: dict[str, dict] = {}
     for ac in acs:
         dep = ac.get("depends_on") or {}
         if not isinstance(dep, dict) or not dep.get("task"):
@@ -48,8 +49,7 @@ def run(manifest_path: str) -> Result:
             borrowed = json.loads(other.read_text(encoding="utf-8")).get("test_results") or {}
         except (OSError, ValueError):
             borrowed = {}
-        for key, value in borrowed.items():
-            results.setdefault(str(key).lower(), value)
+        borrowed_for[str(ac.get("id", "?"))] = {str(key).lower(): value for key, value in borrowed.items()}
         res.add("TRC-010", INFO, f"{ac.get('id', '?')}: test results also read from task {dep['task']}")
     deferred_ok = any(e.get("gate") == "system_tests" and all(e.get(k) for k in ("approver", "reason", "scope", "timestamp"))
                       for e in doc.get("exceptions", []))
@@ -59,18 +59,20 @@ def run(manifest_path: str) -> Result:
         res.add("TRC-006", BLOCK, "no acceptance criteria recorded")
     for ac in acs:
         aid = ac.get("id", "?")
+        seen = dict(results)
+        seen.update(borrowed_for.get(str(aid), {}))
         tests = ac.get("test_ids", [])
         if not tests and not ac.get("matrix_row_ids"):
             res.add("TRC-001", BLOCK, f"{aid}: no test maps to this acceptance criterion", evidence=aid)
         if task_type in CODE_TASKS and not ac.get("code_refs"):
             res.add("TRC-002", WARN if ac.get("nfr") else BLOCK, f"{aid}: no code_refs (which change implements it?)", evidence=aid)
         for t in tests:
-            r = results.get(t.lower())
+            r = seen.get(t.lower())
             if r is None or r == "NOT_RUN":
                 res.add("TRC-003", BLOCK, f"{aid}: {t} has no recorded result on the branch", evidence=t)
             elif r == "FAIL":
                 res.add("TRC-004", WARN, f"{aid}: {t} fails on the branch", evidence=t)
-        if system_na and ac.get("api") and not any(results.get(t.lower()) == "PASS" for t in ac.get("component_test_ids", [])):
+        if system_na and ac.get("api") and not any(seen.get(t.lower()) == "PASS" for t in ac.get("component_test_ids", [])):
             res.add("TRC-007", BLOCK, f"{aid}: API-facing and no system tests ran - needs a passing component test "
                                       "at the HTTP boundary (component_test_ids)", evidence=aid)
         user_facing = ac.get("api") or ac.get("ui")
@@ -78,7 +80,7 @@ def run(manifest_path: str) -> Result:
             res.add("TRC-008", BLOCK, f"{aid}: user-facing and no automated system test (system_test_ids) - "
                                       "SDET: reuse a TestRig/UI-rig case or build one in this task", evidence=aid)
         for t in ac.get("system_test_ids", []):
-            r = results.get(t.lower())
+            r = seen.get(t.lower())
             if r == "DEFERRED" and deferred_ok:
                 res.add("TRC-009", WARN, f"{aid}: {t} deferred to the post-merge run (attributed system_tests exception)", evidence=t)
             elif r in (None, "NOT_RUN", "DEFERRED"):

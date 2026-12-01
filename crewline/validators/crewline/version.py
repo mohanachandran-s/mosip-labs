@@ -70,15 +70,26 @@ def acknowledge(manifest_path: str, ver: str | None = None, core: Path = CORE) -
     except (OSError, ValueError) as e:
         res.add("VER-006", BLOCK, f"cannot read {manifest_path}: {e}")
         return res.finish()
+    if not isinstance(doc, dict):
+        res.add("VER-006", BLOCK, "manifest is not an object")
+        return res.finish()
     doc["version_ack"] = ver
+    import jsonschema
+    from . import manifest
+    schema = json.loads(manifest.SCHEMA.read_text(encoding="utf-8"))
+    errors = list(jsonschema.Draft202012Validator(schema).iter_errors(doc))
+    if errors:
+        res.add("VER-006", BLOCK, errors[0].message)
+        return res.finish()
     Path(manifest_path).write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    manifest.stamp_manifest(manifest_path)
     res.add("VER-006", INFO, f"acknowledged Crewline {ver} on {manifest_path}")
     return res.finish()
 
 
 def _where(core: Path) -> str:
     """Dev checkout or plugin cache, plus branch, commit and whether the tree is dirty."""
-    kind = "plugin cache" if "cache" in core.parts else "dev checkout"
+    kind = "plugin cache" if "cache" in core.parts and _key(core.name) else "dev checkout"
     try:
         branch = git(str(core), "rev-parse", "--abbrev-ref", "HEAD").strip()
         commit = git(str(core), "rev-parse", "--short", "HEAD").strip()

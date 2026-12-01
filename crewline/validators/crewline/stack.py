@@ -36,7 +36,9 @@ def foreign_hosts(root: str | Path) -> list[str]:
         except OSError:
             continue
         for host in HOST.findall(text):
-            host = host.split(":")[0].strip("[]")
+            host = host.strip("[]")
+            if host.count(":") == 1:
+                host = host.split(":", 1)[0]
             if host and host.lower() not in LOCAL:
                 found.append(f"{path.name}: {host}")
     return found

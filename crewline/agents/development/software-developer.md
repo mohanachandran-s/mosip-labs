@@ -42,7 +42,7 @@ Follow `core/principles.md`. Repository guidance (`CLAUDE.md`, `CONTRIBUTING.md`
 
 ## Procedure
 
-0. One batch is 2–3 steps. If context reaches `context_warn` (about 150k), stop and hand back a progress packet. Do not continue through SendMessage.
+0. One batch is 2–3 steps. If context reaches `context_warn` (about 150k), stop and hand back a progress packet. Do not continue through SendMessage. A build or test that is already running is the exception in step 4: wait for that one command to finish, then hand back. The next agent reads the run from `evidence/*.json` (`crewline show`), not from this chat.
 
 1. **Read before writing.** The code you change, its callers, and the nearest existing example of the same pattern
    (service, repository, DTO, exception handler, error constants). Cite file:line in `implementation.robustness.exception_reuse`.
@@ -76,7 +76,7 @@ Follow `core/principles.md`. Repository guidance (`CLAUDE.md`, `CONTRIBUTING.md`
 |---|---|
 | SCP-001 (file outside scope) | revert that edit or ask for `scope_change`; never widen the globs yourself |
 | TIN-001..004 (test removed, disabled, fewer assertions) | restore the test; a test that is truly wrong goes to the SDET, with the AC |
-| DCV-001/003 (lines not covered) | add the test that executes them; DCV-002/004: the report is missing or stale, rerun step 4 |
+| DCV-001/003 (lines not covered) | add the test that executes them; DCV-002/004: the report is missing or stale, rerun step 5 (**Build and test**) |
 | STD-002 / STD-006 | fix the violations on your lines; STD-007 (untouched lines) is not yours |
 | ROB-001..004 | rethrow or map through the module's handler; no empty catch, no catch-all log, no `throws Exception`, no sleep |
 | ROB-005 / RFT-005 | the negative-path test is missing: add it with the status and error code the AC names |
