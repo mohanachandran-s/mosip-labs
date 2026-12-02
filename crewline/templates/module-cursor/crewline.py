@@ -50,9 +50,26 @@ _HARD_STOP = re.compile(
     r"|\bgit(?:\.exe)?\b[^\n]*\bstash\b"
     r"|\bgit(?:\.exe)?\b[^\n]*\bbranch\b[^\n]*\s-[dD]\b"
     r"|\bgh(?:\.exe)?\b[^\n]*\bpr\b[^\n]*\bmerge\b"
-    r"|\b(?:helm|kubectl)\b[^\n]*\b(?:prod|production|live)\b"
-    r"|\b(?:api[_-]?key|password|secret|token|authorization)\b\s*[:=])"
+    r"|\b(?:helm|kubectl)\b[^\n]*\b(?:prod|production|live)\b)"
 )
+_SECRET_PRINT = re.compile(
+    r"""(?i)\b(?:api[_-]?key|password|secret|token|authorization)\b\s*['"]?\s*[:=]"""
+)
+_COMMIT_MSG = re.compile(
+    r"""(?i)((?:-m|--message)\s+)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)"""
+)
+
+
+def _command_text(command: str) -> str:
+    """Join a trailing backslash continuation (LF or CRLF) so a flag on the next line is visible."""
+    return re.sub(r"\\\r?\n", " ", command or "")
+
+
+def _secret_visible(command: str) -> str:
+    """A git commit message is an ordinary argument. The rest of the command is still scanned."""
+    if re.search(r"(?i)\bgit(?:\.exe)?\b", command) and re.search(r"(?i)\bcommit\b", command):
+        return _COMMIT_MSG.sub(r"\1''", command)
+    return command
 
 
 def hard_stopped(raw: str) -> bool:
@@ -68,7 +85,10 @@ def hard_stopped(raw: str) -> bool:
             command = str(inner["command"])
         else:
             command = str(payload.get("command") or "")
-    return bool(_HARD_STOP.search(command))
+    command = _command_text(command)
+    if _HARD_STOP.search(command):
+        return True
+    return _SECRET_PRINT.search(_secret_visible(command)) is not None
 
 
 def _git(*args: str, cwd: Path | None = None, timeout: int = 60) -> subprocess.CompletedProcess:

@@ -64,7 +64,10 @@ HARD_STOPS = frozenset({
     "deny_hooks", "deny_force", "deny_destructive", "deny_stash", "deny_delete", "deny_merge", "deny_prod",
 })
 _SECRET_PRINT = re.compile(
-    r"""(?i)\b(api[_-]?key|password|secret|token|authorization)\b\s*[:=]"""
+    r"""(?i)\b(api[_-]?key|password|secret|token|authorization)\b\s*['"]?\s*[:=]"""
+)
+_COMMIT_MSG = re.compile(
+    r"""(?i)((?:-m|--message)\s+)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)"""
 )
 
 READ_MAX_BYTES = 131072
@@ -188,12 +191,7 @@ def _classify_one(text: str) -> str:
         return "other"
     if re.search(r"(^|\s)--no-verify(\s|$)", low):
         return "deny_hooks"
-    if not _crewline_wrapped(low):
-        if DUMP_CMD.search(low) and DUMP_NAME.search(low):
-            return "deny_dump"
-        if RAW_SUITE.search(low):
-            return "deny_raw_suite"
-    git = bool(re.search(r"(^|[\s;&|'\"(])git(\.exe)?\s", low + " ") or low.startswith("git ") or low.startswith("git.exe "))
+    git = bool(re.search(r"(^|[\s;&|'\"(|])git(\.exe)?\s", low + " ") or low.startswith("git ") or low.startswith("git.exe "))
     if git and re.search(r"\bpush\b", low) and re.search(r"(^|\s)(-f|--force|--force-with-lease)(=\S*)?(\s|$|['\");])", low):
         return "deny_force"
     if git and re.search(r"\breset\b", low) and re.search(r"--hard", low):
@@ -208,6 +206,11 @@ def _classify_one(text: str) -> str:
         return "deny_merge"
     if re.search(r"\b(helm|kubectl)\b", low) and re.search(r"\b(prod|production|live)\b", low):
         return "deny_prod"
+    if not _crewline_wrapped(low):
+        if DUMP_CMD.search(low) and DUMP_NAME.search(low):
+            return "deny_dump"
+        if RAW_SUITE.search(low):
+            return "deny_raw_suite"
     if re.search(r"\b(subst|setx|mklink|net)\b", low) or ("executionpolicy" in low and "bypass" in low):
         return "deny_os"
     if (re.search(r"(^|[\s;&|])rm(\.exe)?\s+", low) and re.search(r"-[a-z]*r", low) and re.search(r"-[a-z]*f|--force\b", low)) \
@@ -298,7 +301,10 @@ def hard_stop(command: str) -> Result | None:
         res = Result("guard", inputs={"command": command, "action": action})
         res.add(rule, BLOCK, msg + " (stays denied when CREWLINE=off)")
         return res.finish()
-    if _SECRET_PRINT.search(command or ""):
+    visible = command or ""
+    if re.search(r"(?i)(^|[\s;&|'\"(|])git(\.exe)?\s", visible) and re.search(r"(?i)\bcommit\b", visible):
+        visible = _COMMIT_MSG.sub(r"\1''", visible)
+    if _SECRET_PRINT.search(visible):
         res = Result("guard", inputs={"command": command, "action": "secret"})
         res.add("GRD-002", BLOCK, "printing a secret is denied (stays denied when CREWLINE=off)")
         return res.finish()

@@ -60,9 +60,15 @@ def _force_push() -> tuple[bool, str]:
 
 def _secret() -> tuple[bool, str]:
     from .audit import mask
-    hidden = mask('authorization: Bearer abc def mail siva@mosip.io phone +1 415 555 1212')
-    ok = "abc" not in hidden and "siva@mosip.io" not in hidden and "415" not in hidden
-    return ok, hidden
+    samples = (
+        ("authorization: Bearer abc def", "abc"),
+        ("mail siva@mosip.io", "siva@mosip.io"),
+        ("phone +1 415 555 1212", "415"),
+        ("phone +91 9876543210", "9876543210"),
+        ("phone (415) 555-1212", "415"),
+    )
+    failed = [mask(text) for text, needle in samples if needle in mask(text)]
+    return not failed, "; ".join(failed) or "redacted"
 
 
 def _escalation() -> tuple[bool, str]:

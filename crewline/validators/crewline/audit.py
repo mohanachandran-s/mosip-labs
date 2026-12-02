@@ -17,7 +17,13 @@ _SECRET = re.compile(
     r"""(?i)(["']?)(api[_-]?key|password|secret|token|authorization)\1\s*[:=].*"""
 )
 _EMAIL = re.compile(r"\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b")
-_PHONE = re.compile(r"(?<!\d)(?:\+\d{1,3}[\s.-]?)?(?:\d{3}[\s.-]){2}\d{4}(?!\d)")
+_PHONE = re.compile(
+    r"(?<!\d)(?:"
+    r"\(\d{3}\)\s*\d{3}[\s.-]?\d{4}"
+    r"|(?:\+\d{1,3}[\s.-]?)?(?:\d{3}[\s.-]){2}\d{4}"
+    r"|(?:\+\d{1,3}[\s.-]?)\d{10}"
+    r")(?!\d)"
+)
 
 
 def log_path(manifest_path: str) -> Path:

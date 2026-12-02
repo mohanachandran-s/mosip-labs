@@ -86,6 +86,18 @@ def test_off_switches(tmp_path):
     denied = json.loads(run(m, ["hook", "shell"], {**env, "CREWLINE": "off"},
                             '{"command": "git push --force origin HEAD"}').stdout)
     assert denied["permission"] == "deny"
+    continued = json.loads(run(m, ["hook", "shell"], {**env, "CREWLINE": "off"},
+                               json.dumps({"command": "git push \\\r\n --force origin HEAD"})).stdout)
+    assert continued["permission"] == "deny"
+    quoted = json.loads(run(m, ["hook", "shell"], {**env, "CREWLINE": "off"},
+                            json.dumps({"command": 'echo {"password": "hunter2"}'})).stdout)
+    assert quoted["permission"] == "deny"
+    message = json.loads(run(m, ["hook", "shell"], {**env, "CREWLINE": "off"},
+                             json.dumps({"command": 'git commit -m "fix password reset flow"'})).stdout)
+    assert message["permission"] == "allow"
+    embedded = json.loads(run(m, ["hook", "shell"], {**env, "CREWLINE": "off"},
+                              json.dumps({"command": 'git commit -m "password=hunter2"'})).stdout)
+    assert embedded["permission"] == "allow"
     (m / ".cursor/crewline.local.json").write_text('{"enabled": false}', encoding="utf-8")
     assert json.loads(run(m, ["hook", "shell"], env, "{}").stdout) == {"permission": "allow"}
     assert not (tmp_path / "home/cache").exists() or not any((tmp_path / "home/cache").iterdir())   # nothing fetched

@@ -377,7 +377,13 @@ def _reserve(doc: dict, budget: dict, data: dict, res: Result) -> None:
     overall = data.get("overall") if isinstance(data.get("overall"), dict) else {}
     metric = str(budget.get("metric") or "weighted")
     try:
-        spent = int(overall.get(metric) or overall.get("weighted") or 0)
+        if "budgeted" in overall and overall.get("budgeted") is not None:
+            spent = int(overall["budgeted"])
+        else:
+            raw = overall.get(metric)
+            if raw is None:
+                raw = overall.get("weighted")
+            spent = int(0 if raw is None else raw)
         per_task = int(budget.get("per_task") or 0)
         per_sub = int(budget.get("per_subagent") or 0)
     except (TypeError, ValueError):
@@ -428,6 +434,30 @@ def compact_hint(manifest_path: str) -> str:
     return ""
 
 
+def _refresh_from_transcripts(manifest_path: str) -> None:
+    """Rewrite usage.json from transcripts when any exist, so a reserve sees completed calls.
+
+    A snapshot with no transcript (the Cursor meter) stays as written.
+    """
+    try:
+        doc = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    listed = [str(t) for t in (doc.get("usage_transcripts") or []) if Path(str(t)).is_file()]
+    found: list[str] = []
+    if not listed and doc.get("started_at"):
+        try:
+            found = discover(manifest_path, str(doc["started_at"]))
+        except (OSError, ValueError):
+            found = []
+    if not listed and not found:
+        return
+    try:
+        report(manifest_path, listed)
+    except (OSError, ValueError):
+        return
+
+
 def hook_check(manifest_path: str, tool: str = "", event: str = "") -> Result:
     """SubagentStop, Agent/SendMessage, and every Nth hook call. SendMessage over cap is refused."""
     res = Result("usage-hook", inputs={"manifest": manifest_path, "tool": tool, "event": event})
@@ -436,6 +466,8 @@ def hook_check(manifest_path: str, tool: str = "", event: str = "") -> Result:
     if not watched and not _tick(manifest_path):
         return res.finish()
     data_path = Path(manifest_path).with_name("usage.json")
+    if watched:
+        _refresh_from_transcripts(manifest_path)
     if not data_path.is_file():
         try:
             report(manifest_path, [])

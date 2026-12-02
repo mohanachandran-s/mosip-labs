@@ -94,11 +94,11 @@ PLUGIN_RAILS = (
 def handle_plugin(mode: str, payload: dict) -> dict:
     """Plugin hooks run in every repository where the plugin is enabled: rails apply only where `.crewline/` exists."""
     cwd = _cwd_from(payload)
+    if mode == "shell" and workspace.module_top(cwd) is not None:
+        stopped = hard_stop(_command_from(payload))
+        if stopped is not None:
+            return _permission(stopped)
     if workspace.disabled():
-        if mode == "shell" and workspace.module_top(cwd) is not None:
-            stopped = hard_stop(_command_from(payload))
-            if stopped is not None:
-                return _permission(stopped)
         return {"additional_context": ""} if mode == "session" else {"permission": "allow"}
     active = workspace.module_top(cwd) is not None
     if mode == "session":

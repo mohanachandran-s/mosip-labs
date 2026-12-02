@@ -745,10 +745,28 @@ def test_usage_reserve_blocks_before_the_call(tmp_path):
     m = write(tmp_path, doc(started_at=started))
     (tmp_path / "usage.json").write_text(json.dumps({
         "budget": {"per_task": 100, "per_subagent": 50, "wall_min": 30, "reserve_min": 5, "metric": "weighted"},
-        "overall": {"weighted": 80}, "by_agent": {},
+        "overall": {"weighted": 80, "budgeted": 80}, "by_agent": {},
     }), encoding="utf-8")
     res = usage.hook_check(m, "Agent", "PreToolUse")
     assert "USE-014" in ids(res) and "USE-015" in ids(res)
+    (tmp_path / "usage.json").write_text(json.dumps({
+        "budget": {"per_task": 100, "per_subagent": 50, "wall_min": 100000, "reserve_min": 0, "metric": "weighted"},
+        "overall": {"weighted": 80, "budgeted": 0}, "by_agent": {},
+    }), encoding="utf-8")
+    assert "USE-014" not in ids(usage.hook_check(m, "Agent", "PreToolUse"))
+    transcript = tmp_path / "session.jsonl"
+    transcript.write_text(json.dumps({
+        "timestamp": "2020-01-01T00:10:00Z",
+        "message": {"id": "m1", "model": "x", "usage": {"input_tokens": 80}},
+    }) + "\n", encoding="utf-8")
+    fresh = write(tmp_path, doc(started_at="2020-01-01T00:00:00Z",
+                                usage={"budget": {"per_task": 100, "per_subagent": 50, "wall_min": 100000}},
+                                usage_transcripts=[str(transcript)]), name="fresh.json")
+    (tmp_path / "usage.json").write_text(json.dumps({
+        "budget": {"per_task": 100, "per_subagent": 50, "metric": "weighted"},
+        "overall": {"weighted": 0, "budgeted": 0}, "by_agent": {},
+    }), encoding="utf-8")
+    assert "USE-014" in ids(usage.hook_check(fresh, "Agent", "PreToolUse"))
 
 
 def test_rule_approval_from_a_subagent_is_refused(tmp_path, monkeypatch):
@@ -1026,8 +1044,13 @@ def test_import_results_system_run_and_ac_file(svc, tmp_path, monkeypatch):
     saved = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
     assert saved["tracker"]["key"] == "MOSIP-9"
     packet = tmp_path / "DESIGN.md"
-    packet.write_text("AC-1: POST /x returns 400\n", encoding="utf-8")
+    packet.write_text("AC-1: WHEN a caller POSTs /x THE SYSTEM SHALL return 400\n", encoding="utf-8")
     assert records.ac_import(manifest_path, str(packet)).status == "PASS"
+    bad = tmp_path / "bad.md"
+    bad.write_text("AC-2: POST /y returns 400\n", encoding="utf-8")
+    assert "REC-001" in ids(records.ac_import(manifest_path, str(bad)))
+    imported = json.loads(Path(manifest_path).read_text(encoding="utf-8"))["requirements"]["acceptance_criteria"]
+    assert [a["id"] for a in imported] == ["AC-1"]
     xml = tmp_path / "TEST-Svc.xml"
     xml.write_text('<testsuite tests="1"><testcase name="returnsOne" classname="x.SvcTest"></testcase></testsuite>',
                    encoding="utf-8")
@@ -2809,6 +2832,8 @@ def test_audit_masks_the_rest_of_a_credential_and_stays_outside_audit(tmp_path):
     assert audit.mask('authorization: Bearer abc def') == "authorization=***"
     assert audit.mask('"password": "one two"') == "password=***"
     assert audit.mask("mail siva@mosip.io call +1 415 555 1212") == "mail *** call ***"
+    assert audit.mask("call +91 9876543210") == "call ***"
+    assert audit.mask("call (415) 555-1212") == "call ***"
     task = tmp_path / "audit"
     task.mkdir()
     manifest = task / "task-manifest.json"
