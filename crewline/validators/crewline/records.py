@@ -415,8 +415,14 @@ def import_results(path: str, source: str) -> Result:
     return _save(path, doc, res, f"{len(results)} test result(s)")
 
 
+_EARS = re.compile(r"(?is)\bWHEN\b.+\bTHE SYSTEM SHALL\b.+")
+
+
 def ac_add(path: str, ac_id: str, text: str, api: bool = False, nfr: bool = False) -> Result:
     res = Result("ac-add", inputs={"manifest": path, "id": ac_id})
+    if not _EARS.search(text or ""):
+        res.add("REC-001", BLOCK, "an acceptance criterion is one sentence: WHEN <event> THE SYSTEM SHALL <response>")
+        return res.finish()
     doc = _load(path)
     req = doc.setdefault("requirements", {})
     acs = req.setdefault("acceptance_criteria", [])

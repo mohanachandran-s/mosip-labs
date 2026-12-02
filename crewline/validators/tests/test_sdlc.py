@@ -733,6 +733,24 @@ def test_rule_approval_is_valid_yaml_and_a_bad_file_blocks(svc, tmp_path):
     assert "TIN-007" in ids(test_integrity.run(str(svc), "HEAD", str(dest)))
 
 
+def test_rails_command_proves_the_refusals():
+    from crewline.rails import run
+    res = run()
+    assert res.status == "PASS", res.to_text()
+
+
+def test_usage_reserve_blocks_before_the_call(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    started = (datetime.now(timezone.utc) - timedelta(minutes=28)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    m = write(tmp_path, doc(started_at=started))
+    (tmp_path / "usage.json").write_text(json.dumps({
+        "budget": {"per_task": 100, "per_subagent": 50, "wall_min": 30, "reserve_min": 5, "metric": "weighted"},
+        "overall": {"weighted": 80}, "by_agent": {},
+    }), encoding="utf-8")
+    res = usage.hook_check(m, "Agent", "PreToolUse")
+    assert "USE-014" in ids(res) and "USE-015" in ids(res)
+
+
 def test_rule_approval_from_a_subagent_is_refused(tmp_path, monkeypatch):
     from crewline.expected_diff import add_rule
     dest = tmp_path / "approvals.yaml"
@@ -748,7 +766,8 @@ def test_recording_commands_and_a_removed_exception(tmp_path):
     from crewline import records
     m = write(tmp_path, doc())
     assert records.tracker_link(m, "MOSIP-9", "https://jira.example/MOSIP-9", "mohan").status == "PASS"
-    assert records.ac_add(m, "AC-9", "POST /x returns 400", api=True).status == "PASS"
+    assert records.ac_add(m, "AC-9", "POST /x returns 400", api=True).status == "FAIL"
+    assert records.ac_add(m, "AC-9", "WHEN a caller POSTs /x THE SYSTEM SHALL return 400", api=True).status == "PASS"
     assert records.scope_set(m, ["src/**"], "abc1234").status == "PASS"
     assert records.decision_add(m, "jdk", "21", "mohan", "chat").status == "PASS"
     assert records.approval_add(m, "gate_exception", "mohan", "deferred", "this gate", gate="unit_tests", exception=True,
@@ -2789,6 +2808,7 @@ def test_audit_masks_the_rest_of_a_credential_and_stays_outside_audit(tmp_path):
     from crewline import audit
     assert audit.mask('authorization: Bearer abc def') == "authorization=***"
     assert audit.mask('"password": "one two"') == "password=***"
+    assert audit.mask("mail siva@mosip.io call +1 415 555 1212") == "mail *** call ***"
     task = tmp_path / "audit"
     task.mkdir()
     manifest = task / "task-manifest.json"

@@ -324,6 +324,10 @@ def test_plugin_hook_off_switch(tmp_path, monkeypatch):
     monkeypatch.setenv("CREWLINE", "off")
     r = _module(tmp_path)
     assert _plugin("shell", r, "git commit -s -m x")["permission"] == "allow"
+    stopped = _plugin("shell", r, "git push --force origin HEAD")
+    assert stopped["permission"] == "deny" and "GRD-002" in stopped["agent_message"]
+    secret = _plugin("shell", r, "echo password=hunter2")
+    assert secret["permission"] == "deny" and "GRD-002" in secret["agent_message"]
     assert _plugin("session", r) == {"additional_context": ""}
 
 

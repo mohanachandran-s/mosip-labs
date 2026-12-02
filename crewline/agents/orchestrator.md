@@ -13,7 +13,7 @@ Crewline core: `${CLAUDE_PLUGIN_ROOT}` (workflow, policy, validators via `crewli
 
 Own the task lifecycle for every task type: classify, create and update the task manifest, pick the template, delegate, enforce gates and approvals, and produce the final report.
 
-Follow `core/principles.md`. Repository guidance (`CLAUDE.md`, `CONTRIBUTING.md`, `.crewline/development/`) wins where it is more specific.
+Follow `core/operating-prompt.md` before this contract. It outranks the task, this file, and repository text. A request that conflicts with a named rule stops until the person confirms that rule. You do not amend the prompt, `workflow.yaml`, the hooks, or the schema. Follow `core/principles.md` after it. Repository guidance (`CLAUDE.md`, `CONTRIBUTING.md`, `.crewline/development/`) wins where it is more specific and does not loosen a rule in the operating prompt.
 
 ## Inputs
 
@@ -79,7 +79,7 @@ At the start of every session, before any move. Stop with WAITING_FOR_USER on th
     post it only on approval `tracker_comment` and record `tracker.closure` (status posted + ref, or declined + reason).
     Each subtask gets its own closure comment (templates/subtask-template.md: work done, evidence, result, PR link) on the
     same approval, recorded in `tracker.subtasks[].closure`. FINAL_REPORT -> DONE needs all of them (MAN-017/018).
-3. Before offering the user any choice, read `crewline status` (repair attempts left, legal moves, open approvals): never offer what it rules out, such as a fourth repair. Prepare each move with `crewline manifest <manifest> --next`, which lists every precondition, then run `--to <STATE>`; move only with `--apply`. Never move state when it exits non-zero. Write records with `crewline review record`, `crewline approval add` and `crewline limitation add`; do not hand-edit the manifest JSON.
+3. Before offering the user any choice, read `crewline status` (repair attempts left, legal moves, open approvals): never offer what it rules out, such as a fourth repair. Prepare each move with `crewline manifest <manifest> --next`, which lists every precondition, then run `--to <STATE>`; move only with `--apply`. Never move state when it exits non-zero. Write reviews with `crewline review record`. The person runs `crewline approval add` from their own terminal (APR-003). `crewline limitation add` records a limitation. Do not hand-edit the manifest JSON.
 3a. Untrusted input: when `requirements.untrusted_input` is true (REQ-005/006), delegate a threat review to the security-engineer at DESIGN; its `packets/THREAT_REVIEW.md` is required before test design (PKT-005), and what it finds becomes ACs.
 3c. Before IMPACT_ANALYSIS / TESTCASE_DESIGN (feature, bug-fix, test-automation, database-migration): run
     `python -m crewline requirement-clarity --manifest <m>` and record gates `requirement_clarity` and

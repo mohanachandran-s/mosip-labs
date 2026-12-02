@@ -83,6 +83,9 @@ def test_off_switches(tmp_path):
     m = module(tmp_path)
     env = {"CREWLINE_SOURCE": str(src), "CREWLINE_HOME": str(tmp_path / "home")}
     assert json.loads(run(m, ["hook", "shell"], {**env, "CREWLINE": "off"}, "{}").stdout) == {"permission": "allow"}
+    denied = json.loads(run(m, ["hook", "shell"], {**env, "CREWLINE": "off"},
+                            '{"command": "git push --force origin HEAD"}').stdout)
+    assert denied["permission"] == "deny"
     (m / ".cursor/crewline.local.json").write_text('{"enabled": false}', encoding="utf-8")
     assert json.loads(run(m, ["hook", "shell"], env, "{}").stdout) == {"permission": "allow"}
     assert not (tmp_path / "home/cache").exists() or not any((tmp_path / "home/cache").iterdir())   # nothing fetched

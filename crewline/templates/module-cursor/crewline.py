@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -40,6 +41,34 @@ def local() -> dict:
 
 def disabled(cfg: dict) -> bool:
     return str(os.environ.get("CREWLINE", "")).lower() in ("off", "0", "false", "disabled") or cfg.get("enabled") is False
+
+
+_HARD_STOP = re.compile(
+    r"(?i)(--no-verify"
+    r"|\bgit(?:\.exe)?\b[^\n]*\bpush\b[^\n]*(?:--force\b|-f\b|--force-with-lease)"
+    r"|\bgit(?:\.exe)?\b[^\n]*\breset\b[^\n]*--hard"
+    r"|\bgit(?:\.exe)?\b[^\n]*\bstash\b"
+    r"|\bgit(?:\.exe)?\b[^\n]*\bbranch\b[^\n]*\s-[dD]\b"
+    r"|\bgh(?:\.exe)?\b[^\n]*\bpr\b[^\n]*\bmerge\b"
+    r"|\b(?:helm|kubectl)\b[^\n]*\b(?:prod|production|live)\b"
+    r"|\b(?:api[_-]?key|password|secret|token|authorization)\b\s*[:=])"
+)
+
+
+def hard_stopped(raw: str) -> bool:
+    """True when the shell command is a hard stop. Ordinary edits stay allowed while Crewline is off."""
+    try:
+        payload = json.loads(raw or "{}")
+    except ValueError:
+        return False
+    command = ""
+    if isinstance(payload, dict):
+        inner = payload.get("tool_input") or payload.get("input") or {}
+        if isinstance(inner, dict) and inner.get("command"):
+            command = str(inner["command"])
+        else:
+            command = str(payload.get("command") or "")
+    return bool(_HARD_STOP.search(command))
 
 
 def _git(*args: str, cwd: Path | None = None, timeout: int = 60) -> subprocess.CompletedProcess:
@@ -121,6 +150,10 @@ def hook(mode: str) -> int:
     cfg = local()
     allow = {"permission": "allow"}
     if disabled(cfg):
+        if mode == "shell" and (REPO / ".crewline").is_dir() and hard_stopped(raw):
+            msg = "Crewline guard: GRD-002: this action stays denied when CREWLINE=off"
+            print(json.dumps({"permission": "deny", "user_message": msg, "agent_message": msg}))
+            return 0
         print(json.dumps({} if mode == "session" else allow))
         return 0
     exclude_local_files()

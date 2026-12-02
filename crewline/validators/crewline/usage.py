@@ -173,6 +173,7 @@ def load_budget(doc: dict) -> dict:
         "wall_min": int(over.get("wall_min", raw.get("wall_min", 0)) or 0),
         "plan_session_min": int(over.get("plan_session_min", raw.get("plan_session_min", 300))),
         "plan_weekly_min": int(over.get("plan_weekly_min", raw.get("plan_weekly_min", 2400))),
+        "reserve_min": float(over.get("reserve_min", raw.get("reserve_min", 0)) or 0),
         "metric": str(over.get("metric", raw.get("metric", "total"))),
         "cache_read_weight": float(over.get("cache_read_weight", raw.get("cache_read_weight", 0.1))),
     }
@@ -371,6 +372,31 @@ def _week_minutes(manifest_path: str) -> float:
     return total
 
 
+def _reserve(doc: dict, budget: dict, data: dict, res: Result) -> None:
+    """Refuse the call before it starts when the remaining budget cannot cover its reserve."""
+    overall = data.get("overall") if isinstance(data.get("overall"), dict) else {}
+    metric = str(budget.get("metric") or "weighted")
+    try:
+        spent = int(overall.get(metric) or overall.get("weighted") or 0)
+        per_task = int(budget.get("per_task") or 0)
+        per_sub = int(budget.get("per_subagent") or 0)
+    except (TypeError, ValueError):
+        return
+    if per_task and per_sub and spent + per_sub > per_task:
+        res.add("USE-014", BLOCK,
+                f"refuse the call before it starts: {spent:,} spent plus a reserve of {per_sub:,} exceeds per_task {per_task:,}",
+                remediation="split the task, or a person records a token_budget exception")
+    try:
+        reserve_min = float(budget.get("reserve_min") or 0)
+        wall = int(budget.get("wall_min") or 0)
+    except (TypeError, ValueError):
+        return
+    if wall and reserve_min and _span_minutes(doc) + reserve_min > wall:
+        res.add("USE-015", BLOCK,
+                f"refuse the call before it starts: wall clock plus a reserve of {reserve_min:.0f} min exceeds wall_min {wall}",
+                remediation="stop, or a person records a token_budget exception")
+
+
 def _wall(doc: dict, budget: dict, res: Result, manifest_path: str) -> None:
     mins = _span_minutes(doc)
     wall = budget.get("wall_min") or 0
@@ -421,6 +447,8 @@ def hook_check(manifest_path: str, tool: str = "", event: str = "") -> Result:
     except (OSError, ValueError):
         return Result.not_run("usage-hook", "usage evidence could not be read")
     budget = data.get("budget") or load_budget(doc)
+    if tool in ("SendMessage", "Agent", "Task") and not stop:
+        _reserve(doc, budget, data, res)
     if tool in ("SendMessage", "Agent", "Task") or stop:
         cap, ctx = int(budget.get("per_subagent") or 0), int(budget.get("context_warn") or 0)
         for name, row in (data.get("by_agent") or {}).items():
