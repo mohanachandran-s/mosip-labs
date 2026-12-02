@@ -322,7 +322,7 @@ def _changed_since(out: str, env: list[str] | None, cwd: str) -> list[str]:
         changes.append("env")
     pom = Path(cwd) / "pom.xml"
     if pom.is_file():
-        text = pom.read_text(encoding="utf-8", errors="replace")
+        text = pom.read_text(encoding="utf-8", errors="replace")[:500]
         if text != (prior.get("pom_text_sample") or ""):
             changes.append("pom.xml")
     return changes
@@ -393,7 +393,7 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
     outp = Path(out)
     outp.parent.mkdir(parents=True, exist_ok=True)
     log = outp.with_suffix(".log")
-    rec = {"command": " ".join(command), "cwd": str(Path(cwd or repo).resolve()),
+    rec = {"command": " ".join(command), "argv": command, "cwd": str(Path(cwd or repo).resolve()),
            "repo": str(Path(repo).resolve()),
            "started_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
            "commit": head(repo), "worktree_digest": worktree_digest(repo),
@@ -495,7 +495,7 @@ def rerun(record: str, repo: str) -> Result:
         return Result.not_run("run", f"cannot read record: {e}")
     command = rec.get("command") or ""
     import shlex
-    argv = shlex.split(command, posix=os.name != "nt")
+    argv = rec.get("argv") if isinstance(rec.get("argv"), list) and rec.get("argv") else shlex.split(command, posix=os.name != "nt")
     if not argv:
         return Result.not_run("run", f"{path.name} has no command")
     recorded_home = str((rec.get("env_values") or {}).get("JAVA_HOME") or "")
@@ -508,12 +508,14 @@ def rerun(record: str, repo: str) -> Result:
         now = clip.java_version()
         if now and now != rec["java_version"]:
             alt = path.with_name(path.stem + ".rerun.json")
-            one = capture(repo, str(alt), argv, rec.get("report"), rec.get("cwd"), env)
+            one = capture(repo, str(alt), argv, rec.get("report"), rec.get("cwd"), env,
+                          role=rec.get("role"), kind=rec.get("kind"))
             one.summary = ""
             one.add("EVD-009", BLOCK,
                     f"JDK changed ({rec['java_version']} -> {now}); kept {path.name}, wrote {alt.name}")
             return one.finish()
-    return capture(repo, str(path), argv, rec.get("report"), rec.get("cwd"), env)
+    return capture(repo, str(path), argv, rec.get("report"), rec.get("cwd"), env,
+                   role=rec.get("role"), kind=rec.get("kind"))
 
 
 def show(record: str) -> Result:

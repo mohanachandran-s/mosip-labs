@@ -530,9 +530,11 @@ def _over_budget(manifest_path: str, doc: dict, res: Result) -> None:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return
-    cap = (data.get("budget") or {}).get("per_task")
-    spent = (data.get("overall") or {}).get("budgeted", 0)
-    if not isinstance(cap, int) or spent <= cap:
+    budget, overall = data.get("budget"), data.get("overall")
+    if not isinstance(budget, dict) or not isinstance(overall, dict):
+        return
+    cap, spent = budget.get("per_task"), overall.get("budgeted", 0)
+    if isinstance(cap, bool) or not isinstance(cap, int) or isinstance(spent, bool) or not isinstance(spent, (int, float)) or spent <= cap:
         return
     waived = any(e.get("gate") == "token_budget" and not e.get("removed_at") and not e.get("test_ids")
                  for e in doc.get("exceptions") or [])
@@ -829,7 +831,7 @@ def transition(manifest_path: str, to_state: str) -> Result:
 def _release_snapshots(doc: dict, res: Result) -> None:
     """SNAPSHOT coordinates on a release-bound branch are not a reproducible build."""
     import subprocess
-    bound = re.compile(r"(?i)(^|/)(release|master|main)(/|$)")
+    bound = re.compile(r"(?i)(^|/)(releases?(?:[/_-][^/]*)?|master|main)(/|$)")
     for entry in (doc.get("scope") or {}).get("repositories") or []:
         path = entry.get("path") or ""
         base = str(entry.get("base_branch") or "")
@@ -878,16 +880,22 @@ def _review_moved(doc: dict, res: Result) -> None:
 
 
 def _security_reopen(doc: dict, res: Result) -> None:
+    """Unresolved security findings reopen the review. A PASS clears them once every such row is fixed or accepted."""
     findings = (doc.get("reviews") or {}).get("findings") or {}
-    tagged = False
+    open_security = False
     for rows in findings.values() if isinstance(findings, dict) else []:
-        if isinstance(rows, list) and any(isinstance(row, dict) and str(row.get("severity") or row.get("category") or "").lower() == "security"
-                                          for row in rows):
-            tagged = True
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            tagged = str(row.get("severity") or "").lower() == "security" or str(row.get("category") or "").lower() == "security"
+            if tagged and str(row.get("status") or "open").lower() not in ("fixed", "accepted"):
+                open_security = True
     sec = str((doc.get("reviews") or {}).get("security_review") or "NOT_STARTED")
-    if tagged and sec in ("NOT_STARTED", "NOT_APPLICABLE", "PASS"):
-        res.add("MAN-027", BLOCK, "a security-tagged code-review finding reopens security_review",
-                remediation="record security_review; a top-tier review is not capped to a file list")
+    if open_security and sec in ("NOT_STARTED", "NOT_APPLICABLE", "PASS"):
+        res.add("MAN-027", BLOCK, "an unresolved security finding reopens security_review",
+                remediation="mark the finding fixed or accepted, then record security_review PASS")
 
 
 def _approval_targets(doc: dict, res: Result) -> None:

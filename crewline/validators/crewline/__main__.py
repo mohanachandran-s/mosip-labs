@@ -478,7 +478,7 @@ def main(argv: list[str] | None = None) -> int:
                 manifest_scope = doc.get("scope") or {}
                 entry = _scope_repo(manifest_scope.get("repositories") or [], repo)
                 repo = repo or entry.get("path") or ""
-                base = base or entry.get("baseline_commit") or entry.get("base_commit") or manifest_scope.get("base_commit") or ""
+                base = base or manifest_scope.get("base_commit") or entry.get("baseline_commit") or entry.get("base_commit") or ""
                 if not upstream and entry.get("base_branch"):
                     upstream = f"{entry.get('upstream_remote') or 'upstream'}/{entry['base_branch']}"
             if not (repo and upstream and base):
@@ -623,7 +623,7 @@ def main(argv: list[str] | None = None) -> int:
             if not repo:
                 repo = entry.get("path") or ""
             if not base:
-                base = entry.get("baseline_commit") or entry.get("base_commit") or entry.get("base_ref") or manifest_scope.get("base_commit") or ""
+                base = manifest_scope.get("base_commit") or entry.get("baseline_commit") or entry.get("base_commit") or entry.get("base_ref") or ""
             res = change_scope.run(repo, base, a.manifest) if repo and base else Result.not_run(
                 "change-scope", "pass --repo and --base, or record scope.base_commit and a repository path")
         elif a.cmd == "test-integrity":

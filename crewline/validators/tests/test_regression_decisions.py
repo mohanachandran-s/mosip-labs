@@ -124,7 +124,7 @@ def test_moving_into_repair_consumes_the_fix_approval(tmp_path, monkeypatch):
     m = write(tmp_path, doc(gates=[{"gate": "full_regression", "status": "FAIL"}]))
     regression_decision.run(m, "fix", "mohan", "fix")
     monkeypatch.setattr(manifest, "transition", lambda *_: Result("manifest-transition").finish())
-    assert manifest.apply(m, "IMPLEMENTATION").status == "PASS"
+    assert manifest.apply(m, "IMPLEMENTATION", "fix the regression breaks").status == "PASS"
     assert load(m)["approvals"][0]["consumed_by"].startswith("QUALITY_GATE->IMPLEMENTATION@")
 
 

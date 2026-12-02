@@ -37,10 +37,11 @@ def _permission(res, *, ask_on_fail: bool = False) -> dict:
 
 def to_claude(cursor_out: dict, event: str) -> dict:
     if event in ("PostToolUse", "postToolUse"):
-        text = cursor_out.get("additional_context") or ""
-        if not text:
+        text = cursor_out.get("additional_context") or cursor_out.get("agent_message") or cursor_out.get("user_message") or ""
+        if cursor_out.get("permission", "allow") == "allow" and not text:
             return {}
-        return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
+        reason = text if text.startswith("The command already finished.") else f"The command already finished. {text}".strip()
+        return {"decision": "block", "reason": reason}
     if event in ("SubagentStop", "subagentStop"):
         if cursor_out.get("permission", "allow") == "allow":
             return {}

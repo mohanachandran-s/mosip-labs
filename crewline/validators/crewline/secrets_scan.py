@@ -115,6 +115,7 @@ def run(paths: list[str], base_dir: str = ".", use_gitleaks: bool = True, allowl
     exe = shutil.which("gitleaks") if use_gitleaks else None
     if exe:
         res.inputs["engine"] = "gitleaks"
+        res.inputs["dummy_pattern"] = "not applied by gitleaks"
         with tempfile.TemporaryDirectory() as td:
             report = Path(td, "r.json")
             for f in files:
@@ -122,8 +123,12 @@ def run(paths: list[str], base_dir: str = ".", use_gitleaks: bool = True, allowl
                                 "--report-format", "json", "--exit-code", "0"], capture_output=True)
                 if report.exists():
                     for item in json.loads(report.read_text() or "[]"):
-                        res.add("SEC-GL", BLOCK, f"gitleaks: {item.get('RuleID')}", path=str(f),
-                                line=item.get("StartLine"), evidence=f"fingerprint:{item.get('Fingerprint', '')[-10:]}")
+                        rel = f.relative_to(base).as_posix() if f.is_relative_to(base) else str(f)
+                        fingerprint = str(item.get("Fingerprint") or "")
+                        if _allowed(rel, fingerprint, allow):
+                            continue
+                        res.add("SEC-GL", BLOCK, f"gitleaks: {item.get('RuleID')}", path=rel,
+                                line=item.get("StartLine"), evidence=f"fingerprint:{fingerprint[-10:]}")
     else:
         _builtin(files, base, res, allow, dummy)
     for f in files:
@@ -151,7 +156,10 @@ def run(paths: list[str], base_dir: str = ".", use_gitleaks: bool = True, allowl
             text = f.read_text(encoding="utf-8", errors="replace").lower()
         except OSError:
             continue
-        if any(ext in text for ext in KEYSTORE_EXT):
-            res.add("SEC-008", BLOCK, "a keystore path is packaged by a Dockerfile or Helm chart", path=rel,
-                    remediation="do not COPY a .p12, .pfx, .jks, or .keystore into an image or chart")
+        for line in text.splitlines():
+            packaged = bool(re.search(r"\b(?:copy|add)\b", line) or ".files.get" in line or ".files.glob" in line)
+            if packaged and any(ext in line for ext in KEYSTORE_EXT):
+                res.add("SEC-008", BLOCK, "a keystore path is packaged by a Dockerfile or Helm chart", path=rel,
+                        remediation="do not COPY a .p12, .pfx, .jks, or .keystore into an image or chart")
+                break
     return res.finish()

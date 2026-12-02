@@ -78,6 +78,8 @@ def mark(manifest_path: str, label: str) -> Result:
     doc = json.loads(p.read_text(encoding="utf-8"))
     doc.setdefault("usage_marks", []).append({"label": label, "at": now_iso(), "state": doc.get("current_state")})
     p.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    from .manifest import stamp_manifest
+    stamp_manifest(manifest_path)
     res = Result("usage-mark", inputs={"label": label, "state": doc.get("current_state")})
     res.summary = f"step '{label}' started in {doc.get('current_state')}"
     return res.finish()

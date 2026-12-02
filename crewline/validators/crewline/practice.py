@@ -227,7 +227,7 @@ def _empty_keys(texts: list[tuple[str, str]], res: Result) -> None:
             continue
         for match in EMPTY_KEY.finditer(text):
             nxt = text[match.end():]
-            if nxt.startswith("\n") and (nxt[1:2] in (" ", "\t")):
+            if name.endswith((".yml", ".yaml")) and nxt.startswith("\n") and nxt[1:2] in (" ", "\t"):
                 continue
             res.add("CFG-003", BLOCK, f"{name}: {match.group(1)} has no value, so a bootstrap default is in force",
                     remediation="set the key in the deployed config, or remove the default secret")

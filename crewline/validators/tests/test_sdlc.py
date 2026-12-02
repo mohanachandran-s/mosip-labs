@@ -2480,6 +2480,14 @@ def test_conditional_review_fast_path_and_run_summary(svc, tmp_path):
     manifest._security_reopen({"reviews": {"security_review": "NOT_APPLICABLE",
                                             "findings": {"implementation_review": [{"id": "S1", "severity": "security"}]}}}, sec)
     assert "MAN-027" in ids(sec)
+    resolved = Result("x")
+    manifest._security_reopen({"reviews": {"security_review": "PASS", "findings": {"implementation_review": [
+        {"id": "S1", "severity": "security", "status": "fixed"}]}}}, resolved)
+    assert "MAN-027" not in ids(resolved)
+    still_open = Result("x")
+    manifest._security_reopen({"reviews": {"security_review": "PASS", "findings": {"implementation_review": [
+        {"id": "S1", "category": "security", "status": "open"}]}}}, still_open)
+    assert "MAN-027" in ids(still_open)
     proof_res = Result("x")
     manifest._fix_proof(str(tmp_path / "task-manifest.json"), fresh, proof_res)
     assert "FIX-001" in ids(proof_res)
@@ -2694,3 +2702,35 @@ def test_generic_practice_checks(tmp_path):
     clean.mkdir()
     (clean / "Ok.java").write_text("class Ok {}\n", encoding="utf-8")
     assert run(str(clean)).status == "PASS"
+    from crewline.practice import _empty_keys
+    from crewline.result import Result
+    props = Result("practice")
+    _empty_keys([("application.properties", "policy.role=\n  leftover\n")], props)
+    assert "CFG-003" in ids(props)
+    nested = Result("practice")
+    _empty_keys([("application.yml", "policy:\n  role:\n    admin\n")], nested)
+    assert "CFG-003" not in ids(nested)
+
+
+def test_manifest_base_commit_beats_repository_baseline(tmp_path, monkeypatch):
+    from crewline.__main__ import main
+    from crewline import branch, records
+    from crewline.result import Result
+    seen = {}
+    monkeypatch.setattr(records, "stamp_gate", lambda *a, **k: Result("stamp-gate"))
+    monkeypatch.setattr(branch, "run", lambda repo, upstream, base, *a, **k: seen.update(base=base) or Result("branch"))
+    monkeypatch.setattr(change_scope, "run", lambda repo, base, manifest: seen.update(scope=base) or Result("change-scope"))
+    manifest_path = tmp_path / "task-manifest.json"
+    manifest_path.write_text(json.dumps({"scope": {
+        "base_commit": "scope-base",
+        "repositories": [{"path": "svc", "baseline_commit": "repo-base", "base_commit": "entry-base",
+                          "base_branch": "develop"}],
+    }}), encoding="utf-8")
+    assert main(["branch", "--manifest", str(manifest_path)]) == 0
+    assert seen["base"] == "scope-base"
+    assert main(["branch", "--manifest", str(manifest_path), "--base", "explicit"]) == 0
+    assert seen["base"] == "explicit"
+    assert main(["change-scope", "--manifest", str(manifest_path)]) == 0
+    assert seen["scope"] == "scope-base"
+    assert main(["change-scope", "--manifest", str(manifest_path), "--base", "explicit"]) == 0
+    assert seen["scope"] == "explicit"

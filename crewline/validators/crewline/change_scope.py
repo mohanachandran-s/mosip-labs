@@ -17,7 +17,7 @@ from pathlib import Path
 from .gitio import changed_files, generated_patterns, path_ignored, rename_sources
 from .result import BLOCK, INFO, Result
 
-SENSITIVE = [".github/**", "**/Dockerfile", "helm/**", "deploy/**", "**/*.env", "**/application-*.properties",
+SENSITIVE = [".github/**", "**/Dockerfile", "helm/**", "deploy/**", "**/*.env", "**/.crewline/**", "**/application-*.properties",
              "**/bootstrap*.properties", "**/settings.xml", "Jenkinsfile", "**/.gitignore",
              ".git/info/exclude", ".git/config"]
 
