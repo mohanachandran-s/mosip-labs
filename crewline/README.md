@@ -186,7 +186,7 @@ flowchart TB
 
     CALL["Agent tool call<br/>Bash · PowerShell · Write · Edit"] --> HOOK["PreToolUse hook → crewline guard"]
     HOOK --> KIND{"What is it?"}
-    KIND -->|"shell command"| STRIP["Read the command without quoted<br/>arguments and heredoc bodies<br/>(a note saying 'git commit' is not a commit;<br/>bash -c &quot;...&quot; still counts)"]
+    KIND -->|"shell command"| STRIP["Read the command without quoted arguments and heredoc bodies<br/>A note that mentions git commit is not a commit<br/>bash -c still counts"]
     STRIP --> ALWAYS{"force-push · --no-verify · reset --hard<br/>stash · branch -D · gh pr merge · prod deploy?"}
     ALWAYS -->|"yes"| D1["DENY GRD-002 / GRD-006"]:::deny
     ALWAYS -->|"no"| SHIP{"git commit · git push · gh pr create?"}
