@@ -132,6 +132,20 @@
             }
           }
         },
+        "as_built_commit": {
+          "type": "string",
+          "description": "HEAD when the task started on existing code; implementation is blocked after it moves until evidence/as-built.json names the new HEAD"
+        },
+        "test_freeze": {
+          "type": "object",
+          "description": "hashes of test files at the first clean test-integrity pass",
+          "properties": {
+            "files": {
+              "type": "object",
+              "additionalProperties": {"type": "string"}
+            }
+          }
+        },
         "approved_paths": {
           "type": "array",
           "items": {
@@ -1290,7 +1304,7 @@
         },
         "human_evidence": {
           "type": "string",
-          "description": "file quoting the person's answer (APR-001)"
+          "description": "unused for authorization; a subagent cannot record an approval (APR-003)"
         },
         "targets": {
           "type": "array",

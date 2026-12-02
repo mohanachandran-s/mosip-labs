@@ -860,7 +860,7 @@ sequenceDiagram
 
 - **Approvals** (`core/permissions.yaml`): every outward or irreversible action needs one. That covers base branch, design, scope change, commit, push and PR, bug filing, tracker comments, migration review, deploy, escalation, and `worktree_exception` (work in the existing checkout). Each records the approver, reason, scope and timestamp, and is **consumed** by the transition that uses it. `crewline tracker preview` prints the parent and sub-tasks before a tracker write; `gh issue create` and `gh issue comment` are refused until that approval exists (GRD-017).
 - **What the user named** (APR-002): `--targets` may list only finding ids that are already open. A finding that appears later needs a new approval.
-- **Human confirmation** (APR-001, REC-005): a subagent approval needs `--human-evidence` quoting the person who answered. An implementation or fresh-context review from a subagent uses `CREWLINE_REVIEWER`, the subagent's own context id.
+- **Human confirmation** (APR-003, REC-005): `crewline approval add` refuses to run when `CREWLINE_SUBAGENT=1`. The person runs it from their own terminal. An implementation or fresh-context review from a subagent uses `CREWLINE_REVIEWER`, the subagent's own context id.
 - **No self-approval** (MAN-010): an approval whose approver is an agent, or `approver_type: agent`, is rejected.
 - **No self-review** (MAN-011): reviewers may not be authors, and the two reviews must run in different contexts. `PASS_CONDITIONAL` stores the condition and an evidence file; it is not a PASS.
 - **Disabled in this version:** production deployment, rollback execution, force-push, deleting branches or data.

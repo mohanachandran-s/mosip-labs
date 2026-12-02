@@ -18,7 +18,7 @@ import re
 from pathlib import Path
 
 from .expected_diff import load_approvals
-from .gitio import changed_files, rename_sources, show, top
+from .gitio import changed_files, git, rename_sources, show, top
 from .result import BLOCK, WARN, Result
 
 TEST_FILE = re.compile(
@@ -54,6 +54,55 @@ GO = {
 
 def _strip_comments(src: str) -> str:
     return re.sub(r"//[^\n]*|/\*.*?\*/", "", src, flags=re.S)
+
+
+def _tree(root: Path) -> dict[str, str]:
+    import hashlib
+    names = [n for n in git(root, "ls-files").splitlines() if TEST_FILE.search(n)]
+    names += [n for n in git(root, "ls-files", "--others", "--exclude-standard").splitlines() if TEST_FILE.search(n)]
+    files: dict[str, str] = {}
+    for path in sorted(set(names)):
+        try:
+            files[path] = hashlib.sha256((root / path).read_bytes()).hexdigest()
+        except OSError:
+            continue
+    return files
+
+
+def _named(doc: dict, path: str) -> bool:
+    for rec in doc.get("approvals") or []:
+        if rec.get("action") == "test_change" and not rec.get("consumed_by") and rec.get("approver") and rec.get("reason"):
+            if str(rec.get("scope") or "") in (path, Path(path).name):
+                return True
+    return False
+
+
+def _freeze(root: Path, manifest_path: str | None, res: Result) -> None:
+    """The first clean pass freezes the test tree. A later edit needs a person approval naming the file."""
+    if not manifest_path:
+        return
+    try:
+        doc = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    now = _tree(root)
+    frozen = ((doc.get("scope") or {}).get("test_freeze") or {}).get("files") or {}
+    if frozen:
+        for path, digest in now.items():
+            if frozen.get(path) != digest and not _named(doc, path):
+                res.add("TIN-009", BLOCK, f"test changed after it was accepted: {path}", path=path, evidence=path)
+        for path in frozen:
+            if path not in now and not _named(doc, path):
+                res.add("TIN-009", BLOCK, f"accepted test removed: {path}", path=path, evidence=path)
+        return
+    if any(f.severity == BLOCK and not f.approved_by for f in res.findings):
+        return
+    doc.setdefault("scope", {})["test_freeze"] = {"files": now}
+    Path(manifest_path).write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    from .manifest import stamp_manifest
+    stamp_manifest(manifest_path)
+    from .audit import append
+    append(manifest_path, "test-freeze", f"{len(now)} test file(s) frozen")
 
 
 def run(repo: str, base: str, approvals_file: str | None = None, strict: bool = False,
@@ -104,6 +153,7 @@ def run(repo: str, base: str, approvals_file: str | None = None, strict: bool = 
             res.add("TIN-006", WARN, "expected-exception / timeout declarations changed", path=path, evidence=path)
         if strict and o != n:
             res.add("TIN-005", BLOCK, "existing test changed (strict mode: behaviour-preserving task)", path=path, evidence=path)
+    _freeze(root, manifest_path, res)
 
     try:
         approvals = load_approvals(approvals_file)

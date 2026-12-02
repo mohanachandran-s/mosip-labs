@@ -2558,15 +2558,16 @@ def test_http_contract_approvals_and_oracle(svc, tmp_path, monkeypatch):
     monkeypatch.setenv("CREWLINE_SUBAGENT", "1")
     monkeypatch.setenv("CREWLINE_REVIEWER", "ctx-review")
     assert "REC-005" in ids(records.review_record(path, "implementation_review", "FINDINGS", "someone-else"))
-    assert "APR-001" in ids(records.approval_add(path, "commit_pr", "mohan", "yes", "this"))
+    assert "APR-003" in ids(records.approval_add(path, "commit_pr", "mohan", "yes", "this"))
     proof = tmp_path / "answer.txt"
     proof.write_text("mohan said yes\n", encoding="utf-8")
+    assert "APR-003" in ids(records.approval_add(path, "commit_pr", "mohan", "yes", "this", evidence=str(proof)))
+    monkeypatch.delenv("CREWLINE_SUBAGENT")
     assert records.approval_add(path, "commit_pr", "mohan", "yes", "this", evidence=str(proof)).status == "PASS"
     assert "APR-002" in ids(records.approval_add(path, "design", "mohan", "yes", "F9", targets=["F9"], evidence=str(proof)))
     stood = records.approval_add(path, "standing", "mohan", "yes", "gates", gates=["unit_tests"], expires="2099-01-01T00:00:00Z",
                                  evidence=str(proof))
     assert stood.status == "PASS", stood.to_text()
-    monkeypatch.delenv("CREWLINE_SUBAGENT")
     preview = records.tracker_preview(path)
     assert "will create 1 parent" in preview.to_text() and "TRK-002" in ids(preview)
     assert "GRD-017" in ids(guard.check_shell("gh issue create --title t", path))
@@ -2734,3 +2735,38 @@ def test_manifest_base_commit_beats_repository_baseline(tmp_path, monkeypatch):
     assert seen["scope"] == "scope-base"
     assert main(["change-scope", "--manifest", str(manifest_path), "--base", "explicit"]) == 0
     assert seen["scope"] == "explicit"
+
+
+def test_person_approval_audit_freeze_and_as_built(svc, tmp_path, monkeypatch):
+    from crewline import audit, records
+    monkeypatch.setenv("CREWLINE_SUBAGENT", "1")
+    started = git(svc, "rev-parse", "HEAD").strip()
+    (svc / "src/main/java/x/Svc.java").write_text("class Svc { int f() { return 2; } }\n", encoding="utf-8")
+    commit_all(svc, "moved")
+    m = write(tmp_path, doc(scope={"module": "svc", "repositories": [{"name": "svc", "path": str(svc)}],
+                                   "approved_paths": ["src/**"], "as_built_commit": started}))
+    assert "APR-003" in ids(records.approval_add(m, "test_change", "mohan", "rename the assertion", "src/test/java/x/SvcTest.java"))
+    monkeypatch.delenv("CREWLINE_SUBAGENT")
+    added = records.approval_add(m, "commit_pr", "mohan", "yes", "merge")
+    assert added.status == "PASS", added.to_text()
+    log = audit.log_path(m)
+    assert log.is_file() and log.parent.name == "audit" and log.parent != Path(m).parent
+    before = log.read_text(encoding="utf-8")
+    Path(m).write_text(Path(m).read_text(encoding="utf-8"), encoding="utf-8")
+    assert log.read_text(encoding="utf-8") == before
+
+    frozen = test_integrity.run(str(svc), "HEAD", manifest_path=m)
+    assert frozen.status == "PASS", frozen.to_text()
+    assert json.loads(Path(m).read_text(encoding="utf-8"))["scope"]["test_freeze"]["files"]
+    (svc / "src/test/java/x/SvcTest.java").write_text(
+        "class SvcTest {\n  @Test\n  void returnsOne() { assertEquals(1, new Svc().f()); }\n}\n", encoding="utf-8")
+    assert "TIN-009" in ids(test_integrity.run(str(svc), "HEAD", manifest_path=m))
+    records.approval_add(m, "test_change", "mohan", "drop notTwo", "src/test/java/x/SvcTest.java")
+    assert "TIN-009" not in ids(test_integrity.run(str(svc), "HEAD", manifest_path=m))
+
+    blocked = manifest.transition(m, "IMPLEMENTATION")
+    assert "ASB-001" in ids(blocked)
+    assert records.as_built_record(m).status == "PASS"
+    assert "ASB-001" not in ids(manifest.transition(m, "IMPLEMENTATION"))
+    text = records.status(m).to_text()
+    assert "gaps for the next move" in text

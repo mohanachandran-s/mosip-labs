@@ -36,6 +36,8 @@ def _save(path: str, doc: dict, res: Result, done: str) -> Result:
         return res.finish()
     Path(path).write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     manifest.stamp_manifest(path)
+    from .audit import append
+    append(path, "record", done)
     res.add("REC-002", INFO, done)
     return res.finish()
 
@@ -177,7 +179,7 @@ APPROVAL_ACTIONS = frozenset({
     "design", "scope_change", "commit_pr", "push_and_pr", "deploy", "base_branch", "escalation_decision",
     "create_tracker_item", "create_tracker_subtasks", "tracker_comment", "tracker_waiver", "subtasks_waiver",
     "onboarding_review", "migration_review", "tool_permission", "regression_fix", "gate_exception",
-    "standing", "worktree_exception",
+    "standing", "worktree_exception", "test_change",
 })
 
 
@@ -196,10 +198,9 @@ def approval_add(path: str, action: str, approver: str, reason: str, scope: str,
         res.add("REC-001", BLOCK, "an exception names the gate it covers: pass --gate")
         return res.finish()
     if os.environ.get("CREWLINE_SUBAGENT") == "1":
-        if not evidence or not Path(evidence).is_file() or approver not in Path(evidence).read_text(encoding="utf-8", errors="replace"):
-            res.add("APR-001", BLOCK, "a subagent approval needs --human-evidence quoting the person who answered",
-                    remediation="record the AskUserQuestion answer, then pass that file")
-            return res.finish()
+        res.add("APR-003", BLOCK, "an approval is recorded only from a human terminal",
+                remediation="the person runs crewline approval add; a subagent cannot record it, even with a quoted answer")
+        return res.finish()
     doc = _load(path)
     named = [t for t in (targets or []) if t]
     if named:
@@ -497,6 +498,31 @@ def limitation_add(path: str, lim_id: str, text: str | None = None, refs: list[s
     return _save(path, doc, res, f"{lim_id} recorded" + ("" if linked else "; it still needs a follow-up before FINAL_REPORT (MAN-019)"))
 
 
+def as_built_record(path: str) -> Result:
+    """Name the checkout's current commit so implementation may proceed after HEAD moved."""
+    res = Result("as-built", inputs={"manifest": path})
+    doc = _load(path)
+    repos = (doc.get("scope") or {}).get("repositories") or []
+    repo = next((r.get("path") for r in repos if isinstance(r, dict) and r.get("path")), "")
+    if not repo or not Path(repo).is_dir():
+        res.add("ASB-002", BLOCK, "the task has no repository checkout to record")
+        return res.finish()
+    from .gitio import head
+    try:
+        commit = head(repo)
+    except (RuntimeError, OSError) as e:
+        res.add("ASB-002", BLOCK, f"cannot read HEAD: {e}")
+        return res.finish()
+    out = Path(path).parent / "evidence" / "as-built.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({"commit": commit, "recorded_at": _now()}, indent=2) + "\n", encoding="utf-8")
+    from .audit import append
+    append(path, "as-built", f"as-built commit {commit}")
+    res.summary = f"as-built record names {commit}"
+    res.inputs["commit"] = commit
+    return res.finish()
+
+
 def status(path: str, closed: bool = False) -> Result:
     """What the orchestrator reads before offering options, so it never offers a choice the workflow forbids.
     `closed`: no task is active and this is the most recent one (a just-finished task still answers `status`)."""
@@ -534,6 +560,7 @@ def status(path: str, closed: bool = False) -> Result:
     if REPAIR_CAP - sdet <= 0 or REPAIR_CAP - dev <= 0:
         spent = "SDET" if REPAIR_CAP - sdet <= 0 else "developer"
         lines.append(f"do not offer another {spent} repair: the cap is 3 and no approval lifts it; S_ESCALATE is the way out")
+    lines.append("gaps for the next move: " + ("; ".join(manifest.gaps(path)) or "none"))
     lines.append("`crewline manifest <m> --next` lists every precondition of each move")
     res.add("STS-001", INFO, "\n    ".join(lines))
     return res.finish()

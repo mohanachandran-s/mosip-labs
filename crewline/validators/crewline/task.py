@@ -454,6 +454,9 @@ def run(action: str, task_id: str | None = None, task_type: str | None = None,
             doc["scope"]["module"] = clones[0].name
             doc["scope"]["repositories"] = [{"name": c.name, "path": c.as_posix(), "role": "primary" if i == 0 else "dependency"}
                                             for i, c in enumerate(clones)]
+            built = gitio.git(clones[0], "rev-parse", "HEAD", check=False).strip()
+            if built:
+                doc["scope"]["as_built_commit"] = built
             for c in clones:
                 _exclude(c, [".crewline-work/"])
         if inherit:
@@ -483,6 +486,8 @@ def run(action: str, task_id: str | None = None, task_type: str | None = None,
                                          "reason": no_ticket, "scope": "no ticket", "timestamp": stamp}}
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        from .audit import append
+        append(str(dest), "task", f"created {task_id} at INTAKE")
         res.add("TSK-004", INFO, f"created {dest} at INTAKE. Conductor: `python -m crewline start --id {task_id}`. "
                 f"Drive states with `python -m crewline manifest {dest} --to <STATE> [--apply]`.")
         res.inputs["manifest"] = str(dest)
