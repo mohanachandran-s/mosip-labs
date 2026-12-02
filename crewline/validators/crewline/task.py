@@ -485,9 +485,13 @@ def run(action: str, task_id: str | None = None, task_type: str | None = None,
             doc["tracker"] = {"waived": {"action": "tracker_waiver", "approver": "user", "approver_type": "human",
                                          "reason": no_ticket, "scope": "no ticket", "timestamp": stamp}}
         dest.parent.mkdir(parents=True, exist_ok=True)
+        from .audit import append_or_restore, snapshot
+        saved = snapshot([dest])
         dest.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        from .audit import append
-        append(str(dest), "task", f"created {task_id} at INTAKE")
+        err = append_or_restore(str(dest), "task", f"created {task_id} at INTAKE", saved)
+        if err:
+            res.add("AUD-001", BLOCK, f"audit log could not be written: {err}")
+            return res.finish()
         res.add("TSK-004", INFO, f"created {dest} at INTAKE. Conductor: `python -m crewline start --id {task_id}`. "
                 f"Drive states with `python -m crewline manifest {dest} --to <STATE> [--apply]`.")
         res.inputs["manifest"] = str(dest)

@@ -71,7 +71,7 @@ class Repo:
 def _test_integrity(r: Repo) -> Result:
     approvals = r.task_dir / "approvals.yaml"
     return test_integrity.run(r.path, r.base, str(approvals) if approvals.is_file() else None,
-                              r.doc.get("task_type") == "refactor")
+                              r.doc.get("task_type") == "refactor", r.manifest)
 
 
 def _coding_standards(r: Repo) -> Result:

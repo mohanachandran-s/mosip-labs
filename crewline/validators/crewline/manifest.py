@@ -838,11 +838,15 @@ def _as_built(manifest_path: str, doc: dict, res: Result) -> None:
     repos = (doc.get("scope") or {}).get("repositories") or []
     repo = next((r.get("path") for r in repos if isinstance(r, dict) and r.get("path")), "")
     if not repo or not Path(repo).is_dir():
+        res.add("ASB-002", BLOCK, "the checkout named by as_built_commit is missing",
+                remediation="restore the repository checkout, then run crewline as-built record --manifest <task>")
         return
     from .gitio import head
     try:
         current = head(repo)
-    except (RuntimeError, OSError):
+    except (RuntimeError, OSError) as exc:
+        res.add("ASB-002", BLOCK, f"cannot read HEAD of the as-built checkout: {exc}",
+                remediation="restore the repository checkout, then run crewline as-built record --manifest <task>")
         return
     if not current or current == recorded:
         return
@@ -864,11 +868,16 @@ def gaps(manifest_path: str) -> list[str]:
         return ["manifest could not be read"]
     ctx = Ctx(doc)
     src = doc.get("current_state") or ""
-    default = ctx.default_next(src)
+    waiting = src in ("WAITING_FOR_USER", "S_ESCALATE")
+    default = (doc.get("resume_state") or "") if waiting else (ctx.default_next(src) or "")
     if not default:
-        return []
+        return ["resume_state absent"] if waiting else []
     missing: list[str] = []
-    for guard in _guards_for(ctx, src, default):
+    if waiting:
+        guards = list(ctx.entry_guards(default))
+    else:
+        guards = _guards_for(ctx, src, default)
+    for guard in guards:
         ok, why = ctx.holds(guard)
         if not ok:
             kind = "person approval" if "approval" in guard else "gate"
@@ -882,8 +891,12 @@ def gaps(manifest_path: str) -> list[str]:
     except (OSError, ValueError, RuntimeError):
         return missing
     for finding in report.findings:
-        if finding.severity == BLOCK and not finding.approved_by and finding.rule_id != "TRN-002":
-            missing.append(f"{finding.rule_id}: {finding.message}")
+        if finding.severity != BLOCK or finding.approved_by:
+            continue
+        escalation = finding.rule_id == "TRN-002" and "leaving S_ESCALATE" in finding.message
+        if finding.rule_id == "TRN-002" and not escalation:
+            continue
+        missing.append(f"{finding.rule_id}: {finding.message}")
     return missing
 
 
@@ -1126,10 +1139,15 @@ def apply(manifest_path: str, to_state: str, note: str = "") -> Result:
             doc["repair"]["classification"] = ""
             res.summary += f"; cleared repair.classification {stale}"
     doc["current_state"] = to_state
+    side = p.with_name(p.name + ".sha256")
+    from .audit import append_or_restore, snapshot
+    saved = snapshot([p, side])
     p.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     stamp_manifest(manifest_path)
-    from .audit import append
-    append(manifest_path, "transition", f"{src} -> {to_state}")
+    err = append_or_restore(manifest_path, "transition", f"{src} -> {to_state}", saved)
+    if err:
+        res.add("AUD-001", BLOCK, f"audit log could not be written: {err}")
+        return res.finish()
     res.summary += f"; applied {src} -> {to_state}"
     from . import usage
     hint = usage.compact_hint(manifest_path)

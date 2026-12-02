@@ -850,9 +850,8 @@ sequenceDiagram
     participant O as Orchestrator
     participant V as crewline
     O->>H: tracker preview — parent and sub-tasks
-    H-->>O: the answer, saved as a file
-    O->>V: approval add --human-evidence --targets
-    V-->>O: only those finding ids are covered
+    H->>V: approval add --targets
+    V-->>H: the finding ids this approval covers
     Note over V: a finding that appears later needs a new approval
     O->>V: gh issue create
     V-->>O: refused until create_tracker_item is already recorded

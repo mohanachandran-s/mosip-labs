@@ -34,10 +34,16 @@ def _save(path: str, doc: dict, res: Result, done: str) -> Result:
         res.add("REC-001", BLOCK, f"{'/'.join(map(str, err.path)) or '<root>'}: {err.message}")
     if any(f.severity == BLOCK and not f.approved_by for f in res.findings):
         return res.finish()
-    Path(path).write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    target = Path(path)
+    side = target.with_name(target.name + ".sha256")
+    from .audit import append_or_restore, snapshot
+    saved = snapshot([target, side])
+    target.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     manifest.stamp_manifest(path)
-    from .audit import append
-    append(path, "record", done)
+    err = append_or_restore(path, "record", done, saved)
+    if err:
+        res.add("AUD-001", BLOCK, f"audit log could not be written: {err}")
+        return res.finish()
     res.add("REC-002", INFO, done)
     return res.finish()
 
@@ -57,7 +63,7 @@ def stamp_gate(path: str, gate: str, status: str, why: str) -> Result:
     res = Result("stamp-gate", inputs={"manifest": path, "gate": gate, "status": status})
     doc = _load(path)
     _stamp(doc, gate, status, why)
-    return _save(path, doc, res, f"{gate} = {status}")
+    return _save(path, doc, res, f"{gate} = {status} rationale={why}")
 
 
 def _load(path: str) -> dict:
@@ -227,7 +233,9 @@ def approval_add(path: str, action: str, approver: str, reason: str, scope: str,
         rec["gates"] = gates
         rec["task_id"] = doc.get("task_id")
     doc.setdefault("exceptions" if exception else "approvals", []).append(rec)
-    return _save(path, doc, res, f"{'exception' if exception else 'approval'} {action} by {approver}")
+    return _save(path, doc, res,
+                 f"{'exception' if exception else 'approval'} {action} by {approver} "
+                 f"file={path} reason={reason} timestamp={rec['timestamp']}")
 
 
 def approval_remove(path: str, gate: str, approver: str, reason: str) -> Result:
@@ -515,9 +523,13 @@ def as_built_record(path: str) -> Result:
         return res.finish()
     out = Path(path).parent / "evidence" / "as-built.json"
     out.parent.mkdir(parents=True, exist_ok=True)
+    from .audit import append_or_restore, snapshot
+    saved = snapshot([out])
     out.write_text(json.dumps({"commit": commit, "recorded_at": _now()}, indent=2) + "\n", encoding="utf-8")
-    from .audit import append
-    append(path, "as-built", f"as-built commit {commit}")
+    err = append_or_restore(path, "as-built", f"as-built commit {commit}", saved)
+    if err:
+        res.add("AUD-001", BLOCK, f"audit log could not be written: {err}")
+        return res.finish()
     res.summary = f"as-built record names {commit}"
     res.inputs["commit"] = commit
     return res.finish()
