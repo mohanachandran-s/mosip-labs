@@ -303,7 +303,8 @@ def session_reset(path: str, session_id: str) -> Result:
 def approval_add(path: str, action: str, approver: str, reason: str, scope: str, gate: str | None = None,
                  exception: bool = False, follow_up: str | None = None, no_follow_up: str | None = None,
                  evidence: str | None = None, targets: list[str] | None = None,
-                 gates: list[str] | None = None, expires: str | None = None, for_later: bool = False) -> Result:
+                 gates: list[str] | None = None, expires: str | None = None, for_later: bool = False,
+                 budget_limit: int | None = None) -> Result:
     res = Result("approval-add", inputs={"manifest": path, "action": action, "approver": approver})
     if action not in APPROVAL_ACTIONS:
         res.add("REC-002", BLOCK, f"{action!r} is not a workflow approval; use one of: {', '.join(sorted(APPROVAL_ACTIONS))}")
@@ -355,6 +356,11 @@ def approval_add(path: str, action: str, approver: str, reason: str, scope: str,
                      ("human_evidence", evidence), ("expires", expires)):
         if val:
             rec[key] = val
+    if budget_limit:
+        if gate != "token_budget" or not exception:
+            res.add("REC-001", BLOCK, "--budget-limit belongs to an exception on gate token_budget")
+            return res.finish()
+        rec["budget_limit"] = int(budget_limit)
     if named:
         rec["targets"] = named
     if gates:

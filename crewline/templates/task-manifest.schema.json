@@ -1346,7 +1346,8 @@
         "session": {
           "type": "string",
           "description": "the session_id this for_later allow belongs to"
-        }
+        },
+        "budget_limit": {"type": "integer", "minimum": 1, "description": "token_budget exception: the new per-task ceiling in the budget metric; spend past it blocks again"}
       }
     }
   }

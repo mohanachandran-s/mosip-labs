@@ -288,6 +288,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--changed-lines", action="store_true", help="a checker failure counts only on lines this change touched")
     p.add_argument("--evidence", action="append", default=[], help="crewline run record for a checker (repeatable)")
     p = sub.add_parser("robustness"); repo_base(p); p.add_argument("--manifest", required=True)
+    p.add_argument("--approvals", help="rule approvals (default: approvals.yaml beside the manifest)")
     p = sub.add_parser("requirement-clarity"); p.add_argument("--manifest", required=True)
     p = sub.add_parser("integration-disposition"); p.add_argument("--manifest", required=True)
     p = sub.add_parser("dependencies-merged"); p.add_argument("--manifest", required=True)
@@ -352,6 +353,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--for", dest="for_action", help="the action approved, e.g. commit_pr")
     p.add_argument("--rule", help="rule id to record in approvals.yaml, e.g. TIN-005")
     p.add_argument("--target", help="path or evidence the rule applies to")
+    p.add_argument("--ac", help="with --rule: the acceptance criterion the decision belongs to (e.g. AC-3)")
     p.add_argument("--file", dest="approvals_file", help="approvals.yaml to update (default: <task>/approvals.yaml)")
     p.add_argument("--approver"); p.add_argument("--reason"); p.add_argument("--scope", default="")
     p.add_argument("--for-later", dest="for_later", action="store_true",
@@ -363,6 +365,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--targets", help="comma-separated finding ids the user named")
     p.add_argument("--gates", help="standing approval: comma-separated gates")
     p.add_argument("--expires", help="standing approval: ISO timestamp")
+    p.add_argument("--budget-limit", type=int, help="token_budget exception: the new per-task ceiling (tokens, the budget metric)")
     p = sub.add_parser("tracker", help="tracker link, waive, or preview")
     p.add_argument("action", choices=["waive", "link", "preview"]); task_arg(p)
     p.add_argument("--approver"); p.add_argument("--reason")
@@ -645,7 +648,7 @@ def main(argv: list[str] | None = None) -> int:
         elif a.cmd == "coding-standards":
             res = coding_standards.run(a.repo, a.base, a.manifest, a.evidence, a.changed_lines)
         elif a.cmd == "robustness":
-            res = robustness.run(a.repo, a.base, a.manifest)
+            res = robustness.run(a.repo, a.base, a.manifest, a.approvals)
         elif a.cmd == "requirement-clarity":
             res = requirement_clarity.run(a.manifest)
         elif a.cmd == "integration-disposition":
@@ -748,7 +751,7 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     from .expected_diff import add_rule
                     target = a.approvals_file or str(Path(path).parent / "approvals.yaml")
-                    res = add_rule(target, a.rule, a.target or "", a.approver, a.reason)
+                    res = add_rule(target, a.rule, a.target or "", a.approver, a.reason, a.ac)
             elif a.cmd == "approval":
                 if not a.approver or not a.reason:
                     res = Result("approval-add", inputs={"manifest": path})
@@ -759,7 +762,7 @@ def main(argv: list[str] | None = None) -> int:
                     gates = [g for g in (a.gates or "").split(",") if g]
                     res = records.approval_add(path, a.for_action or "", a.approver, a.reason, a.scope, a.gate, a.exception,
                                                a.follow_up, a.no_follow_up, a.human_evidence, targets, gates, a.expires,
-                                               a.for_later)
+                                               a.for_later, budget_limit=a.budget_limit)
             else:
                 res = records.limitation_add(path, a.lim, a.text, a.ref, a.follow_up, a.no_follow_up)
         elif a.cmd == "ci-coverage":

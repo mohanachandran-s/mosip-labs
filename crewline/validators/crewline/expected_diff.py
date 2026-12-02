@@ -96,7 +96,7 @@ def load_approvals(path: str | None) -> list[dict]:
     return rows
 
 
-def add_rule(path: str, rule_id: str, target: str, approver: str, reason: str) -> Result:
+def add_rule(path: str, rule_id: str, target: str, approver: str, reason: str, ac_id: str | None = None) -> Result:
     """Append one rule approval to approvals.yaml. A file that does not parse is left untouched."""
     import os
     from .result import BLOCK, Result
@@ -110,7 +110,10 @@ def add_rule(path: str, rule_id: str, target: str, approver: str, reason: str) -
         existing = load_approvals(str(p)) if p.is_file() else []
     except (OSError, ValueError) as e:
         return Result("approval-rule", status="FAIL", summary=str(e))
-    existing.append({"rule_id": rule_id, "target": target, "approver": approver, "reason": reason, "status": "APPROVED"})
+    row = {"rule_id": rule_id, "target": target, "approver": approver, "reason": reason, "status": "APPROVED"}
+    if ac_id:
+        row["ac_id"] = ac_id
+    existing.append(row)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(yaml.safe_dump({"approvals": existing}, sort_keys=False), encoding="utf-8")
     res = Result("approval-rule", inputs={"file": str(p), "rule_id": rule_id, "target": target})
