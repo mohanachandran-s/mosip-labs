@@ -365,6 +365,15 @@ def _at(stamp: str) -> datetime | None:
     return when
 
 
+def _mark_order(mark: dict) -> tuple:
+    """Chronological for a real timestamp. A missing or unparseable stamp keeps string order."""
+    stamp = str(mark.get("at") or "")
+    when = _at(stamp)
+    if when is None:
+        return (1, stamp)
+    return (0, when)
+
+
 def _working_minutes(doc: dict) -> float:
     """Wall-clock minutes the agent was working. WAITING_FOR_USER and a wait: step are paused."""
     start = _at(str(doc.get("started_at") or ""))
@@ -387,7 +396,7 @@ def _working_minutes(doc: dict) -> float:
     if state == "WAITING_FOR_USER":
         pauses.append((cursor, end))
     marks = sorted((m for m in (doc.get("usage_marks") or []) if isinstance(m, dict)),
-                   key=lambda m: str(m.get("at") or ""))
+                   key=_mark_order)
     for i, mark in enumerate(marks):
         if not str(mark.get("label") or "").lower().startswith("wait:"):
             continue

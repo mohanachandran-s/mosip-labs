@@ -164,7 +164,8 @@ class Ctx:
             # An approval authorises one guarded move; once a transition used it, it is consumed.
             # A for_later allow lasts until the task session resets, and only for that session.
             action = guard["approval"]
-            ok = any(_approval_live(doc, a, action) for a in doc.get("approvals", []))
+            obj = _guard_object(doc, guard)
+            ok = any(_approval_live(doc, a, action, obj) for a in doc.get("approvals", []))
             if ok:
                 return True, f"approval '{action}' recorded with {', '.join(APPROVAL_FIELDS)}"
             if any(r.get("action") == action and r.get("status") == "refused"
@@ -706,16 +707,26 @@ def _regression_fix_needed(doc: dict, src: str | None, to_state: str) -> bool:
     return (src, to_state) in REPAIR_MOVES and _gate(doc, "full_regression") == "FAIL"
 
 
-def _approval_live(doc: dict, rec: dict, action: str) -> bool:
+def _guard_object(doc: dict, guard: dict) -> str:
+    """The object a guarded approval covers. A guard with no object covers the task."""
+    named = guard.get("object")
+    if named:
+        return str(named)
+    return str(doc.get("task_id") or "")
+
+
+def _approval_live(doc: dict, rec: dict, action: str, obj: str | None = None) -> bool:
     if rec.get("action") != action or rec.get("consumed_by") or not all(rec.get(k) for k in APPROVAL_FIELDS):
         return False
     if rec.get("for_later"):
-        return bool(rec.get("session")) and rec.get("session") == doc.get("session_id")
+        covered = obj if obj is not None else _guard_object(doc, {"approval": action})
+        return bool(rec.get("session")) and rec.get("session") == doc.get("session_id") and rec.get("scope") == covered
     return True
 
 
 def _open_approval(doc: dict, action: str) -> dict | None:
-    return next((a for a in doc.get("approvals", []) if _approval_live(doc, a, action)), None)
+    obj = _guard_object(doc, {"approval": action})
+    return next((a for a in doc.get("approvals", []) if _approval_live(doc, a, action, obj)), None)
 
 
 def _own_gates_on_exit(ctx: Ctx, src: str, to_state: str, guards: list[dict], res: Result) -> None:
@@ -771,6 +782,8 @@ def transition(manifest_path: str, to_state: str) -> Result:
     doc = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
     from .records import persist_requests, settle_requests
     if settle_requests(doc):
+        if tampered:
+            return res.finish()
         saved = persist_requests(manifest_path, doc, "approval request refused")
         if saved.status != "PASS":
             res.findings.extend(saved.findings)
@@ -1151,7 +1164,7 @@ def apply(manifest_path: str, to_state: str, note: str = "") -> Result:
         guards = _guards_for(ctx, src, to_state)
     stamp = f"{src}->{to_state}@{at}"
     fix = _open_approval(doc, "regression_fix") if _regression_fix_needed(doc, src, to_state) else None
-    if fix:
+    if fix and not fix.get("for_later"):
         fix["consumed_by"] = stamp
     for action in {g["approval"] for g in guards if "approval" in g}:
         for a in doc.get("approvals", []):          # consume the oldest unconsumed matching approval

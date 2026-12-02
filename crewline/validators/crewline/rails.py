@@ -158,10 +158,11 @@ def _paused_wall() -> tuple[bool, str]:
 
 
 def _cleared_requests() -> tuple[bool, str]:
+    from datetime import datetime, timezone
     from . import records, task
     doc = task.skeleton("rails-clear", "feature")
     doc["approval_requests"] = [{"action": "commit_pr", "scope": "src/a.py", "status": "open",
-                                 "requested_at": "2020-01-01T00:00:00Z"}]
+                                 "requested_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}]
     path = Path(tempfile.mkdtemp()) / "task-manifest.json"
     path.write_text(json.dumps(doc), encoding="utf-8")
     cancelled = records.cancel_open_requests(str(path))

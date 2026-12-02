@@ -66,7 +66,7 @@ from . import workspace
 from . import (adapter_check, branch, branch_env, change_scope, clip, coding_standards, cold_start, coverage, dco, defect_reports, diff_coverage, discover, evals_run, evidence, expected_diff, guard, integration, manifest, migration, pack, regression, requirement_clarity, requirement_fit, robustness, scope,
                secrets_scan, task, test_integrity, testcase, tools, traceability, usage)
 from .apitestrig import Module, load_profile
-from .result import EXIT, Result
+from .result import BLOCK, EXIT, Result
 
 
 def module_profile(module_root: str, profile: str | None) -> str:
@@ -734,15 +734,26 @@ def main(argv: list[str] | None = None) -> int:
             elif a.cmd == "approval" and a.action == "session":
                 res = records.session_reset(path, a.session_id or "")
             elif a.cmd == "approval" and a.action == "remove":
-                res = records.approval_remove(path, a.gate or "", a.approver or "", a.reason or "")
+                if not a.approver or not a.reason:
+                    res = Result("approval-remove", inputs={"manifest": path})
+                    res.add("REC-001", BLOCK, "pass --approver and --reason")
+                    res.finish()
+                else:
+                    res = records.approval_remove(path, a.gate or "", a.approver, a.reason)
             elif a.cmd == "approval" and a.rule:
-                from .expected_diff import add_rule
-                target = a.approvals_file or str(Path(path).parent / "approvals.yaml")
-                res = add_rule(target, a.rule, a.target or "", a.approver or "", a.reason or "")
+                if not a.approver or not a.reason:
+                    res = Result("approval-rule", inputs={"manifest": path})
+                    res.add("REC-001", BLOCK, "pass --approver and --reason")
+                    res.finish()
+                else:
+                    from .expected_diff import add_rule
+                    target = a.approvals_file or str(Path(path).parent / "approvals.yaml")
+                    res = add_rule(target, a.rule, a.target or "", a.approver, a.reason)
             elif a.cmd == "approval":
                 if not a.approver or not a.reason:
                     res = Result("approval-add", inputs={"manifest": path})
                     res.add("REC-001", BLOCK, "pass --approver and --reason")
+                    res.finish()
                 else:
                     targets = [t for t in (a.targets or "").split(",") if t]
                     gates = [g for g in (a.gates or "").split(",") if g]

@@ -270,6 +270,7 @@ def cancel_open_requests(path: str) -> Result:
     """Stopping the task cancels approval requests that are still open."""
     res = Result("approval-cancel", inputs={"manifest": path})
     doc = _load(path)
+    expired = settle_requests(doc)
     now = _now()
     cancelled = 0
     for rec in doc.get("approval_requests") or []:
@@ -277,10 +278,16 @@ def cancel_open_requests(path: str) -> Result:
             rec["status"] = "cancelled"
             rec["cancelled_at"] = now
             cancelled += 1
-    if not cancelled:
+    if not cancelled and not expired:
         res.summary = "no open approval requests"
         return res.finish()
-    return _save(path, doc, res, f"cancelled {cancelled} open approval request(s)")
+    if cancelled and expired:
+        summary = f"approval request refused; cancelled {cancelled} open approval request(s)"
+    elif expired:
+        summary = "approval request refused"
+    else:
+        summary = f"cancelled {cancelled} open approval request(s)"
+    return _save(path, doc, res, summary)
 
 
 def session_reset(path: str, session_id: str) -> Result:

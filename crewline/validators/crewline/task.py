@@ -235,8 +235,7 @@ def _exclude(clone: Path, patterns: list[str]) -> None:
 def _in_place(doc: dict) -> bool:
     if (doc.get("workspace") or {}).get("checkout_mode") == "in_place":
         return True
-    return any(a.get("action") == "worktree_exception" and all(a.get(k) for k in manifest.APPROVAL_FIELDS)
-               for a in doc.get("approvals") or [])
+    return any(manifest._approval_live(doc, a, "worktree_exception") for a in doc.get("approvals") or [])
 
 
 def _worktree(task_id: str | None, base: str | None, branch: str | None, res: Result) -> Result:
@@ -263,8 +262,7 @@ def _worktree(task_id: str | None, base: str | None, branch: str | None, res: Re
         if not base or not branch:
             res.add("TSK-002", BLOCK, f"{tree} does not exist: pass --base <upstream ref> --branch <name>")
             return res.finish()
-        if not any(a.get("action") == "base_branch" and all(a.get(k) for k in manifest.APPROVAL_FIELDS)
-                   for a in doc.get("approvals", [])):
+        if not any(manifest._approval_live(doc, a, "base_branch") for a in doc.get("approvals", [])):
             res.add("TSK-002", BLOCK, "ask the upstream base branch first: no approval base_branch on the task")
             return res.finish()
         try:
