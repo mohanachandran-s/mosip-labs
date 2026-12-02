@@ -739,6 +739,34 @@ def test_rails_command_proves_the_refusals():
     assert res.status == "PASS", res.to_text()
 
 
+def test_wall_clock_pauses_for_a_wait_step():
+    from crewline.usage import _working_minutes
+    doc = {
+        "started_at": "2020-01-01T00:00:00Z",
+        "finished_at": "2020-01-01T01:00:00Z",
+        "current_state": "IMPLEMENTATION",
+        "usage_marks": [
+            {"label": "wait: user", "at": "2020-01-01T00:00:00Z"},
+            {"label": "build", "at": "2020-01-01T00:40:00Z"},
+        ],
+    }
+    assert _working_minutes(doc) == 20
+
+
+def test_a_later_allow_ends_when_the_session_resets():
+    from crewline import manifest, records
+    doc = {"session_id": "s1", "approvals": [{
+        "action": "commit_pr", "approver": "mohan", "reason": "yes", "scope": "src/a.py",
+        "timestamp": "2020-01-01T00:00:00Z", "for_later": True, "session": "s1",
+    }]}
+    ok, _why = manifest.Ctx(doc).holds({"approval": "commit_pr"})
+    assert ok
+    records.end_session(doc, "s2")
+    ok, why = manifest.Ctx(doc).holds({"approval": "commit_pr"})
+    assert not ok and "refused" not in why
+    assert doc["approvals"][0]["consumed_by"].startswith("session-reset")
+
+
 def test_usage_reserve_blocks_before_the_call(tmp_path):
     from datetime import datetime, timedelta, timezone
     started = (datetime.now(timezone.utc) - timedelta(minutes=28)).strftime("%Y-%m-%dT%H:%M:%SZ")

@@ -162,9 +162,15 @@ class Ctx:
             return any(ok for ok, _ in results), "none of: " + " | ".join(why for _, why in results)
         if "approval" in guard:
             # An approval authorises one guarded move; once a transition used it, it is consumed.
-            ok = any(a.get("action") == guard["approval"] and all(a.get(k) for k in APPROVAL_FIELDS)
-                     and not a.get("consumed_by") for a in doc.get("approvals", []))
-            return ok, f"approval '{guard['approval']}' recorded with {', '.join(APPROVAL_FIELDS)}"
+            # A for_later allow lasts until the task session resets, and only for that session.
+            action = guard["approval"]
+            ok = any(_approval_live(doc, a, action) for a in doc.get("approvals", []))
+            if ok:
+                return True, f"approval '{action}' recorded with {', '.join(APPROVAL_FIELDS)}"
+            if any(r.get("action") == action and r.get("status") == "refused"
+                   for r in doc.get("approval_requests") or []):
+                return False, f"approval '{action}' was refused"
+            return False, f"approval '{action}' recorded with {', '.join(APPROVAL_FIELDS)}"
         gate = guard.get("gate") or (guard["path"].split(".", 1)[1] if guard.get("path", "").startswith("reviews.") else "")
         owner = self.gate_state.get(gate)
         if owner and owner not in self.path and gate not in (self.tpl.get("required_gates") or []):
@@ -700,9 +706,16 @@ def _regression_fix_needed(doc: dict, src: str | None, to_state: str) -> bool:
     return (src, to_state) in REPAIR_MOVES and _gate(doc, "full_regression") == "FAIL"
 
 
+def _approval_live(doc: dict, rec: dict, action: str) -> bool:
+    if rec.get("action") != action or rec.get("consumed_by") or not all(rec.get(k) for k in APPROVAL_FIELDS):
+        return False
+    if rec.get("for_later"):
+        return bool(rec.get("session")) and rec.get("session") == doc.get("session_id")
+    return True
+
+
 def _open_approval(doc: dict, action: str) -> dict | None:
-    return next((a for a in doc.get("approvals", []) if a.get("action") == action and not a.get("consumed_by")
-                 and all(a.get(k) for k in APPROVAL_FIELDS)), None)
+    return next((a for a in doc.get("approvals", []) if _approval_live(doc, a, action)), None)
 
 
 def _own_gates_on_exit(ctx: Ctx, src: str, to_state: str, guards: list[dict], res: Result) -> None:
@@ -756,6 +769,13 @@ def transition(manifest_path: str, to_state: str) -> Result:
     if res.status == "NOT_RUN" or res.inputs.get("schema_invalid"):
         return res                       # the guards below assume the schema's types
     doc = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    from .records import persist_requests, settle_requests
+    if settle_requests(doc):
+        saved = persist_requests(manifest_path, doc, "approval request refused")
+        if saved.status != "PASS":
+            res.findings.extend(saved.findings)
+            return res.finish()
+        doc = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
     ctx = Ctx(doc)
     src = doc.get("current_state")
     res.inputs.update({"from": src, "to": to_state})
@@ -1135,7 +1155,7 @@ def apply(manifest_path: str, to_state: str, note: str = "") -> Result:
         fix["consumed_by"] = stamp
     for action in {g["approval"] for g in guards if "approval" in g}:
         for a in doc.get("approvals", []):          # consume the oldest unconsumed matching approval
-            if a.get("action") == action and not a.get("consumed_by"):
+            if a.get("action") == action and not a.get("consumed_by") and not a.get("for_later"):
                 a["consumed_by"] = stamp
                 break
     if to_state == "FAILURE_TRIAGE":                  # each triage classifies its own failure (TRN-005 note)

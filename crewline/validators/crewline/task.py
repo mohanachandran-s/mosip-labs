@@ -382,6 +382,16 @@ def run(action: str, task_id: str | None = None, task_type: str | None = None,
     res = Result("task", inputs={"action": action, "root": str(tasks_root())})
     if action == "close":
         return _close(task_id, report, res)
+    if action == "stop":
+        if not task_id:
+            res.add("TSK-001", BLOCK, "pass --id")
+            return res.finish()
+        path, doc, err = _load(task_id)
+        if doc is None:
+            res.add("TSK-001", BLOCK, err)
+            return res.finish()
+        from .records import cancel_open_requests
+        return cancel_open_requests(str(path))
     if action == "list":
         rows = _iter()
         res.inputs["count"] = len(rows)
@@ -581,5 +591,5 @@ def run(action: str, task_id: str | None = None, task_type: str | None = None,
             return res.finish()
         return _import(archive, task_id, res)
     res.add("TSK-002", BLOCK, f"unknown action {action!r}: list, status, resume, new, start, export, import, activate, deactivate, "
-            "worktree, close")
+            "worktree, close, stop")
     return res.finish()
