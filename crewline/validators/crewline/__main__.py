@@ -66,7 +66,7 @@ from . import workspace
 from . import (adapter_check, branch, branch_env, change_scope, clip, coding_standards, cold_start, coverage, dco, defect_reports, diff_coverage, discover, evals_run, evidence, expected_diff, guard, integration, manifest, migration, pack, regression, requirement_clarity, requirement_fit, robustness, scope,
                secrets_scan, task, test_integrity, testcase, tools, traceability, usage)
 from .apitestrig import Module, load_profile
-from .result import EXIT, Result
+from .result import BLOCK, EXIT, Result
 
 
 def module_profile(module_root: str, profile: str | None) -> str:
@@ -307,7 +307,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--type", dest="task_type")
     p = sub.add_parser("task")
     p.add_argument("action", choices=["list", "status", "resume", "new", "start", "export", "import",
-                                      "activate", "deactivate", "worktree", "close"])
+                                      "activate", "deactivate", "worktree", "close", "stop"])
     p.add_argument("--report", dest="task_report", help="for close: the final report file (final_report_ref)")
     p.add_argument("--id", dest="task_id")
     p.add_argument("--base", dest="task_base", help="for worktree: upstream ref to cut the branch from, e.g. upstream/develop")
@@ -347,13 +347,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--upstream", help="for check: checkout used when a local path is missing")
     p = sub.add_parser("as-built", help="as-built record: name the current HEAD after the checkout moved")
     p.add_argument("action", choices=["record"]); task_arg(p)
-    p = sub.add_parser("approval", help="approval add: record what a person decided")
-    p.add_argument("action", choices=["add", "remove"]); task_arg(p)
+    p = sub.add_parser("approval", help="approval add, request, list, or session")
+    p.add_argument("action", choices=["add", "remove", "request", "list", "session"]); task_arg(p)
     p.add_argument("--for", dest="for_action", help="the action approved, e.g. commit_pr")
     p.add_argument("--rule", help="rule id to record in approvals.yaml, e.g. TIN-005")
     p.add_argument("--target", help="path or evidence the rule applies to")
     p.add_argument("--file", dest="approvals_file", help="approvals.yaml to update (default: <task>/approvals.yaml)")
-    p.add_argument("--approver", required=True); p.add_argument("--reason", required=True); p.add_argument("--scope", default="")
+    p.add_argument("--approver"); p.add_argument("--reason"); p.add_argument("--scope", default="")
+    p.add_argument("--for-later", dest="for_later", action="store_true",
+                   help="keep this allow for later actions on the same object until the task session resets")
+    p.add_argument("--session", dest="session_id", help="for session: the new task session id")
     p.add_argument("--exception", action="store_true", help="a gate exception (with --gate)"); p.add_argument("--gate")
     p.add_argument("--follow-up"); p.add_argument("--no-follow-up")
     p.add_argument("--human-evidence", help="kept for older calls; a subagent still cannot record an approval")
@@ -724,17 +727,39 @@ def main(argv: list[str] | None = None) -> int:
                 res = packets.prefetch(path, a.ref_url)
             elif a.cmd == "as-built":
                 res = records.as_built_record(path)
+            elif a.cmd == "approval" and a.action == "list":
+                res = records.approval_list(path)
+            elif a.cmd == "approval" and a.action == "request":
+                res = records.approval_request(path, a.for_action or "", a.scope)
+            elif a.cmd == "approval" and a.action == "session":
+                res = records.session_reset(path, a.session_id or "")
             elif a.cmd == "approval" and a.action == "remove":
-                res = records.approval_remove(path, a.gate or "", a.approver, a.reason)
+                if not a.approver or not a.reason:
+                    res = Result("approval-remove", inputs={"manifest": path})
+                    res.add("REC-001", BLOCK, "pass --approver and --reason")
+                    res.finish()
+                else:
+                    res = records.approval_remove(path, a.gate or "", a.approver, a.reason)
             elif a.cmd == "approval" and a.rule:
-                from .expected_diff import add_rule
-                target = a.approvals_file or str(Path(path).parent / "approvals.yaml")
-                res = add_rule(target, a.rule, a.target or "", a.approver, a.reason)
+                if not a.approver or not a.reason:
+                    res = Result("approval-rule", inputs={"manifest": path})
+                    res.add("REC-001", BLOCK, "pass --approver and --reason")
+                    res.finish()
+                else:
+                    from .expected_diff import add_rule
+                    target = a.approvals_file or str(Path(path).parent / "approvals.yaml")
+                    res = add_rule(target, a.rule, a.target or "", a.approver, a.reason)
             elif a.cmd == "approval":
-                targets = [t for t in (a.targets or "").split(",") if t]
-                gates = [g for g in (a.gates or "").split(",") if g]
-                res = records.approval_add(path, a.for_action or "", a.approver, a.reason, a.scope, a.gate, a.exception,
-                                           a.follow_up, a.no_follow_up, a.human_evidence, targets, gates, a.expires)
+                if not a.approver or not a.reason:
+                    res = Result("approval-add", inputs={"manifest": path})
+                    res.add("REC-001", BLOCK, "pass --approver and --reason")
+                    res.finish()
+                else:
+                    targets = [t for t in (a.targets or "").split(",") if t]
+                    gates = [g for g in (a.gates or "").split(",") if g]
+                    res = records.approval_add(path, a.for_action or "", a.approver, a.reason, a.scope, a.gate, a.exception,
+                                               a.follow_up, a.no_follow_up, a.human_evidence, targets, gates, a.expires,
+                                               a.for_later)
             else:
                 res = records.limitation_add(path, a.lim, a.text, a.ref, a.follow_up, a.no_follow_up)
         elif a.cmd == "ci-coverage":

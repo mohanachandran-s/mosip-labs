@@ -355,6 +355,72 @@ def _span_minutes(doc: dict) -> float:
     return _minutes_since(start)
 
 
+def _at(stamp: str) -> datetime | None:
+    try:
+        when = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except (ValueError, TypeError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return when
+
+
+def _mark_order(mark: dict) -> tuple:
+    """Chronological for a real timestamp. A missing or unparseable stamp keeps string order."""
+    stamp = str(mark.get("at") or "")
+    when = _at(stamp)
+    if when is None:
+        return (1, stamp)
+    return (0, when)
+
+
+def _working_minutes(doc: dict) -> float:
+    """Wall-clock minutes the agent was working. WAITING_FOR_USER and a wait: step are paused."""
+    start = _at(str(doc.get("started_at") or ""))
+    if start is None:
+        return _span_minutes(doc)
+    end = _at(str(doc.get("finished_at") or "")) or datetime.now(timezone.utc)
+    if end < start:
+        end = start
+    pauses: list[tuple[datetime, datetime]] = []
+    hist = [h for h in (doc.get("state_history") or []) if isinstance(h, dict)]
+    state = hist[0].get("from") if hist else doc.get("current_state")
+    cursor = start
+    for hop in hist:
+        nxt = _at(str(hop.get("at") or ""))
+        if state == "WAITING_FOR_USER" and nxt is not None:
+            pauses.append((cursor, min(nxt, end)))
+        if nxt is not None:
+            cursor = nxt
+        state = hop.get("to")
+    if state == "WAITING_FOR_USER":
+        pauses.append((cursor, end))
+    marks = sorted((m for m in (doc.get("usage_marks") or []) if isinstance(m, dict)),
+                   key=_mark_order)
+    for i, mark in enumerate(marks):
+        if not str(mark.get("label") or "").lower().startswith("wait:"):
+            continue
+        opened = _at(str(mark.get("at") or ""))
+        if opened is None:
+            continue
+        closed = end
+        if i + 1 < len(marks):
+            nxt = _at(str(marks[i + 1].get("at") or ""))
+            if nxt is not None:
+                closed = nxt
+        pauses.append((max(opened, start), min(closed, end)))
+    spans = sorted((a, b) for a, b in pauses if b > a)
+    merged: list[tuple[datetime, datetime]] = []
+    for opened, closed in spans:
+        if merged and opened <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], closed))
+        else:
+            merged.append((opened, closed))
+    paused = sum((closed - opened).total_seconds() for opened, closed in merged) / 60
+    total = max(0.0, (end - start).total_seconds() / 60)
+    return max(0.0, total - paused)
+
+
 def _week_minutes(manifest_path: str) -> float:
     root = Path(manifest_path).resolve().parent.parent
     total = 0.0
@@ -397,7 +463,7 @@ def _reserve(doc: dict, budget: dict, data: dict, res: Result) -> None:
         wall = int(budget.get("wall_min") or 0)
     except (TypeError, ValueError):
         return
-    if wall and reserve_min and _span_minutes(doc) + reserve_min > wall:
+    if wall and reserve_min and _working_minutes(doc) + reserve_min > wall:
         res.add("USE-015", BLOCK,
                 f"refuse the call before it starts: wall clock plus a reserve of {reserve_min:.0f} min exceeds wall_min {wall}",
                 remediation="stop, or a person records a token_budget exception")
@@ -405,9 +471,10 @@ def _reserve(doc: dict, budget: dict, data: dict, res: Result) -> None:
 
 def _wall(doc: dict, budget: dict, res: Result, manifest_path: str) -> None:
     mins = _span_minutes(doc)
+    working = _working_minutes(doc)
     wall = budget.get("wall_min") or 0
-    if wall and wall < mins <= wall * 4:
-        res.add("USE-015", BLOCK, f"task wall clock {mins:.0f} min exceeds wall_min {wall}")
+    if wall and wall < working <= wall * 4:
+        res.add("USE-015", BLOCK, f"task wall clock {working:.0f} min exceeds wall_min {wall}")
     session, weekly = budget.get("plan_session_min") or 0, budget.get("plan_weekly_min") or 0
     if session and 0.8 * session < mins <= session:
         res.add("USE-016", WARN, f"task wall clock {mins:.0f} min is past 80% of the plan's {session} min session; "

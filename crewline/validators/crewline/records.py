@@ -190,10 +190,120 @@ APPROVAL_ACTIONS = frozenset({
 })
 
 
+APPROVAL_WAIT_MIN = 30
+
+
+def settle_requests(doc: dict, now: datetime | None = None) -> bool:
+    """An open request with no answer for APPROVAL_WAIT_MIN minutes becomes a refusal."""
+    now = now or datetime.now(timezone.utc)
+    changed = False
+    for rec in doc.get("approval_requests") or []:
+        if rec.get("status") != "open":
+            continue
+        try:
+            asked = datetime.fromisoformat(str(rec.get("requested_at") or "").replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if asked.tzinfo is None:
+            asked = asked.replace(tzinfo=timezone.utc)
+        if (now - asked).total_seconds() >= APPROVAL_WAIT_MIN * 60:
+            rec["status"] = "refused"
+            rec["refused_at"] = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+            changed = True
+    return changed
+
+
+def persist_requests(path: str, doc: dict, summary: str) -> Result:
+    return _save(path, doc, Result("approval-request", inputs={"manifest": path}), summary)
+
+
+def end_session(doc: dict, session_id: str) -> int:
+    """Drop allows kept for later actions when the task session changes. A standing approval stays."""
+    old = doc.get("session_id")
+    ended = 0
+    if old and old != session_id:
+        stamp = f"session-reset@{_now()}"
+        for rec in doc.get("approvals") or []:
+            if rec.get("for_later") and rec.get("session") == old and not rec.get("consumed_by"):
+                rec["consumed_by"] = stamp
+                ended += 1
+    doc["session_id"] = session_id
+    return ended
+
+
+def approval_request(path: str, action: str, scope: str) -> Result:
+    res = Result("approval-request", inputs={"manifest": path, "action": action, "scope": scope})
+    if action not in APPROVAL_ACTIONS or not scope:
+        res.add("REC-001", BLOCK, "a request names an approval action and the object it covers (--for and --scope)")
+        return res.finish()
+    doc = _load(path)
+    settle_requests(doc)
+    covered = any(a.get("for_later") and a.get("action") == action and a.get("scope") == scope
+                  and not a.get("consumed_by") and a.get("session") and a.get("session") == doc.get("session_id")
+                  for a in doc.get("approvals") or [])
+    doc.setdefault("approval_requests", []).append({
+        "action": action, "scope": scope, "requested_at": _now(),
+        "status": "answered" if covered else "open", "session": doc.get("session_id") or "",
+    })
+    return _save(path, doc, res, f"approval request {action} {scope}" + (" answered by the session allow" if covered else ""))
+
+
+def approval_list(path: str) -> Result:
+    res = Result("approval-list", inputs={"manifest": path})
+    doc = _load(path)
+    if settle_requests(doc):
+        saved = _save(path, doc, res, "approval request refused")
+        if saved.status != "PASS":
+            return saved
+        doc = _load(path)
+        res = Result("approval-list", inputs={"manifest": path})
+    open_rows = [r for r in doc.get("approval_requests") or [] if r.get("status") == "open"]
+    if not open_rows:
+        res.summary = "no open approval requests"
+        return res.finish()
+    res.summary = "open approval requests: " + "; ".join(
+        f"{r.get('action')} {r.get('scope')} since {r.get('requested_at')}" for r in open_rows)
+    return res.finish()
+
+
+def cancel_open_requests(path: str) -> Result:
+    """Stopping the task cancels approval requests that are still open."""
+    res = Result("approval-cancel", inputs={"manifest": path})
+    doc = _load(path)
+    expired = settle_requests(doc)
+    now = _now()
+    cancelled = 0
+    for rec in doc.get("approval_requests") or []:
+        if rec.get("status") == "open":
+            rec["status"] = "cancelled"
+            rec["cancelled_at"] = now
+            cancelled += 1
+    if not cancelled and not expired:
+        res.summary = "no open approval requests"
+        return res.finish()
+    if cancelled and expired:
+        summary = f"approval request refused; cancelled {cancelled} open approval request(s)"
+    elif expired:
+        summary = "approval request refused"
+    else:
+        summary = f"cancelled {cancelled} open approval request(s)"
+    return _save(path, doc, res, summary)
+
+
+def session_reset(path: str, session_id: str) -> Result:
+    res = Result("approval-session", inputs={"manifest": path, "session": session_id})
+    if not session_id:
+        res.add("REC-001", BLOCK, "pass --session <id>")
+        return res.finish()
+    doc = _load(path)
+    ended = end_session(doc, session_id)
+    return _save(path, doc, res, f"session {session_id}; {ended} later allow(s) ended")
+
+
 def approval_add(path: str, action: str, approver: str, reason: str, scope: str, gate: str | None = None,
                  exception: bool = False, follow_up: str | None = None, no_follow_up: str | None = None,
                  evidence: str | None = None, targets: list[str] | None = None,
-                 gates: list[str] | None = None, expires: str | None = None) -> Result:
+                 gates: list[str] | None = None, expires: str | None = None, for_later: bool = False) -> Result:
     res = Result("approval-add", inputs={"manifest": path, "action": action, "approver": approver})
     if action not in APPROVAL_ACTIONS:
         res.add("REC-002", BLOCK, f"{action!r} is not a workflow approval; use one of: {', '.join(sorted(APPROVAL_ACTIONS))}")
@@ -230,7 +340,17 @@ def approval_add(path: str, action: str, approver: str, reason: str, scope: str,
     if action == "standing" and (not gates or not expires):
         res.add("REC-001", BLOCK, "a standing approval needs --gates and --expires")
         return res.finish()
+    if for_later and (not scope or not doc.get("session_id")):
+        res.add("REC-001", BLOCK, "a later allow names the object (--scope) and the task session (approval session --id)")
+        return res.finish()
+    settle_requests(doc)
     rec = {"action": action, "approver": approver, "approver_type": "human", "reason": reason, "scope": scope, "timestamp": _now()}
+    if for_later:
+        rec["for_later"] = True
+        rec["session"] = doc.get("session_id")
+    for req in doc.get("approval_requests") or []:
+        if req.get("status") == "open" and req.get("action") == action and (not scope or req.get("scope") == scope):
+            req["status"] = "answered"
     for key, val in (("gate", gate), ("follow_up", follow_up), ("no_follow_up", no_follow_up),
                      ("human_evidence", evidence), ("expires", expires)):
         if val:
@@ -564,6 +684,14 @@ def status(path: str, closed: bool = False) -> Result:
     `closed`: no task is active and this is the most recent one (a just-finished task still answers `status`)."""
     res = Result("status", inputs={"manifest": path})
     doc = _load(path)
+    tampered = manifest.manifest_tampered(path)
+    if tampered:
+        res.add("MAN-023", BLOCK, tampered, remediation="edit the task through crewline commands so the checksum is rewritten")
+    elif not closed and doc.get("current_state") != "DONE" and settle_requests(doc):
+        saved = _save(path, doc, Result("approval-expire", inputs={"manifest": path}), "approval request refused")
+        if saved.status != "PASS":
+            return saved
+        doc = _load(path)
     if closed or doc.get("current_state") == "DONE":
         wsp = doc.get("workspace") or {}
         open_trees = [w.get("path") for w in wsp.get("worktrees") or [] if not w.get("removed_at")]
@@ -588,6 +716,8 @@ def status(path: str, closed: bool = False) -> Result:
         f"repair attempts: SDET {sdet} used, {max(REPAIR_CAP - sdet, 0)} left; developer {dev} used, {max(REPAIR_CAP - dev, 0)} left",
         "legal moves: " + ("S_ESCALATE only (forced)" if forced else ", ".join(moves) or "none") + "; WAITING_FOR_USER any time",
         "open approvals: " + (", ".join(unused) or "none"),
+        "open approval requests: " + (", ".join(
+            f"{r.get('action')} {r.get('scope')}" for r in doc.get("approval_requests") or [] if r.get("status") == "open") or "none"),
     ]
     standing = [f"{','.join(a.get('gates') or [])} until {a.get('expires')}"
                 for a in doc.get("approvals") or [] if a.get("action") == "standing"]

@@ -508,10 +508,31 @@
         }
       }
     },
+    "session_id": {
+      "type": "string",
+      "description": "The task session. An allow kept for later actions ends when this changes."
+    },
     "approvals": {
       "type": "array",
       "items": {
         "$ref": "#/$defs/approval"
+      }
+    },
+    "approval_requests": {
+      "type": "array",
+      "description": "A request waiting for a person. No answer within 30 minutes is a refusal.",
+      "items": {
+        "type": "object",
+        "required": ["action", "scope", "requested_at", "status"],
+        "properties": {
+          "action": {"type": "string"},
+          "scope": {"type": "string"},
+          "requested_at": {"type": "string"},
+          "status": {"enum": ["open", "refused", "cancelled", "answered"]},
+          "refused_at": {"type": "string"},
+          "cancelled_at": {"type": "string"},
+          "session": {"type": "string"}
+        }
       }
     },
     "exceptions": {
@@ -1317,7 +1338,15 @@
           "description": "standing approval: gates this one decision covers"
         },
         "expires": {"type": "string"},
-        "task_id": {"type": "string"}
+        "task_id": {"type": "string"},
+        "for_later": {
+          "type": "boolean",
+          "description": "this allow covers later actions of the same action and object until the task session resets"
+        },
+        "session": {
+          "type": "string",
+          "description": "the session_id this for_later allow belongs to"
+        }
       }
     }
   }

@@ -739,6 +739,100 @@ def test_rails_command_proves_the_refusals():
     assert res.status == "PASS", res.to_text()
 
 
+def test_approval_commands_reject_a_missing_person(tmp_path):
+    from crewline.__main__ import main
+    from crewline import task
+    made = task.skeleton("t-cli", "feature")
+    path = tmp_path / "task-manifest.json"
+    path.write_text(json.dumps(made), encoding="utf-8")
+    before = path.read_text(encoding="utf-8")
+    assert main(["approval", "add", "--manifest", str(path), "--for", "commit_pr"]) == 1
+    assert main(["approval", "remove", "--manifest", str(path), "--gate", "secrets", "--approver", "mohan"]) == 1
+    assert path.read_text(encoding="utf-8") == before
+
+
+def test_status_does_not_restamp_a_tampered_manifest(tmp_path):
+    from crewline import manifest, records, task
+    made = task.skeleton("t-status", "feature")
+    made["approval_requests"] = [{"action": "commit_pr", "scope": "src/a.py", "status": "open",
+                                  "requested_at": "2020-01-01T00:00:00Z"}]
+    path = tmp_path / "task-manifest.json"
+    path.write_text(json.dumps(made), encoding="utf-8")
+    manifest.stamp_manifest(str(path))
+    path.write_text(path.read_text(encoding="utf-8").replace("t-status", "t-edited"), encoding="utf-8")
+    before = path.read_bytes()
+    side = (path.parent / "task-manifest.json.sha256").read_bytes()
+    res = records.status(str(path))
+    assert res.status == "FAIL" and "MAN-023" in ids(res)
+    assert path.read_bytes() == before
+    assert (path.parent / "task-manifest.json.sha256").read_bytes() == side
+    assert json.loads(before)["approval_requests"][0]["status"] == "open"
+
+
+def test_stop_refuses_an_expired_request_and_cancels_the_rest(tmp_path):
+    from datetime import datetime, timezone
+    from crewline import records, task
+    doc = task.skeleton("t-stop", "feature")
+    doc["approval_requests"] = [
+        {"action": "commit_pr", "scope": "old", "status": "open", "requested_at": "2020-01-01T00:00:00Z"},
+        {"action": "deploy", "scope": "now", "status": "open",
+         "requested_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")},
+    ]
+    path = tmp_path / "task-manifest.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    res = records.cancel_open_requests(str(path))
+    assert res.status == "PASS", res.to_text()
+    rows = {r["scope"]: r["status"] for r in json.loads(path.read_text(encoding="utf-8"))["approval_requests"]}
+    assert rows == {"old": "refused", "now": "cancelled"}
+
+
+def test_wait_marks_sort_by_time_not_by_text():
+    from crewline.usage import _working_minutes
+    doc = {
+        "started_at": "2020-01-01T00:00:00Z",
+        "finished_at": "2020-01-01T00:00:30Z",
+        "current_state": "IMPLEMENTATION",
+        "usage_marks": [
+            {"label": "build", "at": "2020-01-01T00:00:10Z"},
+            {"label": "wait: user", "at": "2020-01-01T00:00:10.250Z"},
+        ],
+    }
+    assert abs(_working_minutes(doc) - (10.25 / 60)) < 0.001
+
+
+def test_wall_clock_pauses_for_a_wait_step():
+    from crewline.usage import _working_minutes
+    doc = {
+        "started_at": "2020-01-01T00:00:00Z",
+        "finished_at": "2020-01-01T01:00:00Z",
+        "current_state": "IMPLEMENTATION",
+        "usage_marks": [
+            {"label": "wait: user", "at": "2020-01-01T00:00:00Z"},
+            {"label": "build", "at": "2020-01-01T00:40:00Z"},
+        ],
+    }
+    assert _working_minutes(doc) == 20
+
+
+def test_a_later_allow_ends_when_the_session_resets():
+    from crewline import manifest, records
+    doc = {"task_id": "t-1", "session_id": "s1", "approvals": [{
+        "action": "commit_pr", "approver": "mohan", "reason": "yes", "scope": "t-1",
+        "timestamp": "2020-01-01T00:00:00Z", "for_later": True, "session": "s1",
+    }]}
+    ok, _why = manifest.Ctx(doc).holds({"approval": "commit_pr"})
+    assert ok
+    other = {"task_id": "t-1", "session_id": "s1", "approvals": [{
+        "action": "commit_pr", "approver": "mohan", "reason": "yes", "scope": "src/a.py",
+        "timestamp": "2020-01-01T00:00:00Z", "for_later": True, "session": "s1",
+    }]}
+    assert not manifest.Ctx(other).holds({"approval": "commit_pr"})[0]
+    records.end_session(doc, "s2")
+    ok, why = manifest.Ctx(doc).holds({"approval": "commit_pr"})
+    assert not ok and "refused" not in why
+    assert doc["approvals"][0]["consumed_by"].startswith("session-reset")
+
+
 def test_usage_reserve_blocks_before_the_call(tmp_path):
     from datetime import datetime, timedelta, timezone
     started = (datetime.now(timezone.utc) - timedelta(minutes=28)).strftime("%Y-%m-%dT%H:%M:%SZ")
