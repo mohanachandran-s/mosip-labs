@@ -121,7 +121,7 @@ def _has_status_evidence(evidence: str | None) -> bool:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        if "401" in text and "403" in text:
+        if re.search(r"(?<!\d)401(?!\d)", text) and re.search(r"(?<!\d)403(?!\d)", text):
             return True
     return False
 
@@ -144,7 +144,7 @@ def _missing_roles(root: Path) -> list[str]:
     blob = "\n".join(config)
     missing = []
     for key in sorted(keys):
-        match = re.search(rf"(?m)^{re.escape(key)}\s*[:=]\s*(\S+)", blob)
+        match = re.search(rf"(?m)^{re.escape(key)}[ \t]*[:=][ \t]*(\S*)", blob)
         if not match or not match.group(1).strip():
             missing.append(key)
     return missing

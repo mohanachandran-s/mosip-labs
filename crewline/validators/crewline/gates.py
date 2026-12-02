@@ -250,7 +250,8 @@ def _select(ctx: manifest.Ctx, state: str | None, every: bool) -> list[str]:
     for name, g in spec.items():
         if name in ctx.tpl.get("not_applicable_gates", {}) and name not in ctx.tpl.get("required_gates", []):
             continue
-        if g.get("state") not in ctx.path or name not in needed:
+        required = set(ctx.tpl.get("required_gates") or [])
+        if name not in needed or (g.get("state") not in ctx.path and name not in required):
             continue
         if every or g.get("state") == state:
             out.append(name)

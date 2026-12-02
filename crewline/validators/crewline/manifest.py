@@ -276,7 +276,7 @@ def _semantic(doc: dict, res: Result) -> None:
                         remediation="re-run the command that records it; do not edit the gate JSON")
     if doc.get("outcome") == "SUCCESS":
         for g in doc.get("gates", []):
-            if g.get("required", True) and g.get("status") not in ("PASS", "NOT_APPLICABLE"):
+            if g.get("required", True) and g.get("status") not in ("PASS", "NOT_APPLICABLE", "WAIVED"):
                 res.add("MAN-004", BLOCK, f"outcome SUCCESS but gate {g.get('gate')} is {g.get('status')}")
         _required_gates(ctx, res)
     agents = agent_names()
@@ -564,8 +564,10 @@ def standing_gates(doc: dict) -> set[str]:
             continue
         exp = rec.get("expires") or ""
         try:
-            when = datetime.fromisoformat(exp.replace("Z", "+00:00"))
-        except ValueError:
+            when = datetime.fromisoformat(str(exp).replace("Z", "+00:00"))
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+        except (ValueError, TypeError):
             continue
         if when < now:
             continue
@@ -727,7 +729,7 @@ def stamp_manifest(path: str) -> None:
 def manifest_tampered(path: str) -> str:
     p = Path(path)
     side = p.with_name(p.name + ".sha256")
-    if not side.is_file():
+    if not p.is_file() or not side.is_file():
         return ""
     try:
         got = side.read_text(encoding="utf-8").strip()
@@ -883,7 +885,7 @@ def _security_reopen(doc: dict, res: Result) -> None:
                                           for row in rows):
             tagged = True
     sec = str((doc.get("reviews") or {}).get("security_review") or "NOT_STARTED")
-    if tagged and sec in ("NOT_STARTED", "NOT_APPLICABLE"):
+    if tagged and sec in ("NOT_STARTED", "NOT_APPLICABLE", "PASS"):
         res.add("MAN-027", BLOCK, "a security-tagged code-review finding reopens security_review",
                 remediation="record security_review; a top-tier review is not capped to a file list")
 

@@ -338,6 +338,20 @@ def _minutes_since(stamp: str) -> float:
     return (datetime.now(timezone.utc) - then).total_seconds() / 60
 
 
+def _span_minutes(doc: dict) -> float:
+    """Minutes from started_at to finished_at, or to now when the task is still open."""
+    start = str(doc.get("started_at") or "")
+    end = str(doc.get("finished_at") or "")
+    if start and end:
+        try:
+            opened = datetime.fromisoformat(start.replace("Z", "+00:00"))
+            closed = datetime.fromisoformat(end.replace("Z", "+00:00"))
+            return max(0.0, (closed - opened).total_seconds() / 60)
+        except ValueError:
+            return _minutes_since(start)
+    return _minutes_since(start)
+
+
 def _week_minutes(manifest_path: str) -> float:
     root = Path(manifest_path).resolve().parent.parent
     total = 0.0
@@ -345,17 +359,18 @@ def _week_minutes(manifest_path: str) -> float:
         return 0.0
     for manifest in root.glob("*/task-manifest.json"):
         try:
-            started = json.loads(manifest.read_text(encoding="utf-8")).get("started_at") or ""
+            task = json.loads(manifest.read_text(encoding="utf-8"))
+            started = task.get("started_at") or ""
         except (OSError, ValueError):
             continue
-        mins = _minutes_since(started)
-        if 0 < mins < 7 * 24 * 60:
-            total += mins
+        if not (0 < _minutes_since(started) < 7 * 24 * 60):
+            continue
+        total += _span_minutes(task)
     return total
 
 
 def _wall(doc: dict, budget: dict, res: Result, manifest_path: str) -> None:
-    mins = _minutes_since(doc.get("started_at") or "")
+    mins = _span_minutes(doc)
     wall = budget.get("wall_min") or 0
     if wall and wall < mins <= wall * 4:
         res.add("USE-015", BLOCK, f"task wall clock {mins:.0f} min exceeds wall_min {wall}")
@@ -397,12 +412,12 @@ def hook_check(manifest_path: str, tool: str = "", event: str = "") -> Result:
         try:
             report(manifest_path, [])
         except (OSError, ValueError):
-            return res.finish()
+            return Result.not_run("usage-hook", "usage.json could not be written")
     try:
         data = json.loads(data_path.read_text(encoding="utf-8"))
         doc = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return res.finish()
+        return Result.not_run("usage-hook", "usage evidence could not be read")
     budget = data.get("budget") or load_budget(doc)
     if tool in ("SendMessage", "Agent", "Task") or stop:
         cap, ctx = int(budget.get("per_subagent") or 0), int(budget.get("context_warn") or 0)

@@ -130,15 +130,17 @@ def run(paths: list[str], base_dir: str = ".", use_gitleaks: bool = True, allowl
         if f.suffix.lower() not in KEYSTORE_EXT or not f.is_file():
             continue
         try:
-            magic = f.read_bytes()[:4]
+            data = f.read_bytes()
         except OSError:
             continue
+        magic = data[:4]
         if magic[:2] == b"\x30\x82" or magic == b"\xfe\xed\xfe\xed":
             rel = f.relative_to(base).as_posix() if f.is_relative_to(base) else str(f)
-            if _allowed(rel, _fp(magic.hex()), allow):
+            fingerprint = _fp(data.hex())
+            if _allowed(rel, fingerprint, allow):
                 continue
             res.add("SEC-006", BLOCK, "binary keystore may contain a private key", path=rel,
-                    evidence=f"sha256:{_fp(magic.hex())}",
+                    evidence=f"sha256:{fingerprint}",
                     remediation="keep keystores out of the repo, or allow-list a test path by fingerprint")
     for f in files:
         rel = f.relative_to(base).as_posix() if f.is_relative_to(base) else str(f)

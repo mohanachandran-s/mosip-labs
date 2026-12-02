@@ -27,7 +27,7 @@ SKIP = {"target", "node_modules", ".git", "build"}
 URL_PATH = re.compile(r"(?:new File|Paths\.get|Path\.of|FileInputStream)\s*\([^)]*(?:getPath\s*\(|https?:)")
 EXIT_OK = re.compile(r"catch\s*\([^)]*\)\s*\{[^}]*System\.exit\s*\(\s*0\s*\)", re.S)
 HANDLER = re.compile(r"@ExceptionHandler\s*\(([^)]*)\)")
-CRED = re.compile(r"(?i)\b([a-z0-9_.\-]*(?:secret|password|passwd|pwd|api[_-]?key))\b\s*[:=]\s*(\S+)")
+CRED = re.compile(r"(?i)\b([a-z0-9_.\-]*(?:secret|password|passwd|pwd|api[_-]?key))\b[ \t]*[:=][ \t]*(\S*)")
 EMPTY_KEY = re.compile(r"(?im)^([A-Za-z0-9_.\-]*(?:secret|password|role)[A-Za-z0-9_.\-]*)\s*[:=]\s*$")
 INFO_PII = re.compile(r"(?i)(?:log|logger)\.info\s*\([^)]*(?:getInputStream|getReader|getRemoteAddr|request body|getBody)")
 ACTUATOR = re.compile(r"(?i)exposure\.include\s*[:=]\s*(\S+)")
@@ -58,7 +58,7 @@ def run(repo: str, decisions: list[str] | None = None, policy: str | None = None
 def _files(root: Path) -> list[tuple[str, str]]:
     out = []
     for path in root.rglob("*"):
-        if not path.is_file() or SKIP & set(path.parts):
+        if not path.is_file() or SKIP & set(path.relative_to(root).parts):
             continue
         if path.suffix.lower() not in {".java", ".kt", ".yaml", ".yml", ".properties", ".xml"}:
             continue
@@ -108,10 +108,11 @@ def _dependencies(root: Path, texts: list[tuple[str, str]], decisions: set[str],
     try:
         policy = yaml.safe_load(policy_path.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError):
+        res.add("API-001", BLOCK, f"cannot read dependency policy {policy_path}")
         return
     poms = []
     for path in root.rglob("pom.xml"):
-        if SKIP & set(path.parts):
+        if SKIP & set(path.relative_to(root).parts):
             continue
         poms.append(path.read_text(encoding="utf-8", errors="replace"))
     java = "\n".join(text for name, text in texts if name.endswith(".java"))
@@ -209,6 +210,8 @@ def _packaged_secrets(texts: list[tuple[str, str]], res: Result) -> None:
             continue
         for match in CRED.finditer(text):
             value = match.group(2).strip()
+            if not value:
+                continue
             if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
                 value = value[1:-1]
             if PLACEHOLDER.match(value):
@@ -223,6 +226,9 @@ def _empty_keys(texts: list[tuple[str, str]], res: Result) -> None:
         if not name.endswith((".properties", ".yml", ".yaml")):
             continue
         for match in EMPTY_KEY.finditer(text):
+            nxt = text[match.end():]
+            if nxt.startswith("\n") and (nxt[1:2] in (" ", "\t")):
+                continue
             res.add("CFG-003", BLOCK, f"{name}: {match.group(1)} has no value, so a bootstrap default is in force",
                     remediation="set the key in the deployed config, or remove the default secret")
 

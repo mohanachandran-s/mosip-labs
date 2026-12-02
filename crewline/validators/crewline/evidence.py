@@ -167,7 +167,9 @@ def _fail_on_hit(pattern: re.Pattern[str], text: str) -> str:
         if not line.lstrip().startswith("PASS"):
             number = text[:m.start()].count("\n") + 1
             return f"--fail-on matched line {number}: {m.group(0)[:120]}"
-        cursor = m.end()
+        cursor = m.end() + (0 if m.end() > m.start() else 1)
+        if cursor > len(text):
+            return ""
 
 
 def _watch(argv: list[str], cwd: str, env: dict, log: Path, timeout_min: float | None,

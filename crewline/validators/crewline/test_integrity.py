@@ -72,10 +72,10 @@ def run(repo: str, base: str, approvals_file: str | None = None, strict: bool = 
         renames = rename_sources(repo, base)
     except RuntimeError as e:
         return Result.not_run("test-integrity", str(e))
-    sources = set(renames.values())
+    kept = {src for dest, src in renames.items() if TEST_FILE.search(dest)}
     for path, kind in sorted(changed.items()):
-        if kind == "D" and path in sources:
-            continue                                   # the rename target carries the comparison
+        if kind == "D" and path in kept:
+            continue                                   # the rename target stays a test and carries the comparison
         old = show(root, base, renames.get(path, path))
         if old is None:
             continue                                   # a new test file can only add coverage

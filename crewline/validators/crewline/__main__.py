@@ -113,6 +113,19 @@ def _cheatsheet(ap: argparse.ArgumentParser) -> str:
     return "\n".join(lines)
 
 
+def _scope_repo(repos: list, requested: str) -> dict:
+    """The repository entry for an explicit path or name, else the first entry that has a path."""
+    rows = [r for r in repos if isinstance(r, dict)]
+    if requested:
+        want = str(requested).replace("\\", "/")
+        for row in rows:
+            path = str(row.get("path") or "").replace("\\", "/")
+            if path == want or row.get("name") == requested or path.endswith("/" + want):
+                return row
+        return {}
+    return next((row for row in rows if row.get("path")), {})
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     from . import version as _version
@@ -455,15 +468,17 @@ def main(argv: list[str] | None = None) -> int:
             res = dco.run(a.repo, a.range)
             if getattr(a, "manifest", None) and res.status in ("PASS", "FAIL"):
                 from . import records
-                records.stamp_gate(a.manifest, "dco", res.status, "crewline dco")
+                stamped = records.stamp_gate(a.manifest, "dco", res.status, "crewline dco")
+                if stamped.status == "FAIL":
+                    res = stamped
         elif a.cmd == "branch":
             repo, upstream, base = a.repo, a.upstream, a.base
             if a.manifest and not (repo and upstream and base):
                 doc = json.loads(Path(a.manifest).read_text(encoding="utf-8"))
                 manifest_scope = doc.get("scope") or {}
-                entry = next((r for r in manifest_scope.get("repositories") or [] if r.get("path")), {})
+                entry = _scope_repo(manifest_scope.get("repositories") or [], repo)
                 repo = repo or entry.get("path") or ""
-                base = base or manifest_scope.get("base_commit") or entry.get("baseline_commit") or entry.get("base_commit") or ""
+                base = base or entry.get("baseline_commit") or entry.get("base_commit") or manifest_scope.get("base_commit") or ""
                 if not upstream and entry.get("base_branch"):
                     upstream = f"{entry.get('upstream_remote') or 'upstream'}/{entry['base_branch']}"
             if not (repo and upstream and base):
@@ -473,8 +488,11 @@ def main(argv: list[str] | None = None) -> int:
                 res = branch.run(repo, upstream, base, keys, a.allow, a.pr_repo, a.pr_base, a.upstream_repo)
                 if a.manifest and res.status in ("PASS", "FAIL"):
                     from . import records
-                    records.stamp_gate(a.manifest, "branch_scope", res.status, "crewline branch")
-                    records.stamp_gate(a.manifest, "repo_ready", res.status, "crewline branch")
+                    stamped = records.stamp_gate(a.manifest, "branch_scope", res.status, "crewline branch")
+                    if stamped.status != "FAIL":
+                        stamped = records.stamp_gate(a.manifest, "repo_ready", res.status, "crewline branch")
+                    if stamped.status == "FAIL":
+                        res = stamped
         elif a.cmd == "tools":
             res = tools.run(a.only, a.tools_task_type)
         elif a.cmd == "probe":
@@ -601,12 +619,11 @@ def main(argv: list[str] | None = None) -> int:
             doc = json.loads(Path(a.manifest).read_text(encoding="utf-8"))
             manifest_scope = doc.get("scope") or {}
             repo, base = a.repo, a.base
-            repos = manifest_scope.get("repositories") or []
-            if not base:
-                base = manifest_scope.get("base_commit") or next((r.get("baseline_commit") or r.get("base_commit") or r.get("base_ref")
-                                                         for r in repos if r.get("baseline_commit") or r.get("base_commit") or r.get("base_ref")), "")
+            entry = _scope_repo(manifest_scope.get("repositories") or [], repo)
             if not repo:
-                repo = next((r.get("path") for r in repos if r.get("path")), "")
+                repo = entry.get("path") or ""
+            if not base:
+                base = entry.get("baseline_commit") or entry.get("base_commit") or entry.get("base_ref") or manifest_scope.get("base_commit") or ""
             res = change_scope.run(repo, base, a.manifest) if repo and base else Result.not_run(
                 "change-scope", "pass --repo and --base, or record scope.base_commit and a repository path")
         elif a.cmd == "test-integrity":
@@ -769,6 +786,7 @@ def main(argv: list[str] | None = None) -> int:
                 doc = json.loads(Path(a.manifest).read_text(encoding="utf-8"))
                 doc["resume_state"] = a.resume_state
                 Path(a.manifest).write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                manifest.stamp_manifest(a.manifest)
             if a.next:
                 res = manifest.next_report(a.manifest)
             elif a.to and a.apply:

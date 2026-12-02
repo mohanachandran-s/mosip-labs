@@ -53,9 +53,10 @@ def helm_gap(repo: str, evidence: str) -> str:
     from .gitio import git
     try:
         names = git(repo, "diff", "--name-only", "HEAD")
+        names += "\n" + git(repo, "ls-files", "--others", "--exclude-standard")
     except (RuntimeError, OSError):
-        return ""
-    changed = [n.replace("\\", "/") for n in names.splitlines()]
+        return "helm/** could not be listed: git status failed"
+    changed = [n.replace("\\", "/") for n in names.splitlines() if n]
     if not any(n.startswith("helm/") or "/helm/" in n for n in changed):
         return ""
     proof = Path(evidence) / "helm-template.json"
@@ -185,7 +186,8 @@ def beans(old: str, merged: str) -> Result:
 def mocks(repo: str) -> Result:
     res = Result("mocks", inputs={"repo": repo})
     root = Path(repo)
-    files = [p for p in root.rglob("*") if p.is_file() and "mock" in p.as_posix().lower() and "target" not in p.parts]
+    files = [p for p in root.rglob("*") if p.is_file() and "mock" in p.relative_to(root).as_posix().lower()
+             and "target" not in p.relative_to(root).parts]
     if not files:
         res.add("MCK-001", INFO, "no mock files")
         return res.finish()
@@ -208,7 +210,7 @@ def mocks(repo: str) -> Result:
 def split_lint(text: str) -> Result:
     res = Result("split", inputs={"chars": len(text)})
     low = text.lower()
-    if "refactor" in low and ("upgrade" in low or "dependency" in low):
+    if re.search(r"\brefactor\b", low) and re.search(r"\b(?:upgrade|dependency)\b", low):
         res.add("SPL-001", BLOCK, "refactor and a dependency upgrade are two tasks")
     kinds = [name for name in ("feature", "bug", "refactor", "migration", "incident") if name in low]
     if len(kinds) >= 3 or len(text) > 1500:
@@ -259,6 +261,10 @@ def deps_source(gav: str, out: str) -> Result:
 def scaffold(dest: str) -> Result:
     res = Result("local-dev", inputs={"dest": dest})
     root = Path(dest) / "local-dev-setup"
+    existing = [name for name in ("docker-compose.yml", "application-local.properties", "README.md") if (root / name).is_file()]
+    if existing:
+        res.add("DEV-001", INFO, f"{root} already has {', '.join(existing)}; left in place")
+        return res.finish()
     root.mkdir(parents=True, exist_ok=True)
     (root / "docker-compose.yml").write_text(
         "services:\n  app:\n    image: eclipse-temurin:21-jre\n    ports:\n      - \"127.0.0.1:8080:8080\"\n",
