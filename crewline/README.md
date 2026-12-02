@@ -186,7 +186,7 @@ flowchart TB
 
     CALL["Agent tool call<br/>Bash · PowerShell · Write · Edit"] --> HOOK["PreToolUse hook → crewline guard"]
     HOOK --> KIND{"What is it?"}
-    KIND -->|"shell command"| STRIP["Read the command without quoted<br/>arguments and heredoc bodies<br/>(a note saying 'git commit' is not a commit;<br/>bash -c &quot;...&quot; still counts)"]
+    KIND -->|"shell command"| STRIP["Read the command without quoted arguments and heredoc bodies<br/>A note that mentions git commit is not a commit<br/>bash -c still counts"]
     STRIP --> ALWAYS{"force-push · --no-verify · reset --hard<br/>stash · branch -D · gh pr merge · prod deploy?"}
     ALWAYS -->|"yes"| D1["DENY GRD-002 / GRD-006"]:::deny
     ALWAYS -->|"no"| SHIP{"git commit · git push · gh pr create?"}
@@ -850,9 +850,8 @@ sequenceDiagram
     participant O as Orchestrator
     participant V as crewline
     O->>H: tracker preview — parent and sub-tasks
-    H-->>O: the answer, saved as a file
-    O->>V: approval add --human-evidence --targets
-    V-->>O: only those finding ids are covered
+    H->>V: approval add --targets
+    V-->>H: the finding ids this approval covers
     Note over V: a finding that appears later needs a new approval
     O->>V: gh issue create
     V-->>O: refused until create_tracker_item is already recorded
@@ -860,7 +859,7 @@ sequenceDiagram
 
 - **Approvals** (`core/permissions.yaml`): every outward or irreversible action needs one. That covers base branch, design, scope change, commit, push and PR, bug filing, tracker comments, migration review, deploy, escalation, and `worktree_exception` (work in the existing checkout). Each records the approver, reason, scope and timestamp, and is **consumed** by the transition that uses it. `crewline tracker preview` prints the parent and sub-tasks before a tracker write; `gh issue create` and `gh issue comment` are refused until that approval exists (GRD-017).
 - **What the user named** (APR-002): `--targets` may list only finding ids that are already open. A finding that appears later needs a new approval.
-- **Human confirmation** (APR-001, REC-005): a subagent approval needs `--human-evidence` quoting the person who answered. An implementation or fresh-context review from a subagent uses `CREWLINE_REVIEWER`, the subagent's own context id.
+- **Human confirmation** (APR-003, REC-005): `crewline approval add` refuses to run when `CREWLINE_SUBAGENT=1`. The person runs it from their own terminal. An implementation or fresh-context review from a subagent uses `CREWLINE_REVIEWER`, the subagent's own context id.
 - **No self-approval** (MAN-010): an approval whose approver is an agent, or `approver_type: agent`, is rejected.
 - **No self-review** (MAN-011): reviewers may not be authors, and the two reviews must run in different contexts. `PASS_CONDITIONAL` stores the condition and an evidence file; it is not a PASS.
 - **Disabled in this version:** production deployment, rollback execution, force-push, deleting branches or data.

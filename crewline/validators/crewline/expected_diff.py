@@ -98,7 +98,13 @@ def load_approvals(path: str | None) -> list[dict]:
 
 def add_rule(path: str, rule_id: str, target: str, approver: str, reason: str) -> Result:
     """Append one rule approval to approvals.yaml. A file that does not parse is left untouched."""
-    from .result import Result
+    import os
+    from .result import BLOCK, Result
+    if os.environ.get("CREWLINE_SUBAGENT") == "1":
+        res = Result("approval-rule", inputs={"file": path, "rule_id": rule_id, "target": target})
+        res.add("APR-003", BLOCK, "an approval is recorded only from a human terminal",
+                remediation="the person runs crewline approval add; a subagent cannot record it, even with a quoted answer")
+        return res.finish()
     p = Path(path)
     try:
         existing = load_approvals(str(p)) if p.is_file() else []

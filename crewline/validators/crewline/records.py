@@ -34,8 +34,16 @@ def _save(path: str, doc: dict, res: Result, done: str) -> Result:
         res.add("REC-001", BLOCK, f"{'/'.join(map(str, err.path)) or '<root>'}: {err.message}")
     if any(f.severity == BLOCK and not f.approved_by for f in res.findings):
         return res.finish()
-    Path(path).write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    target = Path(path)
+    side = target.with_name(target.name + ".sha256")
+    from .audit import append_or_restore, snapshot
+    saved = snapshot([target, side])
+    target.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     manifest.stamp_manifest(path)
+    err = append_or_restore(path, "record", done, saved)
+    if err:
+        res.add("AUD-001", BLOCK, f"audit log could not be written: {err}")
+        return res.finish()
     res.add("REC-002", INFO, done)
     return res.finish()
 
@@ -55,7 +63,7 @@ def stamp_gate(path: str, gate: str, status: str, why: str) -> Result:
     res = Result("stamp-gate", inputs={"manifest": path, "gate": gate, "status": status})
     doc = _load(path)
     _stamp(doc, gate, status, why)
-    return _save(path, doc, res, f"{gate} = {status}")
+    return _save(path, doc, res, f"{gate} = {status} rationale={why}")
 
 
 def _load(path: str) -> dict:
@@ -177,7 +185,7 @@ APPROVAL_ACTIONS = frozenset({
     "design", "scope_change", "commit_pr", "push_and_pr", "deploy", "base_branch", "escalation_decision",
     "create_tracker_item", "create_tracker_subtasks", "tracker_comment", "tracker_waiver", "subtasks_waiver",
     "onboarding_review", "migration_review", "tool_permission", "regression_fix", "gate_exception",
-    "standing", "worktree_exception",
+    "standing", "worktree_exception", "test_change",
 })
 
 
@@ -196,10 +204,9 @@ def approval_add(path: str, action: str, approver: str, reason: str, scope: str,
         res.add("REC-001", BLOCK, "an exception names the gate it covers: pass --gate")
         return res.finish()
     if os.environ.get("CREWLINE_SUBAGENT") == "1":
-        if not evidence or not Path(evidence).is_file() or approver not in Path(evidence).read_text(encoding="utf-8", errors="replace"):
-            res.add("APR-001", BLOCK, "a subagent approval needs --human-evidence quoting the person who answered",
-                    remediation="record the AskUserQuestion answer, then pass that file")
-            return res.finish()
+        res.add("APR-003", BLOCK, "an approval is recorded only from a human terminal",
+                remediation="the person runs crewline approval add; a subagent cannot record it, even with a quoted answer")
+        return res.finish()
     doc = _load(path)
     named = [t for t in (targets or []) if t]
     if named:
@@ -226,7 +233,9 @@ def approval_add(path: str, action: str, approver: str, reason: str, scope: str,
         rec["gates"] = gates
         rec["task_id"] = doc.get("task_id")
     doc.setdefault("exceptions" if exception else "approvals", []).append(rec)
-    return _save(path, doc, res, f"{'exception' if exception else 'approval'} {action} by {approver}")
+    return _save(path, doc, res,
+                 f"{'exception' if exception else 'approval'} {action} by {approver} "
+                 f"file={path} reason={reason} timestamp={rec['timestamp']}")
 
 
 def approval_remove(path: str, gate: str, approver: str, reason: str) -> Result:
@@ -497,6 +506,35 @@ def limitation_add(path: str, lim_id: str, text: str | None = None, refs: list[s
     return _save(path, doc, res, f"{lim_id} recorded" + ("" if linked else "; it still needs a follow-up before FINAL_REPORT (MAN-019)"))
 
 
+def as_built_record(path: str) -> Result:
+    """Name the checkout's current commit so implementation may proceed after HEAD moved."""
+    res = Result("as-built", inputs={"manifest": path})
+    doc = _load(path)
+    repos = (doc.get("scope") or {}).get("repositories") or []
+    repo = next((r.get("path") for r in repos if isinstance(r, dict) and r.get("path")), "")
+    if not repo or not Path(repo).is_dir():
+        res.add("ASB-002", BLOCK, "the task has no repository checkout to record")
+        return res.finish()
+    from .gitio import head
+    try:
+        commit = head(repo)
+    except (RuntimeError, OSError) as e:
+        res.add("ASB-002", BLOCK, f"cannot read HEAD: {e}")
+        return res.finish()
+    out = Path(path).parent / "evidence" / "as-built.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    from .audit import append_or_restore, snapshot
+    saved = snapshot([out])
+    out.write_text(json.dumps({"commit": commit, "recorded_at": _now()}, indent=2) + "\n", encoding="utf-8")
+    err = append_or_restore(path, "as-built", f"as-built commit {commit}", saved)
+    if err:
+        res.add("AUD-001", BLOCK, f"audit log could not be written: {err}")
+        return res.finish()
+    res.summary = f"as-built record names {commit}"
+    res.inputs["commit"] = commit
+    return res.finish()
+
+
 def status(path: str, closed: bool = False) -> Result:
     """What the orchestrator reads before offering options, so it never offers a choice the workflow forbids.
     `closed`: no task is active and this is the most recent one (a just-finished task still answers `status`)."""
@@ -534,6 +572,7 @@ def status(path: str, closed: bool = False) -> Result:
     if REPAIR_CAP - sdet <= 0 or REPAIR_CAP - dev <= 0:
         spent = "SDET" if REPAIR_CAP - sdet <= 0 else "developer"
         lines.append(f"do not offer another {spent} repair: the cap is 3 and no approval lifts it; S_ESCALATE is the way out")
+    lines.append("gaps for the next move: " + ("; ".join(manifest.gaps(path)) or "none"))
     lines.append("`crewline manifest <m> --next` lists every precondition of each move")
     res.add("STS-001", INFO, "\n    ".join(lines))
     return res.finish()

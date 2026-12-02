@@ -342,6 +342,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--url", dest="ref_url", action="append", default=[])
     p.add_argument("--path", dest="ref_path", action="append", default=[], help="for check: a reference path")
     p.add_argument("--upstream", help="for check: checkout used when a local path is missing")
+    p = sub.add_parser("as-built", help="as-built record: name the current HEAD after the checkout moved")
+    p.add_argument("action", choices=["record"]); task_arg(p)
     p = sub.add_parser("approval", help="approval add: record what a person decided")
     p.add_argument("action", choices=["add", "remove"]); task_arg(p)
     p.add_argument("--for", dest="for_action", help="the action approved, e.g. commit_pr")
@@ -351,7 +353,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--approver", required=True); p.add_argument("--reason", required=True); p.add_argument("--scope", default="")
     p.add_argument("--exception", action="store_true", help="a gate exception (with --gate)"); p.add_argument("--gate")
     p.add_argument("--follow-up"); p.add_argument("--no-follow-up")
-    p.add_argument("--human-evidence", help="file quoting the person who answered (required from a subagent)")
+    p.add_argument("--human-evidence", help="kept for older calls; a subagent still cannot record an approval")
     p.add_argument("--targets", help="comma-separated finding ids the user named")
     p.add_argument("--gates", help="standing approval: comma-separated gates")
     p.add_argument("--expires", help="standing approval: ISO timestamp")
@@ -661,7 +663,7 @@ def main(argv: list[str] | None = None) -> int:
                            a.task_base, a.task_branch, a.task_repos, a.task_report, getattr(a, "tracker_url", None),
                            getattr(a, "inherit_from", None), getattr(a, "from_jira", None), getattr(a, "no_ticket", None))
         elif a.cmd in ("status", "review", "approval", "limitation", "tracker", "ac", "scope", "decision", "packet", "refs",
-                       "fresh-review",
+                       "fresh-review", "as-built",
                        "results", "impl", "input-readiness", "quality-gate", "paths", "batch"):
             from . import records
             path = _task_manifest(getattr(a, "manifest", None), a.task_id)
@@ -715,6 +717,8 @@ def main(argv: list[str] | None = None) -> int:
             elif a.cmd == "refs":
                 from . import packets
                 res = packets.prefetch(path, a.ref_url)
+            elif a.cmd == "as-built":
+                res = records.as_built_record(path)
             elif a.cmd == "approval" and a.action == "remove":
                 res = records.approval_remove(path, a.gate or "", a.approver, a.reason)
             elif a.cmd == "approval" and a.rule:

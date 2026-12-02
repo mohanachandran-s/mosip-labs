@@ -818,6 +818,8 @@ def transition(manifest_path: str, to_state: str) -> Result:
         _consolidation(doc, res)
         _helm_rendered(manifest_path, doc, res)
         _practice(doc, res)
+    if to_state == "IMPLEMENTATION":
+        _as_built(manifest_path, doc, res)
     if src == "INTAKE":
         from .capabilities import coverage_gap
         gap = coverage_gap(manifest_path, doc)
@@ -826,6 +828,76 @@ def transition(manifest_path: str, to_state: str) -> Result:
     from . import packets
     packets.enforce(manifest_path, to_state, doc, res)
     return res.finish()
+
+
+def _as_built(manifest_path: str, doc: dict, res: Result) -> None:
+    """A brownfield task may not enter implementation after HEAD moves without a new as-built record."""
+    recorded = str((doc.get("scope") or {}).get("as_built_commit") or "")
+    if not recorded:
+        return
+    repos = (doc.get("scope") or {}).get("repositories") or []
+    repo = next((r.get("path") for r in repos if isinstance(r, dict) and r.get("path")), "")
+    if not repo or not Path(repo).is_dir():
+        res.add("ASB-002", BLOCK, "the checkout named by as_built_commit is missing",
+                remediation="restore the repository checkout, then run crewline as-built record --manifest <task>")
+        return
+    from .gitio import head
+    try:
+        current = head(repo)
+    except (RuntimeError, OSError) as exc:
+        res.add("ASB-002", BLOCK, f"cannot read HEAD of the as-built checkout: {exc}",
+                remediation="restore the repository checkout, then run crewline as-built record --manifest <task>")
+        return
+    if not current or current == recorded:
+        return
+    cover = ""
+    try:
+        cover = str(json.loads((Path(manifest_path).parent / "evidence" / "as-built.json").read_text(encoding="utf-8")).get("commit") or "")
+    except (OSError, ValueError):
+        cover = ""
+    if cover != current:
+        res.add("ASB-001", BLOCK, f"HEAD {current[:12]} moved past the as-built commit {recorded[:12]}",
+                remediation="review the move, then run crewline as-built record --manifest <task>")
+
+
+def gaps(manifest_path: str) -> list[str]:
+    """Every missing gate, packet, evidence, or person approval that blocks the default next move."""
+    try:
+        doc = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ["manifest could not be read"]
+    ctx = Ctx(doc)
+    src = doc.get("current_state") or ""
+    waiting = src in ("WAITING_FOR_USER", "S_ESCALATE")
+    default = (doc.get("resume_state") or "") if waiting else (ctx.default_next(src) or "")
+    if not default:
+        return ["resume_state absent"] if waiting else []
+    missing: list[str] = []
+    if waiting:
+        guards = list(ctx.entry_guards(default))
+    else:
+        guards = _guards_for(ctx, src, default)
+    for guard in guards:
+        ok, why = ctx.holds(guard)
+        if not ok:
+            kind = "person approval" if "approval" in guard else "gate"
+            missing.append(f"{kind} absent: {why}")
+    from . import packets
+    need = packets.PACKET_FOR.get(default)
+    if need and not packets.packet_path(manifest_path, need).is_file():
+        missing.append(f"packet absent: packets/{need}.md (do not invent it)")
+    try:
+        report = transition(manifest_path, default)
+    except (OSError, ValueError, RuntimeError):
+        return missing
+    for finding in report.findings:
+        if finding.severity != BLOCK or finding.approved_by:
+            continue
+        escalation = finding.rule_id == "TRN-002" and "leaving S_ESCALATE" in finding.message
+        if finding.rule_id == "TRN-002" and not escalation:
+            continue
+        missing.append(f"{finding.rule_id}: {finding.message}")
+    return missing
 
 
 def _release_snapshots(doc: dict, res: Result) -> None:
@@ -1067,8 +1139,15 @@ def apply(manifest_path: str, to_state: str, note: str = "") -> Result:
             doc["repair"]["classification"] = ""
             res.summary += f"; cleared repair.classification {stale}"
     doc["current_state"] = to_state
+    side = p.with_name(p.name + ".sha256")
+    from .audit import append_or_restore, snapshot
+    saved = snapshot([p, side])
     p.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     stamp_manifest(manifest_path)
+    err = append_or_restore(manifest_path, "transition", f"{src} -> {to_state}", saved)
+    if err:
+        res.add("AUD-001", BLOCK, f"audit log could not be written: {err}")
+        return res.finish()
     res.summary += f"; applied {src} -> {to_state}"
     from . import usage
     hint = usage.compact_hint(manifest_path)

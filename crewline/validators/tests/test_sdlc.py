@@ -733,6 +733,17 @@ def test_rule_approval_is_valid_yaml_and_a_bad_file_blocks(svc, tmp_path):
     assert "TIN-007" in ids(test_integrity.run(str(svc), "HEAD", str(dest)))
 
 
+def test_rule_approval_from_a_subagent_is_refused(tmp_path, monkeypatch):
+    from crewline.expected_diff import add_rule
+    dest = tmp_path / "approvals.yaml"
+    dest.write_text("approvals: []\n", encoding="utf-8")
+    before = dest.read_text(encoding="utf-8")
+    monkeypatch.setenv("CREWLINE_SUBAGENT", "1")
+    res = add_rule(str(dest), "TIN-005", "src/test/java/x/SvcTest.java", "mohan", "keep it")
+    assert res.status == "FAIL" and "APR-003" in ids(res)
+    assert dest.read_text(encoding="utf-8") == before
+
+
 def test_recording_commands_and_a_removed_exception(tmp_path):
     from crewline import records
     m = write(tmp_path, doc())
@@ -2558,15 +2569,16 @@ def test_http_contract_approvals_and_oracle(svc, tmp_path, monkeypatch):
     monkeypatch.setenv("CREWLINE_SUBAGENT", "1")
     monkeypatch.setenv("CREWLINE_REVIEWER", "ctx-review")
     assert "REC-005" in ids(records.review_record(path, "implementation_review", "FINDINGS", "someone-else"))
-    assert "APR-001" in ids(records.approval_add(path, "commit_pr", "mohan", "yes", "this"))
+    assert "APR-003" in ids(records.approval_add(path, "commit_pr", "mohan", "yes", "this"))
     proof = tmp_path / "answer.txt"
     proof.write_text("mohan said yes\n", encoding="utf-8")
+    assert "APR-003" in ids(records.approval_add(path, "commit_pr", "mohan", "yes", "this", evidence=str(proof)))
+    monkeypatch.delenv("CREWLINE_SUBAGENT")
     assert records.approval_add(path, "commit_pr", "mohan", "yes", "this", evidence=str(proof)).status == "PASS"
     assert "APR-002" in ids(records.approval_add(path, "design", "mohan", "yes", "F9", targets=["F9"], evidence=str(proof)))
     stood = records.approval_add(path, "standing", "mohan", "yes", "gates", gates=["unit_tests"], expires="2099-01-01T00:00:00Z",
                                  evidence=str(proof))
     assert stood.status == "PASS", stood.to_text()
-    monkeypatch.delenv("CREWLINE_SUBAGENT")
     preview = records.tracker_preview(path)
     assert "will create 1 parent" in preview.to_text() and "TRK-002" in ids(preview)
     assert "GRD-017" in ids(guard.check_shell("gh issue create --title t", path))
@@ -2734,3 +2746,106 @@ def test_manifest_base_commit_beats_repository_baseline(tmp_path, monkeypatch):
     assert seen["scope"] == "scope-base"
     assert main(["change-scope", "--manifest", str(manifest_path), "--base", "explicit"]) == 0
     assert seen["scope"] == "explicit"
+
+
+def test_person_approval_audit_freeze_and_as_built(svc, tmp_path, monkeypatch):
+    from crewline import audit, records
+    monkeypatch.setenv("CREWLINE_SUBAGENT", "1")
+    started = git(svc, "rev-parse", "HEAD").strip()
+    (svc / "src/main/java/x/Svc.java").write_text("class Svc { int f() { return 2; } }\n", encoding="utf-8")
+    commit_all(svc, "moved")
+    m = write(tmp_path, doc(scope={"module": "svc", "repositories": [{"name": "svc", "path": str(svc)}],
+                                   "approved_paths": ["src/**"], "as_built_commit": started}))
+    assert "APR-003" in ids(records.approval_add(m, "test_change", "mohan", "rename the assertion", "src/test/java/x/SvcTest.java"))
+    monkeypatch.delenv("CREWLINE_SUBAGENT")
+    added = records.approval_add(m, "commit_pr", "mohan", "yes", "merge")
+    assert added.status == "PASS", added.to_text()
+    log = audit.log_path(m)
+    assert log.is_file() and log.parent.name == "audit" and log.parent != Path(m).parent
+    before = log.read_text(encoding="utf-8")
+    recorded = json.loads(before.strip().splitlines()[-1])["summary"]
+    assert f"file={m}" in recorded and "reason=yes" in recorded and "timestamp=" in recorded
+
+    frozen = test_integrity.run(str(svc), "HEAD", manifest_path=m)
+    assert frozen.status == "PASS", frozen.to_text()
+    assert json.loads(Path(m).read_text(encoding="utf-8"))["scope"]["test_freeze"]["files"]
+    after = log.read_text(encoding="utf-8")
+    assert after.startswith(before) and after.count("\n") > before.count("\n")
+    (svc / "src/test/java/x/SvcTest.java").write_text(
+        "class SvcTest {\n  @Test\n  void returnsOne() { assertEquals(1, new Svc().f()); }\n}\n", encoding="utf-8")
+    assert "TIN-009" in ids(test_integrity.run(str(svc), "HEAD", manifest_path=m))
+    records.approval_add(m, "test_change", "mohan", "drop notTwo", "src/test/java/x/SvcTest.java")
+    assert "TIN-009" not in ids(test_integrity.run(str(svc), "HEAD", manifest_path=m))
+
+    blocked = manifest.transition(m, "IMPLEMENTATION")
+    assert "ASB-001" in ids(blocked)
+    assert records.as_built_record(m).status == "PASS"
+    assert "ASB-001" not in ids(manifest.transition(m, "IMPLEMENTATION"))
+    text = records.status(m).to_text()
+    assert "gaps for the next move" in text
+
+
+def test_audit_masks_the_rest_of_a_credential_and_stays_outside_audit(tmp_path):
+    from crewline import audit
+    assert audit.mask('authorization: Bearer abc def') == "authorization=***"
+    assert audit.mask('"password": "one two"') == "password=***"
+    task = tmp_path / "audit"
+    task.mkdir()
+    manifest = task / "task-manifest.json"
+    manifest.write_text("{}\n", encoding="utf-8")
+    log = audit.log_path(str(manifest))
+    assert task not in log.parents and log.name == "audit.jsonl"
+
+
+def test_a_failed_audit_restores_the_manifest(tmp_path, monkeypatch):
+    from crewline import audit, records
+    m = write(tmp_path, doc())
+    before = Path(m).read_text(encoding="utf-8")
+    def disk_full(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(audit, "append", disk_full)
+    res = records.approval_add(m, "commit_pr", "mohan", "yes", "merge")
+    assert res.status == "FAIL" and "AUD-001" in ids(res)
+    assert Path(m).read_text(encoding="utf-8") == before
+    assert not Path(m).with_name("task-manifest.json.sha256").is_file()
+
+
+def test_empty_freeze_shared_basename_and_yaml_cannot_clear_tin009(svc, tmp_path):
+    scope = {"module": "svc", "repositories": [{"name": "svc", "path": str(svc)}],
+             "approved_paths": ["src/**"], "test_freeze": {"files": {}}}
+    m = write(tmp_path, doc(scope=scope))
+    assert "TIN-009" in ids(test_integrity.run(str(svc), "HEAD", manifest_path=m))
+    assert json.loads(Path(m).read_text(encoding="utf-8"))["scope"]["test_freeze"]["files"] == {}
+    appr = tmp_path / "approvals.yaml"
+    appr.write_text(
+        "approvals:\n- {rule_id: TIN-009, target: src/test/java/x/SvcTest.java, approver: mohan, reason: keep}\n",
+        encoding="utf-8")
+    assert "TIN-009" in ids(test_integrity.run(str(svc), "HEAD", str(appr), manifest_path=m))
+    files = {"a/SvcTest.java": "1", "b/SvcTest.java": "2"}
+    shared = {"approvals": [{"action": "test_change", "approver": "m", "reason": "r", "scope": "SvcTest.java"}]}
+    assert test_integrity._named(shared, "a/SvcTest.java", files) is False
+    assert test_integrity._named(shared, "a/SvcTest.java", {"a/SvcTest.java": "1"}) is True
+    exact = {"approvals": [{"action": "test_change", "approver": "m", "reason": "r", "scope": "a/SvcTest.java"}]}
+    assert test_integrity._named(exact, "a/SvcTest.java", files) is True
+
+
+def test_missing_checkout_and_escalation_gap(tmp_path, monkeypatch):
+    gone = write(tmp_path, doc(scope={"module": "svc", "repositories": [{"name": "svc", "path": str(tmp_path / "missing")}],
+                                     "approved_paths": ["src/**"], "as_built_commit": "abc123"}))
+    assert "ASB-002" in ids(manifest.transition(gone, "IMPLEMENTATION"))
+    live = tmp_path / "checkout"
+    live.mkdir()
+    present = write(tmp_path, doc(scope={"module": "svc", "repositories": [{"name": "svc", "path": str(live)}],
+                                         "approved_paths": ["src/**"], "as_built_commit": "abc123"}), "live.json")
+    def unreadable(_repo):
+        raise RuntimeError("not a repository")
+
+    monkeypatch.setattr("crewline.gitio.head", unreadable)
+    assert "ASB-002" in ids(manifest.transition(present, "IMPLEMENTATION"))
+    waiting = write(tmp_path, doc(current_state="WAITING_FOR_USER", resume_state="IMPLEMENTATION"), "wait.json")
+    assert "plan_readiness" in "\n".join(manifest.gaps(waiting))
+    paused = write(tmp_path, doc(current_state="WAITING_FOR_USER"), "lost.json")
+    assert manifest.gaps(paused) == ["resume_state absent"]
+    escalated = write(tmp_path, doc(current_state="S_ESCALATE", resume_state="IMPACT_ANALYSIS"), "esc.json")
+    assert "leaving S_ESCALATE" in "\n".join(manifest.gaps(escalated))

@@ -236,6 +236,16 @@ def test_gates_refresh_records_what_the_validators_return(tmp_path, repo):
     assert "implementation_review: not refreshed" in out.to_text()
 
 
+def test_gates_refresh_freezes_the_test_tree(tmp_path, repo):
+    m = wired(tmp_path, repo)
+    gates.refresh(str(m))
+    assert json.loads(m.read_text(encoding="utf-8"))["scope"]["test_freeze"]["files"] == {}
+    (repo / "src" / "test_a.py").write_text("def test_a():\n    assert 1\n", encoding="utf-8")
+    gates.refresh(str(m))
+    recorded = gate(m, "test_integrity")
+    assert recorded["status"] == "FAIL" and "TIN-009" in recorded["rationale"]
+
+
 def test_gates_refresh_keeps_not_applicable_and_reports_missing_repo(tmp_path, repo):
     m = wired(tmp_path, repo, gates=[{"gate": "build", "status": "NOT_APPLICABLE", "rationale": "docs only"}])
     assert "stays NOT_APPLICABLE" in gates.refresh(str(m)).to_text()

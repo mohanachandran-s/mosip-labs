@@ -8,8 +8,9 @@
   TIN-006  expected exception / timeout relaxed (expected=, assertThrows type, timeout raised)   WARN
 
 Covers JUnit 4/5 and TestNG Java under src/test/; Jest/Vitest/Mocha (`__tests__/`, `*.test.*`, `*.spec.*`);
-pytest (`test_*.py`, `*_test.py`, `tests/*.py`); Go (`*_test.go`). Every BLOCK can be covered by an approval record in
-the expected-diff format: {rule_id, target: <path>[::<method>], approver, reason, timestamp}.
+pytest (`test_*.py`, `*_test.py`, `tests/*.py`); Go (`*_test.go`). Every BLOCK except TIN-009 can be covered by an
+approval record in the expected-diff format: {rule_id, target: <path>[::<method>], approver, reason, timestamp}.
+TIN-009 needs a person test_change approval that names the file.
 """
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ import re
 from pathlib import Path
 
 from .expected_diff import load_approvals
-from .gitio import changed_files, rename_sources, show, top
+from .gitio import changed_files, git, rename_sources, show, top
 from .result import BLOCK, WARN, Result
 
 TEST_FILE = re.compile(
@@ -54,6 +55,67 @@ GO = {
 
 def _strip_comments(src: str) -> str:
     return re.sub(r"//[^\n]*|/\*.*?\*/", "", src, flags=re.S)
+
+
+def _tree(root: Path) -> dict[str, str]:
+    import hashlib
+    names = [n for n in git(root, "ls-files").splitlines() if TEST_FILE.search(n)]
+    names += [n for n in git(root, "ls-files", "--others", "--exclude-standard").splitlines() if TEST_FILE.search(n)]
+    files: dict[str, str] = {}
+    for path in sorted(set(names)):
+        try:
+            files[path] = hashlib.sha256((root / path).read_bytes()).hexdigest()
+        except OSError:
+            continue
+    return files
+
+
+def _named(doc: dict, path: str, files: dict[str, str]) -> bool:
+    """A basename approves a file only when that name belongs to exactly one test file."""
+    base = Path(path).name
+    unique = sum(Path(name).name == base for name in files) == 1
+    for rec in doc.get("approvals") or []:
+        if rec.get("action") != "test_change" or rec.get("consumed_by") or not rec.get("approver") or not rec.get("reason"):
+            continue
+        scope = str(rec.get("scope") or "")
+        if scope == path or (scope == base and unique):
+            return True
+    return False
+
+
+def _freeze(root: Path, manifest_path: str | None, res: Result) -> None:
+    """The first clean pass freezes the test tree. A later edit needs a person approval naming the file."""
+    if not manifest_path:
+        return
+    try:
+        doc = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    now = _tree(root)
+    freeze = (doc.get("scope") or {}).get("test_freeze")
+    if isinstance(freeze, dict):
+        frozen = freeze.get("files") if isinstance(freeze.get("files"), dict) else {}
+        known = {name: "" for name in list(frozen) + list(now)}
+        for path, digest in now.items():
+            if frozen.get(path) != digest and not _named(doc, path, known):
+                res.add("TIN-009", BLOCK, f"test changed after it was accepted: {path}", path=path, evidence=path)
+        for path in frozen:
+            if path not in now and not _named(doc, path, known):
+                res.add("TIN-009", BLOCK, f"accepted test removed: {path}", path=path, evidence=path)
+        return
+    if any(f.severity == BLOCK and not f.approved_by for f in res.findings):
+        return
+    doc.setdefault("scope", {})["test_freeze"] = {"files": now}
+    target = Path(manifest_path)
+    side = target.with_name(target.name + ".sha256")
+    from .audit import append_or_restore, snapshot
+    from .manifest import stamp_manifest
+    saved = snapshot([target, side])
+    target.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    stamp_manifest(manifest_path)
+    err = append_or_restore(manifest_path, "test-freeze", f"{len(now)} test file(s) frozen", saved)
+    if err:
+        res.add("AUD-001", BLOCK, f"audit log could not be written: {err}")
 
 
 def run(repo: str, base: str, approvals_file: str | None = None, strict: bool = False,
@@ -104,7 +166,6 @@ def run(repo: str, base: str, approvals_file: str | None = None, strict: bool = 
             res.add("TIN-006", WARN, "expected-exception / timeout declarations changed", path=path, evidence=path)
         if strict and o != n:
             res.add("TIN-005", BLOCK, "existing test changed (strict mode: behaviour-preserving task)", path=path, evidence=path)
-
     try:
         approvals = load_approvals(approvals_file)
     except (OSError, ValueError) as e:
@@ -114,8 +175,11 @@ def run(repo: str, base: str, approvals_file: str | None = None, strict: bool = 
         if str(appr.get("status", "")).upper().startswith(("SUPERSEDED", "REVOKED")):
             continue
         for f in res.findings:
+            if f.rule_id == "TIN-009":
+                continue
             if f.rule_id == appr.get("rule_id") and appr.get("target") in (f.evidence, f.path) \
                     and appr.get("approver") and appr.get("reason"):
                 f.approved_by = appr["approver"]
+    _freeze(root, manifest_path, res)
     res.inputs["changed_test_files"] = len(changed)
     return res.finish()
