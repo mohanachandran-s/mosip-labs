@@ -10,12 +10,15 @@ A record says what a person decided or a reviewer returned. These commands do no
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
 from . import manifest
-from .result import BLOCK, INFO, Result
+from .result import BLOCK, INFO, WARN, Result
 
 REPAIR_CAP = 3
 
@@ -29,11 +32,30 @@ def _save(path: str, doc: dict, res: Result, done: str) -> Result:
     schema = json.loads(manifest.SCHEMA.read_text(encoding="utf-8"))
     for err in jsonschema.Draft202012Validator(schema).iter_errors(doc):
         res.add("REC-001", BLOCK, f"{'/'.join(map(str, err.path)) or '<root>'}: {err.message}")
-    if res.findings:
+    if any(f.severity == BLOCK and not f.approved_by for f in res.findings):
         return res.finish()
     Path(path).write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    manifest.stamp_manifest(path)
     res.add("REC-002", INFO, done)
     return res.finish()
+
+
+def _stamp(doc: dict, gate: str, status: str, why: str) -> None:
+    gates = doc.setdefault("gates", [])
+    entry = next((g for g in gates if g.get("gate") == gate), None)
+    if entry is None:
+        entry = {"gate": gate}
+        gates.append(entry)
+    entry.update(status=status, rationale=why[:500], recorded_by="command")
+    entry.pop("entry_hash", None)
+    entry["entry_hash"] = manifest.gate_digest(entry)
+
+
+def stamp_gate(path: str, gate: str, status: str, why: str) -> Result:
+    res = Result("stamp-gate", inputs={"manifest": path, "gate": gate, "status": status})
+    doc = _load(path)
+    _stamp(doc, gate, status, why)
+    return _save(path, doc, res, f"{gate} = {status}")
 
 
 def _load(path: str) -> dict:
@@ -45,7 +67,8 @@ def _is_agent(name: str) -> bool:
     return who in manifest.agent_names() or who.startswith("agent:")
 
 
-def review_record(path: str, review: str, result: str, reviewer: str | None = None) -> Result:
+def review_record(path: str, review: str, result: str, reviewer: str | None = None,
+                  condition: str | None = None, evidence: str | None = None) -> Result:
     res = Result("review-record", inputs={"manifest": path, "review": review, "result": result})
     doc = _load(path)
     spec = json.loads(manifest.SCHEMA.read_text(encoding="utf-8"))["properties"]["reviews"]["properties"]
@@ -57,9 +80,26 @@ def review_record(path: str, review: str, result: str, reviewer: str | None = No
         hint = " (a review that found problems is FINDINGS)" if result.upper() == "FAIL" else ""
         res.add("REC-001", BLOCK, f"{review} cannot be {result!r}: {', '.join(legal)}{hint}")
         return res.finish()
+    if review in ("design_readiness", "plan_readiness", "testcase_readiness") and os.environ.get("CREWLINE_SUBAGENT") != "1":
+        res.add("REC-003", BLOCK, f"{review} is recorded only from the reviewer subagent",
+                remediation="the reviewer runs this command with CREWLINE_SUBAGENT=1")
+        return res.finish()
     if result != "NOT_APPLICABLE" and not reviewer:
         res.add("REC-001", BLOCK, "pass --reviewer <context id of the reviewer>")
         return res.finish()
+    if review in ("implementation_review", "fresh_context_review") and os.environ.get("CREWLINE_SUBAGENT") == "1":
+        expected = os.environ.get("CREWLINE_REVIEWER") or ""
+        if not expected or reviewer != expected:
+            res.add("REC-005", BLOCK, "the reviewer id comes from the subagent context (CREWLINE_REVIEWER), not a typed argument",
+                    remediation="the specialist process sets CREWLINE_REVIEWER to its own context id")
+            return res.finish()
+    if result == "PASS_CONDITIONAL":
+        if not (condition or "").strip() or not (evidence or "").strip() or not Path(evidence).is_file():
+            res.add("REC-001", BLOCK, "PASS_CONDITIONAL needs --condition and --evidence <file that shows the condition was met>",
+                    remediation="do not record PASS until the reviewer has re-checked")
+            return res.finish()
+        doc.setdefault("reviews", {}).setdefault("conditional", {})[review] = {
+            "condition": condition.strip(), "evidence": str(Path(evidence).resolve())}
     authors = {a.lower() for a in (doc.get("implementation") or {}).get("authors", [])}
     reviews = doc.setdefault("reviews", {})
     people = reviews.setdefault("reviewers", {})
@@ -73,25 +113,351 @@ def review_record(path: str, review: str, result: str, reviewer: str | None = No
             return res.finish()
         people[review] = reviewer
     reviews[review] = result
+    repos = (doc.get("scope") or {}).get("repositories") or []
+    if repos and repos[0].get("path"):
+        try:
+            from .gitio import head, worktree_digest
+            reviews.setdefault("reviewed_at_commit", {})[review] = head(repos[0]["path"])
+            reviews.setdefault("reviewed_at_digest", {})[review] = worktree_digest(repos[0]["path"])
+        except (RuntimeError, OSError):
+            pass
+    if review in ("design_readiness", "plan_readiness", "testcase_readiness"):
+        _stamp(doc, review, {"PASS": "PASS", "FINDINGS": "FAIL", "WAIVED": "NOT_APPLICABLE",
+                             "NOT_APPLICABLE": "NOT_APPLICABLE"}[result], f"review record {result}")
     return _save(path, doc, res, f"{review} = {result}" + (f" by {reviewer}" if reviewer else ""))
 
 
+def review_findings(path: str, review: str, findings_file: str) -> Result:
+    """Keep each review's findings (id, severity, path, status) so the next review does not start from chat."""
+    res = Result("review-findings", inputs={"manifest": path, "review": review, "file": findings_file})
+    try:
+        rows = json.loads(Path(findings_file).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        res.add("REC-001", BLOCK, f"findings file: {e}")
+        return res.finish()
+    if not isinstance(rows, list) or not rows:
+        res.add("REC-001", BLOCK, "findings file must be a non-empty list")
+        return res.finish()
+    legal = {"open", "fixed", "accepted"}
+    for row in rows:
+        if not isinstance(row, dict) or not row.get("id") or row.get("status") not in legal:
+            res.add("REC-001", BLOCK, "each finding needs id and status open, fixed, or accepted")
+            return res.finish()
+    doc = _load(path)
+    doc.setdefault("reviews", {}).setdefault("findings", {})[review] = rows
+    return _save(path, doc, res, f"{len(rows)} finding(s) for {review}")
+
+
+def packet_submit(path: str, state: str, agent: str, context_id: str) -> Result:
+    """Record the hash of a specialist packet at hand-back. A later edit outside Orchestrator notes is PKT-006."""
+    from .packets import packet_path
+    res = Result("packet-submit", inputs={"manifest": path, "state": state, "agent": agent})
+    pkt = packet_path(path, state)
+    try:
+        text = pkt.read_text(encoding="utf-8")
+    except OSError as e:
+        res.add("REC-001", BLOCK, f"packets/{state}.md: {e}")
+        return res.finish()
+    if not agent or not context_id:
+        res.add("REC-001", BLOCK, "pass --agent and --context-id")
+        return res.finish()
+    body = text.split("\n## Orchestrator notes", 1)[0]
+    digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
+    doc = _load(path)
+    evidence_paths = []
+    for token in re.findall(r"evidence/[\w./-]+\.json", text.replace("\\", "/")):
+        if (Path(path).parent / token).is_file():
+            evidence_paths.append(token)
+    doc.setdefault("packets", {})[state] = {"sha256": digest, "agent": agent, "context_id": context_id,
+                                            "evidence_paths": evidence_paths}
+    return _save(path, doc, res, f"packets/{state}.md submitted by {agent}")
+
+
+APPROVAL_ACTIONS = frozenset({
+    "design", "scope_change", "commit_pr", "push_and_pr", "deploy", "base_branch", "escalation_decision",
+    "create_tracker_item", "create_tracker_subtasks", "tracker_comment", "tracker_waiver", "subtasks_waiver",
+    "onboarding_review", "migration_review", "tool_permission", "regression_fix", "gate_exception",
+    "standing", "worktree_exception",
+})
+
+
 def approval_add(path: str, action: str, approver: str, reason: str, scope: str, gate: str | None = None,
-                 exception: bool = False, follow_up: str | None = None, no_follow_up: str | None = None) -> Result:
+                 exception: bool = False, follow_up: str | None = None, no_follow_up: str | None = None,
+                 evidence: str | None = None, targets: list[str] | None = None,
+                 gates: list[str] | None = None, expires: str | None = None) -> Result:
     res = Result("approval-add", inputs={"manifest": path, "action": action, "approver": approver})
+    if action not in APPROVAL_ACTIONS:
+        res.add("REC-002", BLOCK, f"{action!r} is not a workflow approval; use one of: {', '.join(sorted(APPROVAL_ACTIONS))}")
+        return res.finish()
     if _is_agent(approver):
         res.add("MAN-010", BLOCK, f"{approver!r} is an agent: approvals come from a human, name the person who said yes")
         return res.finish()
     if exception and not gate:
         res.add("REC-001", BLOCK, "an exception names the gate it covers: pass --gate")
         return res.finish()
+    if os.environ.get("CREWLINE_SUBAGENT") == "1":
+        if not evidence or not Path(evidence).is_file() or approver not in Path(evidence).read_text(encoding="utf-8", errors="replace"):
+            res.add("APR-001", BLOCK, "a subagent approval needs --human-evidence quoting the person who answered",
+                    remediation="record the AskUserQuestion answer, then pass that file")
+            return res.finish()
     doc = _load(path)
+    named = [t for t in (targets or []) if t]
+    if named:
+        open_ids = set()
+        for rows in ((doc.get("reviews") or {}).get("findings") or {}).values():
+            if isinstance(rows, list):
+                open_ids.update(str(row.get("id")) for row in rows if isinstance(row, dict) and row.get("id"))
+        extra = [t for t in named if t not in open_ids]
+        if extra:
+            res.add("APR-002", BLOCK, "approval targets a finding that is not open yet: " + ", ".join(extra),
+                    remediation="approve only the ids the user named; a later finding needs a new approval")
+            return res.finish()
+    if action == "standing" and (not gates or not expires):
+        res.add("REC-001", BLOCK, "a standing approval needs --gates and --expires")
+        return res.finish()
     rec = {"action": action, "approver": approver, "approver_type": "human", "reason": reason, "scope": scope, "timestamp": _now()}
-    for key, val in (("gate", gate), ("follow_up", follow_up), ("no_follow_up", no_follow_up)):
+    for key, val in (("gate", gate), ("follow_up", follow_up), ("no_follow_up", no_follow_up),
+                     ("human_evidence", evidence), ("expires", expires)):
         if val:
             rec[key] = val
+    if named:
+        rec["targets"] = named
+    if gates:
+        rec["gates"] = gates
+        rec["task_id"] = doc.get("task_id")
     doc.setdefault("exceptions" if exception else "approvals", []).append(rec)
     return _save(path, doc, res, f"{'exception' if exception else 'approval'} {action} by {approver}")
+
+
+def approval_remove(path: str, gate: str, approver: str, reason: str) -> Result:
+    """Retire a gate exception and keep who removed it. A removed exception no longer satisfies MAN-012."""
+    res = Result("approval-remove", inputs={"manifest": path, "gate": gate, "approver": approver})
+    if _is_agent(approver):
+        res.add("MAN-010", BLOCK, f"{approver!r} is an agent: only a person can remove an exception")
+        return res.finish()
+    doc = _load(path)
+    found = next((e for e in doc.get("exceptions") or [] if e.get("gate") == gate and not e.get("removed_at")), None)
+    if found is None:
+        res.add("REC-001", BLOCK, f"no open exception for gate {gate}")
+        return res.finish()
+    found["removed_at"] = _now()
+    found["removed_by"] = approver
+    found["removed_reason"] = reason
+    return _save(path, doc, res, f"exception on {gate} removed by {approver}")
+
+
+def tracker_preview(path: str) -> Result:
+    """Say what a tracker write would create. The write itself waits for the matching approval."""
+    res = Result("tracker-preview", inputs={"manifest": path})
+    doc = _load(path)
+    kinds = []
+    try:
+        from .manifest import subtask_kinds
+        kinds = subtask_kinds(manifest.Ctx(doc))
+    except Exception:
+        kinds = []
+    key = (doc.get("tracker") or {}).get("key") or "(new parent)"
+    res.add("TRK-001", INFO, f"will create 1 parent and {len(kinds)} sub-tasks: {key}: " + ", ".join(kinds))
+    have = {a.get("action") for a in doc.get("approvals") or []}
+    if "create_tracker_item" not in have:
+        res.add("TRK-002", BLOCK, "record approval create_tracker_item before any tracker write")
+    return res.finish()
+
+
+def tracker_link(path: str, key: str, url: str, confirmed_by: str) -> Result:
+    res = Result("tracker-link", inputs={"manifest": path, "key": key})
+    if _is_agent(confirmed_by):
+        res.add("MAN-010", BLOCK, f"{confirmed_by!r} is an agent: a person confirms the tracker link")
+        return res.finish()
+    doc = _load(path)
+    t = doc.setdefault("tracker", {})
+    t.pop("waived", None)
+    t.update(key=key, url=url, confirmed_by=confirmed_by, linked_at=_now())
+    return _save(path, doc, res, f"tracker {key}")
+
+
+def batch_record(path: str, batch_id: str, status: str, files: list[str], containers: list[str],
+                 evidence: str) -> Result:
+    """Record one implementation batch so a stopped session can see what finished."""
+    res = Result("batch-record", inputs={"manifest": path, "id": batch_id})
+    legal = {"running", "done", "stopped"}
+    if not batch_id or status not in legal:
+        res.add("REC-001", BLOCK, f"pass --id and --status one of {', '.join(sorted(legal))}")
+        return res.finish()
+    doc = _load(path)
+    rows = doc.setdefault("implementation", {}).setdefault("batches", [])
+    row = {"id": batch_id, "status": status, "files": files, "containers": containers, "evidence": evidence}
+    rows[:] = [r for r in rows if r.get("id") != batch_id] + [row]
+    from .change_scope import _match
+    approved = (doc.get("scope") or {}).get("approved_paths") or []
+    outside = [f for f in files if approved and not any(_match(f.replace("\\", "/"), p) for p in approved)]
+    if outside:
+        res.add("REC-004", WARN, "batch files outside approved_paths: " + ", ".join(outside[:5]))
+    return _save(path, doc, res, f"batch {batch_id} = {status}")
+
+
+def impl_record(path: str, exception_reuse: str, hot_path_notes: str) -> Result:
+    """Record implementation.robustness. Both fields are required before the robustness gate can pass."""
+    res = Result("impl-record", inputs={"manifest": path})
+    if not (exception_reuse or "").strip() or not (hot_path_notes or "").strip():
+        res.add("REC-001", BLOCK, "pass --reuse <handler file:line> and --notes <why this is not an extra round-trip>")
+        return res.finish()
+    doc = _load(path)
+    rob = doc.setdefault("implementation", {}).setdefault("robustness", {})
+    rob["exception_reuse"] = exception_reuse.strip()
+    rob["hot_path_notes"] = hot_path_notes.strip()
+    return _save(path, doc, res, "implementation.robustness recorded")
+
+
+def input_ready(path: str) -> Result:
+    """input_readiness: the tracker is linked or waived. The design packet is checked later, at DESIGN."""
+    res = Result("input-readiness", inputs={"manifest": path})
+    doc = _load(path)
+    tracker = doc.get("tracker") or {}
+    if not (tracker.get("key") or tracker.get("url") or tracker.get("waived")):
+        res.add("REC-001", BLOCK, "input_readiness needs tracker.key, tracker.url, or a waiver",
+                remediation="crewline tracker link, or crewline tracker waive")
+        return res.finish()
+    _stamp(doc, "input_readiness", "PASS", "tracker linked or waived")
+    return _save(path, doc, res, "input_readiness = PASS")
+
+
+def quality_gate(path: str) -> Result:
+    """quality_gate: every template required gate is PASS, NOT_APPLICABLE, or waived (same rule as MAN-012)."""
+    from . import manifest as man
+    res = Result("quality-gate", inputs={"manifest": path})
+    doc = _load(path)
+    probe = Result("quality-gate")
+    man._required_gates(man.Ctx(doc), probe)
+    missing = [f.message for f in probe.findings if f.severity == BLOCK]
+    status = "FAIL" if missing else "PASS"
+    for msg in missing:
+        res.add("QG-001", BLOCK, msg)
+    _stamp(doc, "quality_gate", status, "crewline quality-gate")
+    saved = _save(path, doc, Result("quality-gate", inputs=res.inputs), f"quality_gate = {status}")
+    saved.findings = res.findings + saved.findings
+    saved.summary = ""
+    return saved.finish()
+
+
+def ac_import(path: str, source: str) -> Result:
+    """Read `AC-1: text` lines (or a markdown table cell) from a packet and record each one."""
+    res = Result("ac-import", inputs={"manifest": path, "source": source})
+    try:
+        text = Path(source).read_text(encoding="utf-8")
+    except OSError as e:
+        res.add("REC-001", BLOCK, f"cannot read {source}: {e}")
+        return res.finish()
+    found = re.findall(r"(?:^|\|)\s*(AC-\d+)\s*[:|]\s*([^|\n]+)", text, re.M)
+    if not found:
+        res.add("REC-001", BLOCK, f"no AC-N: text lines in {source}")
+        return res.finish()
+    doc = _load(path)
+    acs = doc.setdefault("requirements", {}).setdefault("acceptance_criteria", [])
+    added = 0
+    for ac_id, body in found:
+        body = body.strip()
+        if any(a.get("id") == ac_id for a in acs) or not body:
+            continue
+        acs.append({"id": ac_id, "text": body})
+        added += 1
+    if not added:
+        res.add("REC-001", BLOCK, "every AC id in the file is already on the manifest")
+        return res.finish()
+    return _save(path, doc, res, f"{added} acceptance criterion(s) from {Path(source).name}")
+
+
+_CASE = re.compile(r"<testcase\b([^>]*)(?<!/)>(.*?)</testcase>|<testcase\b([^>]*)/>", re.S)
+
+
+def import_results(path: str, source: str) -> Result:
+    """Copy Surefire/TestNG `TEST-*.xml` results into test_results. A failure or error is FAIL."""
+    res = Result("import-results", inputs={"manifest": path, "source": source})
+    root = Path(source)
+    files = [root] if root.is_file() else sorted(root.rglob("TEST-*.xml"))
+    if not files:
+        res.add("REC-001", BLOCK, f"no TEST-*.xml under {source}")
+        return res.finish()
+    results: dict[str, str] = {}
+    for xml in files:
+        try:
+            text = xml.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for match in _CASE.finditer(text):
+            attrs = match.group(1) if match.group(1) is not None else match.group(3)
+            body = match.group(2) or ""
+            name = re.search(r'\bname="([^"]+)"', attrs or "")
+            cls = re.search(r'\bclassname="([^"]+)"', attrs or "")
+            if not name:
+                continue
+            key = f"{cls.group(1)}.{name.group(1)}" if cls else name.group(1)
+            if re.search(r"<skipped\b", body):
+                results[key] = "SKIP"
+            elif re.search(r"<failure\b|<error\b", body):
+                results[key] = "FAIL"
+            else:
+                results[key] = "PASS"
+    if not results:
+        res.add("REC-001", BLOCK, f"no <testcase> in {source}")
+        return res.finish()
+    doc = _load(path)
+    doc.setdefault("test_results", {}).update(results)
+    return _save(path, doc, res, f"{len(results)} test result(s)")
+
+
+def ac_add(path: str, ac_id: str, text: str, api: bool = False, nfr: bool = False) -> Result:
+    res = Result("ac-add", inputs={"manifest": path, "id": ac_id})
+    doc = _load(path)
+    req = doc.setdefault("requirements", {})
+    acs = req.setdefault("acceptance_criteria", [])
+    if any(a.get("id") == ac_id for a in acs):
+        res.add("REC-001", BLOCK, f"acceptance criterion {ac_id} already exists")
+        return res.finish()
+    row = {"id": ac_id, "text": text}
+    if api:
+        row["api"] = True
+    if nfr:
+        row["nfr"] = True
+    acs.append(row)
+    return _save(path, doc, res, f"acceptance criterion {ac_id}")
+
+
+def scope_set(path: str, paths: list[str], base_commit: str | None = None) -> Result:
+    res = Result("scope-set", inputs={"manifest": path})
+    doc = _load(path)
+    scope = doc.setdefault("scope", {})
+    if paths:
+        approved = scope.setdefault("approved_paths", [])
+        for item in paths:
+            if item not in approved:
+                approved.append(item)
+    if base_commit:
+        scope["base_commit"] = base_commit
+    if not paths and not base_commit:
+        res.add("REC-001", BLOCK, "pass --path or --commit")
+        return res.finish()
+    return _save(path, doc, res, "scope updated")
+
+
+def decision_add(path: str, key: str, value: str, by: str, source: str, reopen: bool = False) -> Result:
+    res = Result("decision-add", inputs={"manifest": path, "key": key})
+    if _is_agent(by):
+        res.add("MAN-010", BLOCK, f"{by!r} is an agent: a person records the decision")
+        return res.finish()
+    doc = _load(path)
+    rows = doc.setdefault("decisions", [])
+    row = next((d for d in rows if d.get("key") == key), None)
+    if reopen:
+        if row is None:
+            res.add("REC-001", BLOCK, f"no decision {key} to reopen")
+            return res.finish()
+        row.update(value=value, by=by, source=source, status="reopened", at=_now())
+    elif row is None:
+        rows.append({"key": key, "value": value, "by": by, "source": source, "status": "open", "at": _now()})
+    else:
+        row.update(value=value, by=by, source=source, at=_now())
+    return _save(path, doc, res, f"decision {key}")
 
 
 def tracker_waive(path: str, approver: str, reason: str, scope: str, subtasks: bool = False) -> Result:
@@ -161,6 +527,10 @@ def status(path: str, closed: bool = False) -> Result:
         "legal moves: " + ("S_ESCALATE only (forced)" if forced else ", ".join(moves) or "none") + "; WAITING_FOR_USER any time",
         "open approvals: " + (", ".join(unused) or "none"),
     ]
+    standing = [f"{','.join(a.get('gates') or [])} until {a.get('expires')}"
+                for a in doc.get("approvals") or [] if a.get("action") == "standing"]
+    if standing:
+        lines.append("standing approvals: " + "; ".join(standing))
     if REPAIR_CAP - sdet <= 0 or REPAIR_CAP - dev <= 0:
         spent = "SDET" if REPAIR_CAP - sdet <= 0 else "developer"
         lines.append(f"do not offer another {spent} repair: the cap is 3 and no approval lifts it; S_ESCALATE is the way out")

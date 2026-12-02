@@ -1,0 +1,16 @@
+task_type: bug-fix-fast
+risk_tier: L1
+summary: A small fix with a confirmed root cause. Failing test, fix, one top-tier review. Not the full bug-fix specialist chain.
+path: [S0_BOOTSTRAP_CHECK, INTAKE, INPUT_VALIDATION, IMPLEMENTATION_PLAN, REPO_READY, IMPLEMENTATION,
+       IMPLEMENTATION_REVIEW, QUALITY_GATE, COMMIT_PR, PR_CLOSEOUT, FINAL_REPORT, DONE]
+subtasks: [implementation, review, pr]
+entry_guards:
+  IMPLEMENTATION:
+    - {gate: reproduction, eq: PASS}
+required_gates: [reproduction, unit_tests, secrets, change_scope, token_budget]
+not_applicable_gates:
+  full_regression: the fast path is one failing test turned green; a wider suite is the full bug-fix template
+notes: >-
+  Use this only when the root cause is already confirmed and the diff is small. The originating task may instead
+  move back to IMPLEMENTATION. One implementation review (top tier). A fix that spreads past the failing test goes
+  back to task type bug-fix.

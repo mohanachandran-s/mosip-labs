@@ -258,5 +258,5 @@ def test_23_no_failure_triage_when_full_regression_passed(tmp_path, monkeypatch)
     d["repair"]["classification"] = "CODE_UNDER_CHANGE"                  # stale, from an earlier build repair
     m = write(tmp_path, d)
     monkeypatch.setattr(manifest, "transition", lambda *_: Result("manifest-transition").finish())   # guards: other tests
-    assert manifest.apply(m, "FAILURE_TRIAGE").status == "PASS"
+    assert manifest.apply(m, "FAILURE_TRIAGE", note="the suite failed").status == "PASS"
     assert json.loads(Path(m).read_text(encoding="utf-8"))["repair"]["classification"] == ""    # each triage classifies anew

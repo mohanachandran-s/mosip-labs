@@ -50,6 +50,19 @@ def _task_worktree(top: Path) -> bool:
         return False
 
 
+def module_config(cwd: str | os.PathLike | None = None) -> dict:
+    """`.crewline/module.yaml` for this checkout, or {} when there is none or it does not parse."""
+    ctx = context_dir(cwd)
+    if ctx is None or not (ctx / "module.yaml").is_file():
+        return {}
+    try:
+        import yaml
+        data = yaml.safe_load((ctx / "module.yaml").read_text(encoding="utf-8")) or {}
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def context_dir(cwd: str | os.PathLike | None = None, doc: dict | None = None) -> Path | None:
     """The module's `.crewline/` folder: this checkout's, else the one the task recorded, the main clone's, or the
     newest other task worktree's (the base branch may not carry it yet while onboarding is under review)."""

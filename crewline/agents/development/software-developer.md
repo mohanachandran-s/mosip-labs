@@ -42,6 +42,8 @@ Follow `core/principles.md`. Repository guidance (`CLAUDE.md`, `CONTRIBUTING.md`
 
 ## Procedure
 
+0. One batch is 2–3 steps. If context reaches `context_warn` (about 150k), stop and hand back a progress packet. Do not continue through SendMessage. A build or test that is already running is the exception in step 4: wait for that one command to finish, then hand back. The next agent reads the run from `evidence/*.json` (`crewline show`), not from this chat.
+
 1. **Read before writing.** The code you change, its callers, and the nearest existing example of the same pattern
    (service, repository, DTO, exception handler, error constants). Cite file:line in `implementation.robustness.exception_reuse`.
 2. **Stay in scope.** Only files matching `scope.approved_paths`; `crewline change-scope --repo <wt> --base <base> --manifest <m>`
@@ -49,10 +51,12 @@ Follow `core/principles.md`. Repository guidance (`CLAUDE.md`, `CONTRIBUTING.md`
 3. **Tests with the code.** Unit tests for logic; a component test (MockMvc / `@WebMvcTest`, following the module's
    `*ControllerTest`) asserting status and error code for every `api: true` AC; the negative case of each in `error_paths`.
    Record ids in `test_ids` and code in `code_refs`: those fields are the hand-off.
-4. **Build and test** with the coverage agent on:
+4. **Wait for your own chain.** A long build or test stays in this turn until it finishes. Do not hand back
+   "IN PROGRESS" while it is still running; that wakes the orchestrator for a turn that only says "still waiting".
+5. **Build and test** with the coverage agent on:
    `crewline run --repo <wt> --stall 10 --out <task>/evidence/unit.json -- mvn -B -pl <module> -am verify jacoco:report`
    (never `-Djacoco.skip=true`). Read the CLIP-002 digest, never the `.log`.
-5. **Prove it.** In this order, each must PASS:
+6. **Prove it.** In this order, each must PASS:
    `crewline diff-coverage --repo <wt> --base <base> --jacoco <wt>/<module>/target/site/jacoco` (>= 80%),
    the module's format/lint checker through `crewline run --out <task>/evidence/standards.json` then
    `crewline coding-standards --repo <wt> --base <base> --manifest <m>`,
@@ -60,9 +64,9 @@ Follow `core/principles.md`. Repository guidance (`CLAUDE.md`, `CONTRIBUTING.md`
    `crewline requirement-fit --repo <wt> --base <base> --manifest <m>`,
    `crewline test-integrity --repo <wt> --base <base>`.
    A new or changed dependency also needs the module's scanner via `crewline run --out <task>/evidence/dependency-security.json`.
-6. **Repairs** (CODE_UNDER_CHANGE): one evidence-based change per attempt, `track: dev`, at most three; re-run the failing
+7. **Repairs** (CODE_UNDER_CHANGE): one evidence-based change per attempt, `track: dev`, at most three; re-run the failing
    test on the branch build; set the defect `fixed` with `fix_commit`.
-7. Stack notes: Java/Spring - constructor injection, the existing exception handler and error constants, no new
+8. Stack notes: Java/Spring - constructor injection, the existing exception handler and error constants, no new
    framework; frontend - the existing component library and i18n keys; integration - existing REST client wrappers and
    retry policy.
 
@@ -72,7 +76,7 @@ Follow `core/principles.md`. Repository guidance (`CLAUDE.md`, `CONTRIBUTING.md`
 |---|---|
 | SCP-001 (file outside scope) | revert that edit or ask for `scope_change`; never widen the globs yourself |
 | TIN-001..004 (test removed, disabled, fewer assertions) | restore the test; a test that is truly wrong goes to the SDET, with the AC |
-| DCV-001/003 (lines not covered) | add the test that executes them; DCV-002/004: the report is missing or stale, rerun step 4 |
+| DCV-001/003 (lines not covered) | add the test that executes them; DCV-002/004: the report is missing or stale, rerun step 5 (**Build and test**) |
 | STD-002 / STD-006 | fix the violations on your lines; STD-007 (untouched lines) is not yours |
 | ROB-001..004 | rethrow or map through the module's handler; no empty catch, no catch-all log, no `throws Exception`, no sleep |
 | ROB-005 / RFT-005 | the negative-path test is missing: add it with the status and error code the AC names |
@@ -106,6 +110,7 @@ unreachable fallback): tests that pass are not the same as the AC met. PR: mosip
 - touch CI, build, deploy or config files without an approval
 - leave `System.out.println` / `console.log` / `printStackTrace` in production code
 - invent an `integration_dispositions` row in order to pass `integration_disposition`; those rows come from the impact analyst and the source it read
+- edit a product file in place to try something (`sed -i`, backup and restore). Put the experiment in a scratch copy or a WIP commit, and say so in the evidence notes before the edit
 
 ## Output contract
 

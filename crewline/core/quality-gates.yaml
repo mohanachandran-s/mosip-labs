@@ -31,6 +31,7 @@ gates:
   input_readiness:
     state: INPUT_VALIDATION
     enforced_by: agent+human
+    commands: ["input-readiness --manifest <task-manifest.json>"]
     requires: [tracker ticket confirmed / created on approval / waived (tracker_guard, MAN-017), design document or approved exception, OpenAPI where an API contract exists]
     on_fail: WAITING_FOR_USER
 
@@ -97,6 +98,7 @@ gates:
   repo_ready:
     state: REPO_READY
     enforced_by: deterministic
+    commands: ["branch --manifest <task-manifest.json>"]
     requires: [approval base_branch, upstream fetched, task branch/worktree created FROM that upstream ref, base_commit recorded, no foreign uncommitted changes touched]
 
   dependencies_merged:
@@ -300,6 +302,7 @@ gates:
   quality_gate:
     state: QUALITY_GATE
     enforced_by: deterministic
+    commands: ["quality-gate --manifest <task-manifest.json>"]
     requires: [every required_gates entry of the task template PASS / NOT_APPLICABLE, or an attributed exception (MAN-012)]
 
   # --- git / PR --------------------------------------------------------------------------------------
@@ -340,6 +343,7 @@ gates:
   post_deployment:
     state: POST_DEPLOYMENT_VALIDATION
     enforced_by: deterministic
+    commands: ["run --repo <deployed checkout> --kind system --out <task>/evidence/post-deploy.json -- <smoke suite>"]
     requires: [health endpoints UP, smoke suite (TestRig Smoke) PASS on the deployed version, report header matches the released commit]
     on_fail: incident task (read-only) + rollback proposal; never an automatic rollback
 

@@ -91,7 +91,10 @@ def run(manifest_path: str, mode: str, approver: str | None, reason: str | None,
                "approver_type": "human", "reason": reason, "scope": scope, "timestamp": _now()}
         rec["follow_up" if follow_up else "no_follow_up"] = follow_up or reason
         doc.setdefault("exceptions", []).append(rec)
+        records._stamp(doc, "full_regression", "WAIVED", f"WAIVED ({kind}) by {approver}")
         Path(manifest_path).write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        from .manifest import stamp_manifest
+        stamp_manifest(manifest_path)
         res.inputs["kind"] = kind
         res.summary = f"full_regression waived ({kind}) by {approver}"
         return res.finish()
@@ -127,6 +130,8 @@ def run(manifest_path: str, mode: str, approver: str | None, reason: str | None,
             + (" ..." if len(breaks) > 3 else ""), "class": cls, "status": "raised", "bug": bug, "reason": reason,
             "found_by": "full_regression"})
         Path(manifest_path).write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        from .manifest import stamp_manifest
+        stamp_manifest(manifest_path)
         res.inputs.update(bug=bug, test_ids=breaks)
         res.summary = (f"{len(breaks)} break(s) deferred to {bug} by {approver} (one approval). Re-run "
                        f"`crewline regression ... --manifest {manifest_path} --out {record}` to re-score")

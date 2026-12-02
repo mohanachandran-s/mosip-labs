@@ -55,6 +55,30 @@ def context(project_dir: str | None = None, env: dict | None = None) -> str | No
             "or for one session with CREWLINE=off.")
 
 
+def task_brief(manifest_path: Path) -> str:
+    """State, gates that are not passing, the last wait mark, and why a waiting task is waiting."""
+    try:
+        doc = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    state = doc.get("current_state") or "?"
+    pending = [g.get("gate") for g in doc.get("gates") or []
+               if g.get("status") not in ("PASS", "NOT_APPLICABLE", "WAIVED")]
+    marks = [m for m in doc.get("usage_marks") or [] if str(m.get("label") or "").startswith("wait:")]
+    last = marks[-1]["label"] if marks else ""
+    from . import models
+    bits = [f"State {state}.", f"Model tier {models.for_state(state, doc.get('risk_tier') or '')}."]
+    bits.append("Gates not passing: " + (", ".join(pending[:8]) if pending else "none") + ".")
+    if last:
+        bits.append(f"Last wait mark: {last}.")
+    limits = [str(item.get("id")) for item in doc.get("known_limitations") or [] if isinstance(item, dict) and item.get("id")]
+    if limits:
+        bits.append("Open limitations: " + ", ".join(limits[:5]) + ".")
+    if state == "WAITING_FOR_USER":
+        bits.append(f"Waiting because resume_state is {doc.get('resume_state') or 'unset'}.")
+    return " ".join(bits)
+
+
 def run() -> int:
     try:
         text = context()

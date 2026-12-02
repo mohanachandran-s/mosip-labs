@@ -7,7 +7,7 @@ description: "Use for MOSIP engineering work across the SDLC: features, bug fixe
 
 Core: `${CLAUDE_PLUGIN_ROOT}` (the installed plugin). This file is a thin adapter. The workflow, templates, gates, permissions and agent contracts live in the core.
 
-**Token fire-break:** after INTAKE do not re-read `principles.md` or every agent file. One subagent, smallest packet
+**Token fire-break:** after INTAKE read `core/principles.summary.md`, not `principles.md`, and do not re-read every agent file. One subagent, smallest packet
 (ACs + FAIL findings). Never paste reports. Never poll. `crewline usage --mark` each step; `crewline usage --manifest <m>`
 (finds the transcript itself) at each stage change and after each subagent hand-back. FAIL the budget -> STOP
 (continue / split / abort). USE-012 on main -> `/compact` or a new session via `crewline resume`. Many-file batches:

@@ -6,6 +6,7 @@ The wrapper only runs it and normalises the outcome; it never re-implements a ga
 """
 from __future__ import annotations
 
+import hashlib
 import re
 import shutil
 import subprocess
@@ -13,14 +14,54 @@ from pathlib import Path
 
 from .result import BLOCK, INFO, Result
 
+def _from_jar(res: Result, commons_jar: str, module_root: str, module_code: str, extra_args: str) -> Result:
+    """Run CoverageCli from a built jar. The jar's sha256 is the commons version on the record."""
+    jar = Path(commons_jar)
+    if not jar.is_file():
+        return Result.not_run("coverage-matrix", f"--commons-jar {commons_jar} is not a file")
+    res.inputs["commons_sha256"] = hashlib.sha256(jar.read_bytes()).hexdigest()
+    res.inputs["commons_version"] = jar.name
+    java = shutil.which("java") or shutil.which("java.exe")
+    if not java:
+        return Result.not_run("coverage-matrix", "java not found on PATH", **res.inputs)
+    args = ["check", "--keys", "--module-root", str(Path(module_root).resolve()), "--module-code", module_code]
+    args += extra_args.split()
+    p = subprocess.run([java, "-cp", str(jar.resolve()), "io.mosip.testrig.apirig.coverage.CoverageCli", *args],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return _parsed(res, p)
+
+
+def _parsed(res: Result, p: subprocess.CompletedProcess) -> Result:
+    out = (p.stdout or "") + (p.stderr or "")
+    m = SUMMARY.search(out)
+    res.inputs["exit_code"] = p.returncode
+    res.inputs["output_tail"] = out[-2000:]
+    if not m:
+        return Result.not_run("coverage-matrix", f"could not parse CoverageCli output (exit {p.returncode})",
+                              output_tail=out[-1000:], commons_sha256=res.inputs.get("commons_sha256", ""),
+                              commons_version=res.inputs.get("commons_version", ""))
+    gaps, accepted = int(m.group(1)), int(m.group(2) or 0)
+    for line in out.splitlines():
+        g = GAP_LINE.match(line)
+        if g and "-" in g.group(1) and not line.lstrip().startswith(("check:", "app-source", "pre-registration")):
+            res.add(f"COV:{g.group(1)}", BLOCK if p.returncode else INFO, g.group(2).strip())
+    if p.returncode and not res.findings:
+        res.add("COV:gap", BLOCK, f"{gaps} open gap(s); see output_tail")
+    res.summary = f"{gaps} open gap(s), {accepted} accepted by baseline (CoverageCli exit {p.returncode})"
+    res.status = "FAIL" if p.returncode else "PASS"
+    return res
+
+
 GAP_LINE = re.compile(r"^\s*([a-z][a-z\-]+)\s+(.+)$")
 SUMMARY = re.compile(r"check:\s*(\d+)\s+gap\(s\)(?:,\s*(\d+)\s+accepted by baseline)?")
 
 
 def run(commons_dir: str, module_root: str, module_code: str, offline: bool = False,
-        extra_args: str = "--require-app-source") -> Result:
+        extra_args: str = "--require-app-source", commons_jar: str | None = None) -> Result:
     res = Result("coverage-matrix", inputs={"commons_dir": commons_dir, "module_root": module_root,
-                                            "module_code": module_code})
+                                            "module_code": module_code, "commons_jar": commons_jar or ""})
+    if commons_jar:
+        return _from_jar(res, commons_jar, module_root, module_code, extra_args)
     mvn = shutil.which("mvn") or shutil.which("mvn.cmd")
     if not mvn:
         return Result.not_run("coverage-matrix", "maven not found on PATH")
@@ -33,20 +74,4 @@ def run(commons_dir: str, module_root: str, module_code: str, offline: bool = Fa
                            cwd=commons_dir, capture_output=True, text=True, encoding="utf-8", errors="replace")
     except subprocess.CalledProcessError as e:
         return Result.not_run("coverage-matrix", f"commons compile failed: {(e.stderr or e.stdout)[-400:]}")
-    out = p.stdout + p.stderr
-    m = SUMMARY.search(out)
-    res.inputs["exit_code"] = p.returncode
-    res.inputs["output_tail"] = out[-2000:]
-    if not m:
-        return Result.not_run("coverage-matrix", f"could not parse CoverageCli output (exit {p.returncode})",
-                              output_tail=out[-1000:])
-    gaps, accepted = int(m.group(1)), int(m.group(2) or 0)
-    for line in out.splitlines():
-        g = GAP_LINE.match(line)
-        if g and "-" in g.group(1) and not line.lstrip().startswith(("check:", "app-source", "pre-registration")):
-            res.add(f"COV:{g.group(1)}", BLOCK if p.returncode else INFO, g.group(2).strip())
-    if p.returncode and not res.findings:
-        res.add("COV:gap", BLOCK, f"{gaps} open gap(s); see output_tail")
-    res.summary = f"{gaps} open gap(s), {accepted} accepted by baseline (CoverageCli exit {p.returncode})"
-    res.status = "FAIL" if p.returncode else "PASS"
-    return res
+    return _parsed(res, p)

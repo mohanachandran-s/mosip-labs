@@ -7,6 +7,7 @@
   CS-003  synthetic feature --apply sequence does not refuse then accept the rails                 BLOCK
   CS-004  remaining human steps (evals/cold-start.md)                                              INFO
   CS-005  ci/crewline.yml missing required rails jobs, or live workflow drifted                    BLOCK
+  CS-006  a required gate has no command and no reviewer in core/quality-gates.yaml            BLOCK
 
 A PASS here means this clone can enforce the rails. A real feature on a stranger's machine is
 evals/cold-start.md — that still needs a module clone, a local-stack, and no Crewline author in the chat.
@@ -121,6 +122,35 @@ def _synthetic(res: Result) -> None:
                     evidence=p3_ok.to_text()[-800:])
 
 
+def gate_owners(res: Result) -> None:
+    """Every gate a template requires names a command or a reviewer. A stamp with neither can be hand-written."""
+    import yaml
+    try:
+        spec_doc = yaml.safe_load(manifest.GATES.read_text(encoding="utf-8"))
+        if not isinstance(spec_doc, dict) or not isinstance(spec_doc.get("gates"), dict):
+            raise ValueError("quality-gates.yaml has no gates mapping")
+        spec = spec_doc["gates"]
+        required: set[str] = set()
+        for path in manifest.TEMPLATES.glob("*.yaml"):
+            doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+            if not isinstance(doc, dict):
+                raise ValueError(f"{path.name} is not a mapping")
+            gates = doc.get("required_gates") or []
+            if not isinstance(gates, list):
+                raise ValueError(f"{path.name} required_gates is not a list")
+            required.update(gates)
+    except (OSError, yaml.YAMLError, ValueError, AttributeError) as e:
+        res.add("CS-006", BLOCK, f"cannot read gate owners: {e}")
+        return
+    for name in sorted(required):
+        gate = spec.get(name) or {}
+        owner = gate.get("commands") or gate.get("agent") or ""
+        kind = str(gate.get("enforced_by") or "")
+        if owner or "review" in kind or "human" in kind:
+            continue
+        res.add("CS-006", BLOCK, f"required gate {name} has no command or reviewer in core/quality-gates.yaml")
+
+
 def run() -> Result:
     res = Result("cold-start", inputs={"pack": pack.active_id(), "playbook": str(PLAYBOOK)})
     frozen = evals_run.run(execute=False, pack="frozen")
@@ -140,6 +170,7 @@ def run() -> Result:
             elif check.status == "NOT_RUN":
                 res.add("CS-002", BLOCK, f"{platform}: adapter-check not run: {check.summary}", evidence=platform)
     _synthetic(res)
+    gate_owners(res)
     if not CI_SPEC.is_file():
         res.add("CS-005", BLOCK, "ci/crewline.yml missing (spec for GitHub Actions)")
     else:

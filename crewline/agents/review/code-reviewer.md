@@ -1,5 +1,6 @@
 ---
 name: code-reviewer
+model: opus
 description: "Review the diff against requirements, design, approved scope, repository conventions and validator output: correctness, maintainability, regression risk and test strength."
 tools: Read, Grep, Glob, Bash
 permission_profile: "analysis"
@@ -48,7 +49,7 @@ Stop on the first that fails: a gate that is not PASS sends the change back to I
 
 1. **Scope and integrity**, re-run on HEAD (cheap, and the record may be older than the diff):
    `crewline change-scope --repo <wt> --base <base> --manifest <m>` and
-   `crewline test-integrity --repo <wt> --base <base>`.
+   `crewline test-integrity --repo <wt> --base <base>`. The guard allows these two read-only commands.
 2. **Correctness per AC.** For each AC, follow the real call path from the controller to the change (cite file:line).
    Check the negative cases the AC names, not only the happy path.
 3. **Tests that prove it.** Would each unit and component test fail without the change? Are assertions on values, not

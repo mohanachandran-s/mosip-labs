@@ -1,0 +1,12 @@
+task_type: service-consolidation
+risk_tier: L3
+summary: Merge two deployable services into one. Every clash is a recorded decision before the PR.
+path: [S0_BOOTSTRAP_CHECK, INTAKE, INPUT_VALIDATION, IMPACT_ANALYSIS, DESIGN, IMPLEMENTATION_PLAN, GITHUB_PLANNING,
+       REPO_READY, IMPLEMENTATION, DETERMINISTIC_VALIDATION, IMPLEMENTATION_REVIEW, QUALITY_GATE, COMMIT_PR,
+       PR_CLOSEOUT, FINAL_REPORT, DONE]
+subtasks: [implementation, review, pr]
+required_gates: [secrets, change_scope, token_budget, deterministic_validation, full_regression]
+notes: >-
+  Before COMMIT_PR, record a decision for each of helm_ingress, both_property_sets, bean_clash, swagger,
+  security_advice, scheduler, dockerfiles, ci_urls, api_test_urls, and rollback_charts. Use crewline compatibility,
+  crewline config-merge, and crewline beans on the two old trees and the merged tree.

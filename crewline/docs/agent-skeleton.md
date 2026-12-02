@@ -24,8 +24,9 @@ Rules for writing one:
   to them instead of copying them.
 - The example is a real run (task id, ids, counts). Leave it out rather than invent one; say which pilot it came from.
 
-- An agent with a read-only profile cannot run `crewline`: its Procedure names the command the orchestrator runs for
-  it, and its Done when is that command's result.
+- An agent with a read-only profile creates or updates its own `packets/<STATE>.md` in the task workspace, then
+  submits it with `crewline packet submit` (`CREWLINE_SUBAGENT=1`). The orchestrator prefetches references into
+  `packets/refs/` and does not write the packet.
 
 Every agent is on skeleton 2 (since 0.8.6), and the test fails for a new agent that is not. An agent with no recorded
 run says so in its Example and names the nearest real case, if any; the first real run replaces it.

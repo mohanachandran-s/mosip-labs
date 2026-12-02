@@ -13,10 +13,12 @@ the expected-diff format: {rule_id, target: <path>[::<method>], approver, reason
 """
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
 
 from .expected_diff import load_approvals
-from .gitio import changed_files, show, top
+from .gitio import changed_files, rename_sources, show, top
 from .result import BLOCK, WARN, Result
 
 TEST_FILE = re.compile(
@@ -54,15 +56,27 @@ def _strip_comments(src: str) -> str:
     return re.sub(r"//[^\n]*|/\*.*?\*/", "", src, flags=re.S)
 
 
-def run(repo: str, base: str, approvals_file: str | None = None, strict: bool = False) -> Result:
+def run(repo: str, base: str, approvals_file: str | None = None, strict: bool = False,
+        manifest_path: str | None = None) -> Result:
     res = Result("test-integrity", inputs={"repo": repo, "base": base, "strict": strict})
+    if manifest_path and not strict:
+        try:
+            task_type = json.loads(Path(manifest_path).read_text(encoding="utf-8")).get("task_type")
+        except (OSError, ValueError):
+            task_type = None
+        if task_type == "refactor":
+            res.add("TIN-008", WARN, "the gate runs strict for a refactor; rerun with --strict")
     try:
         root = top(repo)
         changed = {p: k for p, k in changed_files(repo, base).items() if TEST_FILE.search(p)}
+        renames = rename_sources(repo, base)
     except RuntimeError as e:
         return Result.not_run("test-integrity", str(e))
+    kept = {src for dest, src in renames.items() if TEST_FILE.search(dest)}
     for path, kind in sorted(changed.items()):
-        old = show(root, base, path)
+        if kind == "D" and path in kept:
+            continue                                   # the rename target stays a test and carries the comparison
+        old = show(root, base, renames.get(path, path))
         if old is None:
             continue                                   # a new test file can only add coverage
         if kind == "D" or not (root / path).exists():
@@ -91,7 +105,12 @@ def run(repo: str, base: str, approvals_file: str | None = None, strict: bool = 
         if strict and o != n:
             res.add("TIN-005", BLOCK, "existing test changed (strict mode: behaviour-preserving task)", path=path, evidence=path)
 
-    for appr in load_approvals(approvals_file):
+    try:
+        approvals = load_approvals(approvals_file)
+    except (OSError, ValueError) as e:
+        res.add("TIN-007", BLOCK, str(e), path=approvals_file or "")
+        return res.finish()
+    for appr in approvals:
         if str(appr.get("status", "")).upper().startswith(("SUPERSEDED", "REVOKED")):
             continue
         for f in res.findings:

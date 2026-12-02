@@ -83,6 +83,7 @@ def test_waive_without_code_change_is_recorded_as_no_code_change(tmp_path):
     assert res.status == "PASS" and res.inputs["kind"] == "no_code_change"
     exc = load(m)["exceptions"][0]
     assert exc["gate"] == "full_regression" and exc["kind"] == "no_code_change" and exc["no_follow_up"]
+    assert next(g for g in load(m)["gates"] if g["gate"] == "full_regression")["status"] == "WAIVED"
     assert manifest.schema_errors(load(m)) == []
     d = load(m)
     d["gates"] = [{"gate": g, "status": "PASS"} for g in ("quality_gate", "secrets")]
@@ -123,7 +124,7 @@ def test_moving_into_repair_consumes_the_fix_approval(tmp_path, monkeypatch):
     m = write(tmp_path, doc(gates=[{"gate": "full_regression", "status": "FAIL"}]))
     regression_decision.run(m, "fix", "mohan", "fix")
     monkeypatch.setattr(manifest, "transition", lambda *_: Result("manifest-transition").finish())
-    assert manifest.apply(m, "IMPLEMENTATION").status == "PASS"
+    assert manifest.apply(m, "IMPLEMENTATION", "fix the regression breaks").status == "PASS"
     assert load(m)["approvals"][0]["consumed_by"].startswith("QUALITY_GATE->IMPLEMENTATION@")
 
 

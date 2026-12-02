@@ -36,6 +36,17 @@ def _permission(res, *, ask_on_fail: bool = False) -> dict:
 
 
 def to_claude(cursor_out: dict, event: str) -> dict:
+    if event in ("PostToolUse", "postToolUse"):
+        text = cursor_out.get("additional_context") or cursor_out.get("agent_message") or cursor_out.get("user_message") or ""
+        if cursor_out.get("permission", "allow") == "allow" and not text:
+            return {}
+        reason = text if text.startswith("The command already finished.") else f"The command already finished. {text}".strip()
+        return {"decision": "block", "reason": reason}
+    if event in ("SubagentStop", "subagentStop"):
+        if cursor_out.get("permission", "allow") == "allow":
+            return {}
+        return {"decision": "block",
+                "reason": cursor_out.get("agent_message") or cursor_out.get("user_message") or ""}
     if "additional_context" in cursor_out:
         return {"hookSpecificOutput": {
             "hookEventName": event or "SessionStart",
@@ -95,6 +106,9 @@ def handle_plugin(mode: str, payload: dict) -> dict:
             manifest, why = workspace.active_manifest(cwd=cwd)
             if manifest:
                 text += f" Active task: {manifest} (chosen by {why}; switch with `crewline task activate --id <id>`)."
+                brief = session.task_brief(manifest)
+                if brief:
+                    text += " " + brief
                 try:
                     started = json.loads(manifest.read_text(encoding="utf-8")).get("crewline_version")
                 except (OSError, ValueError):
@@ -102,6 +116,8 @@ def handle_plugin(mode: str, payload: dict) -> dict:
                 if started and started != now:
                     text += (f" That task started on Crewline {started}: read CHANGELOG.md ({started} -> {now}) "
                              "and tell the user if a change affects it.")
+            else:
+                text += " Crewline enabled but not loaded in this session: no active task."
         return {"additional_context": text.strip()}
     if not active:
         return {"permission": "allow"}
@@ -115,6 +131,39 @@ def handle(mode: str, payload: dict, cwd: str | None = None) -> dict:
         if manifest:
             extra += f" Active task: {manifest}."
         return {"additional_context": extra}
+    if mode == "ask":
+        if manifest:
+            from . import usage
+            usage.mark(manifest, "wait: AskUserQuestion")
+        return {"permission": "allow"}
+    if mode == "usage":
+        if not manifest:
+            return {"permission": "allow"}
+        from . import usage
+        tool = str(payload.get("tool_name") or "")
+        if tool == "Task":
+            tool = "Agent"
+        event = str(payload.get("hook_event_name") or "")
+        return _permission(usage.hook_check(manifest, tool, event))
+    if mode == "post":
+        if not manifest:
+            return {"permission": "allow"}
+        from .guard import post_shell
+        res = post_shell(manifest, _cwd_from(payload))
+        blocking = [f for f in res.findings if f.severity == BLOCK and not f.approved_by]
+        if not blocking and res.status != "NOT_RUN":
+            return {"permission": "allow"}
+        msg = "Crewline guard: " + "; ".join(f"{f.rule_id}: {f.message}" for f in blocking)
+        return {"additional_context": msg, "user_message": msg}
+    if mode == "precompact":
+        if manifest:
+            from . import handover
+            handover.run(manifest)
+            brief = session.task_brief(Path(manifest))
+        else:
+            brief = ""
+        msg = ("Crewline resume written before compact. " + brief).strip()
+        return {"user_message": msg, "additional_context": msg}
     if mode == "shell":
         return _permission(check_shell(_command_from(payload), manifest))
     if mode == "write":
@@ -166,13 +215,23 @@ def detect_protocol(payload: dict, flag_claude: bool, flag_cursor: bool = False)
 
 def detect_mode(payload: dict) -> str:
     event = str(payload.get("hook_event_name") or "")
-    if event == "SessionStart" or event == "sessionStart":
+    if event in ("SessionStart", "sessionStart"):
         return "session"
+    if event in ("PreCompact", "preCompact"):
+        return "precompact"
+    if event in ("SubagentStop", "subagentStop"):
+        return "usage"
     tool = str(payload.get("tool_name") or "")
+    if event in ("PostToolUse", "postToolUse") and tool in ("Bash", "PowerShell", "Shell"):
+        return "post"
+    if tool in ("Agent", "SendMessage", "Task"):
+        return "usage"
     if tool in ("Write", "Edit", "StrReplace"):
         return "write"
     if tool == "Read":
         return "read"
+    if tool == "AskUserQuestion":
+        return "ask"
     if tool == "Bash" or _command_from(payload):
         return "shell"
     if payload.get("tool_input") or payload.get("path"):

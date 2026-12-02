@@ -26,7 +26,8 @@
   MAN-019  reaching FINAL_REPORT with a waived finding (known limitation, gate exception) that has no follow-up link or
            accepted reason; a test suite no CI workflow runs (ci-coverage CIC-001) is refused on the same move
   MAN-020  at COMMIT_PR a bound deterministic gate is PASS but inputs_hash does not match the fields it reads now,
-           or checked_at_commit is not the branch head; a tree-reading gate (build, unit_tests, diff_coverage,
+           or checked_at_commit is not the branch head; the staged change differs from the task worktree (MAN-022);
+           a tree-reading gate (build, unit_tests, diff_coverage,
            deterministic_validation, coding_standards, robustness, requirement_fit, test_integrity,
            migration_pairing, dependency_security, secrets, change_scope) is PASS but was not checked at that head
   TRN-001  transition is not an edge of the (template-projected) state machine
@@ -125,6 +126,16 @@ class Ctx:
         i = self.idx(s)
         return self.order[i + 1] if 0 <= i < len(self.order) - 1 else None
 
+    def default_next(self, src: str) -> str | None:
+        """The happy-path move. FAILURE_TRIAGE is a side move and needs --note."""
+        legal = self.next_states(src)
+        if src in self.path:
+            for n in self.path[self.path.index(src) + 1:]:
+                if n in legal and n != "FAILURE_TRIAGE":
+                    return n
+        rest = [n for n in legal if n != "FAILURE_TRIAGE"]
+        return rest[0] if rest else (legal[0] if legal else None)
+
     def next_states(self, src: str) -> list[str]:
         """Template projection: edges into skipped states collapse forward; skipped loop-backs are dropped."""
         out = []
@@ -155,13 +166,14 @@ class Ctx:
             return ok, f"approval '{guard['approval']}' recorded with {', '.join(APPROVAL_FIELDS)}"
         gate = guard.get("gate") or (guard["path"].split(".", 1)[1] if guard.get("path", "").startswith("reviews.") else "")
         owner = self.gate_state.get(gate)
-        if owner and owner not in self.path:
-            return True, ""                  # the gate's (or review's) state is not on this task type's path: not applicable
+        if owner and owner not in self.path and gate not in (self.tpl.get("required_gates") or []):
+            return True, ""                  # off this path, unless the template still requires the gate
         if gate in self.tpl.get("not_applicable_gates", {}) and gate not in self.tpl.get("required_gates", []) \
                 and gate not in NEVER_WAIVABLE:
             return True, ""                  # the template states why this type has nothing for the gate to measure
         if "gate" in guard and gate in GUARD_WAIVABLE and any(
-                e.get("gate") == gate and not e.get("test_ids") and all(e.get(k) for k in APPROVAL_FIELDS)
+                e.get("gate") == gate and not e.get("test_ids") and not e.get("removed_at")
+                and all(e.get(k) for k in APPROVAL_FIELDS)
                 for e in self.doc.get("exceptions") or []):
             return True, ""                  # an attributed waiver of the whole gate (regression-decision --waive)
         actual = _gate(doc, guard["gate"]) if "gate" in guard else _get(doc, guard["path"])
@@ -203,6 +215,13 @@ def schema_errors(doc) -> list[str] | None:
         subs = sorted({f"{_json_path(e.absolute_path)}: {e.message}" for e in err.context or []})
         out.append(f"{_json_path(err.absolute_path)}: {msg}" + (f" ({'; '.join(subs[:4])})" if subs else ""))
     return sorted(out)
+
+
+def gate_digest(entry: dict) -> str:
+    """Hash of the fields a command records. A later edit of the status no longer matches."""
+    import hashlib
+    body = {k: entry.get(k) for k in ("gate", "status", "rationale", "recorded_by", "checked_at_commit", "inputs_hash")}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
 
 
 def check(manifest_path: str) -> Result:
@@ -247,9 +266,17 @@ def _semantic(doc: dict, res: Result) -> None:
         n = sum(1 for h in hist if h.get("track", "sdet") == track)
         if rep.get(key, 0) != n:
             res.add("MAN-003", BLOCK, f"repair.{key}={rep.get(key, 0)} but {n} {track} attempt(s) recorded")
+    for gate in doc.get("gates") or []:
+        if not isinstance(gate, dict):
+            continue
+        recorded = gate.get("entry_hash")
+        if gate.get("recorded_by") == "command" or recorded:
+            if recorded != gate_digest(gate):
+                res.add("MAN-021", BLOCK, f"gate {gate.get('gate')} was edited after it was recorded",
+                        remediation="re-run the command that records it; do not edit the gate JSON")
     if doc.get("outcome") == "SUCCESS":
         for g in doc.get("gates", []):
-            if g.get("required", True) and g.get("status") not in ("PASS", "NOT_APPLICABLE"):
+            if g.get("required", True) and g.get("status") not in ("PASS", "NOT_APPLICABLE", "WAIVED"):
                 res.add("MAN-004", BLOCK, f"outcome SUCCESS but gate {g.get('gate')} is {g.get('status')}")
         _required_gates(ctx, res)
     agents = agent_names()
@@ -323,6 +350,9 @@ def _subtask_guard(ctx: Ctx, src: str | None, to_state: str, res: Result) -> Non
     subs = t.get("subtasks") or []
     if "GITHUB_PLANNING" in ctx.path and ctx.idx(to_state) > ctx.idx("GITHUB_PLANNING") and not t.get("subtasks_waived"):
         missing = [k for k in subtask_kinds(ctx) if not any(s.get("kind") == k and s.get("key") for s in subs)]
+        if str(t.get("issue_type") or "").lower() in ("sub-task", "subtask") and not t.get("parent"):
+            res.add("MAN-018", BLOCK, f"tracker.key {t.get('key') or '?'} is a Jira Sub-task and cannot own subtasks",
+                    remediation="set tracker.parent to the parent issue, or `crewline tracker waive --subtasks`")
         if missing:
             res.add("MAN-018", BLOCK, f"no subtask under {t.get('key') or 'the ticket'} for: {', '.join(missing)} "
                                       f"({to_state} from {src})",
@@ -362,15 +392,35 @@ def pr_body_problem(doc: dict, body: str | None) -> str:
         return "" if t.get("waived") else "no tracker.key yet (INPUT_VALIDATION)"
     if body is None:
         return f"no PR body: pass --body / --body-file that links {t['key']} (templates/pr-template.md)"
-    if (t.get("url") and t["url"] in body) or key_pattern(t["key"]).search(body):
-        return ""
-    return f"PR body does not link the ticket: add `Closes {t.get('url') or t['key']}` (or Refs)"
+    if not ((t.get("url") and t["url"] in body) or key_pattern(t["key"]).search(body)):
+        return f"PR body does not link the ticket: add `Closes {t.get('url') or t['key']}` (or Refs)"
+    waived = _waived_suite_gates(doc)
+    missing = [g for g in waived if g not in body]
+    if missing:
+        return f"PR body must disclose waived {', '.join(missing)} (S33)"
+    return ""
+
+
+def _waived_suite_gates(doc: dict) -> list[str]:
+    names = []
+    for rec in (doc.get("exceptions") or []) + [a for a in doc.get("approvals") or [] if a.get("action") == "gate_exception"]:
+        if rec.get("removed_at"):
+            continue
+        gate = rec.get("gate")
+        if gate in ("system_tests", "full_regression") and gate not in names:
+            names.append(gate)
+    for g in doc.get("gates") or []:
+        if g.get("status") == "WAIVED" and g.get("gate") in ("system_tests", "full_regression") and g["gate"] not in names:
+            names.append(g["gate"])
+    return names
 
 
 def waivers_without_follow_up(doc: dict) -> list[str]:
     """token_budget is a decision to keep spending, not a finding that ships: nothing to follow up."""
     out = [k.get("id", "?") for k in doc.get("known_limitations") or [] if not (k.get("follow_up") or k.get("no_follow_up"))]
     for rec in (doc.get("exceptions") or []) + [a for a in doc.get("approvals", []) if a.get("action") == "gate_exception"]:
+        if rec.get("removed_at"):
+            continue
         if rec.get("gate") != "token_budget" and not (rec.get("follow_up") or rec.get("no_follow_up")):
             out.append(f"exception on {rec.get('gate') or rec.get('action', '?')}")
     return out
@@ -444,8 +494,18 @@ def next_report(manifest_path: str) -> Result:
         verdict = "READY" if not fresh else "not ready"
         if not fresh:
             ready.append(to)
-        res.add("NXT-001", INFO, f"{src} -> {to}: {verdict}" + "".join(f"\n      {x}" for x in lines))
-    res.add("NXT-004", INFO, "always legal: WAITING_FOR_USER (needs resume_state), S_ESCALATE; ready now: " + (", ".join(ready) or "none"))
+        default = ctx.default_next(src or "")
+        mark = " default" if to == default else ""
+        res.add("NXT-001", INFO, f"{src} -> {to}: {verdict}{mark}" + "".join(f"\n      {x}" for x in lines))
+    default = ctx.default_next(src or "")
+    if default and default in ready:
+        ready.remove(default)
+        ready.insert(0, default)
+    debt = [g.get("gate") for g in doc.get("gates") or [] if g.get("status") not in ("PASS", "NOT_APPLICABLE", "WAIVED")]
+    if debt:
+        res.add("NXT-005", INFO, "gate debt: " + ", ".join(debt[:12]))
+    res.add("NXT-004", INFO, "always legal: WAITING_FOR_USER (needs resume_state), S_ESCALATE; default next: "
+            f"{default or 'none'}; ready now: " + (", ".join(ready) or "none"))
     res.inputs["ready"] = ready
     return res.finish()
 
@@ -463,19 +523,64 @@ def _tracker_guard(ctx: Ctx, src: str | None, to_state: str, res: Result) -> Non
                             "create_tracker_item; or record the user's waiver with a reason (tracker.waived)")
 
 
+def _over_budget(manifest_path: str, doc: dict, res: Result) -> None:
+    """A recorded usage report that is over per_task blocks the next real transition until the user decides."""
+    path = Path(manifest_path).parent / "usage.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    budget, overall = data.get("budget"), data.get("overall")
+    if not isinstance(budget, dict) or not isinstance(overall, dict):
+        return
+    cap, spent = budget.get("per_task"), overall.get("budgeted", 0)
+    if isinstance(cap, bool) or not isinstance(cap, int) or isinstance(spent, bool) or not isinstance(spent, (int, float)) or spent <= cap:
+        return
+    waived = any(e.get("gate") == "token_budget" and not e.get("removed_at") and not e.get("test_ids")
+                 for e in doc.get("exceptions") or [])
+    if waived:
+        return
+    res.add("USE-003", BLOCK, f"recorded budget {spent:,} weighted exceeds {cap:,}; the next transition waits for the user",
+            remediation="crewline usage, then an exception for token_budget or a smaller task")
+
+
 def _version_drift(doc: dict, res: Result) -> None:
     from . import version
     started, now = doc.get("crewline_version"), version.current()
     res.inputs["crewline_version"] = now
-    if started and now and started != now:
+    if started and now and started != now and doc.get("version_ack") != now:
         res.add("MAN-016", WARN, f"task started on Crewline {started}, running {now}: read CHANGELOG.md for "
                                  f"{started} -> {now} before the next transition; rules may have changed",
                 remediation="continue under the new rules, or tell the user if a change affects this task")
 
 
+def standing_gates(doc: dict) -> set[str]:
+    """Gates a standing approval still covers: this task, and not past expires."""
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+    names: set[str] = set()
+    for rec in doc.get("approvals") or []:
+        if rec.get("action") != "standing":
+            continue
+        if rec.get("task_id") and rec.get("task_id") != doc.get("task_id"):
+            continue
+        exp = rec.get("expires") or ""
+        try:
+            when = datetime.fromisoformat(str(exp).replace("Z", "+00:00"))
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+        except (ValueError, TypeError):
+            continue
+        if when < now:
+            continue
+        names.update(rec.get("gates") or [])
+    return names
+
+
 def _required_gates(ctx: Ctx, res: Result, rule: str = "MAN-012") -> None:
     excepted = {e.get("gate") for e in ctx.doc.get("exceptions", [])
-                if all(e.get(k) for k in APPROVAL_FIELDS) and not e.get("test_ids")}      # a per-test deferral is not the gate
+                if all(e.get(k) for k in APPROVAL_FIELDS) and not e.get("test_ids") and not e.get("removed_at")}
+    excepted |= standing_gates(ctx.doc)
     strict = set(ctx.tpl.get("no_silent_na", []))
     for name in ctx.tpl.get("required_gates", []):
         status = _gate(ctx.doc, name)
@@ -485,10 +590,42 @@ def _required_gates(ctx: Ctx, res: Result, rule: str = "MAN-012") -> None:
             continue
         if status in ("PASS", "NOT_APPLICABLE") or (status == "NOT_APPLICABLE" and name in excepted):
             continue
-        if name in excepted and name not in NEVER_WAIVABLE and status is not None:
+        if name in excepted and name not in NEVER_WAIVABLE:
             continue
         res.add(rule, BLOCK, f"required gate {name} is {status or 'not recorded'} "
                              f"({ctx.doc.get('task_type') or DEFAULT_TYPE} template)")
+
+
+def _patch(repo: str, base: str, cached: bool) -> str:
+    from .gitio import git
+    args = ["diff", "--cached", base] if cached else ["diff", base]
+    return git(repo, *args)
+
+
+def _worktree_agrees(doc: dict, res: Result) -> None:
+    """The checkout that will be committed and the task worktree must hold the same change against the base."""
+    trees = [w for w in ((doc.get("workspace") or {}).get("worktrees") or [])
+             if w.get("purpose") == "task" and not w.get("removed_at") and w.get("path")]
+    if not trees:
+        return
+    for entry in (doc.get("scope") or {}).get("repositories") or []:
+        path = entry.get("path") or ""
+        base = (doc.get("scope") or {}).get("base_commit") or entry.get("baseline_commit") or entry.get("base_commit") or ""
+        if not path or not base or not Path(path).is_dir():
+            continue
+        tree = next((w["path"] for w in trees if w.get("branch") and w.get("branch") == entry.get("branch")), "")
+        if not tree and len(trees) == 1:
+            tree = trees[0]["path"]
+        if not tree or not Path(tree).is_dir() or Path(path).resolve() == Path(tree).resolve():
+            continue
+        try:
+            staged, held = _patch(path, base, True), _patch(tree, base, False)
+        except (RuntimeError, OSError) as e:
+            res.add("MAN-022", BLOCK, f"{entry.get('name') or path}: cannot compare the commit checkout with the task worktree: {e}")
+            continue
+        if staged != held:
+            res.add("MAN-022", BLOCK, f"{entry.get('name') or path}: the staged change differs from the task worktree {tree}",
+                    remediation="commit from the task worktree, or copy its change into the checkout before staging")
 
 
 def _defects(doc: dict, res: Result) -> None:
@@ -578,9 +715,39 @@ def _own_gates_on_exit(ctx: Ctx, src: str, to_state: str, guards: list[dict], re
                 res.add("TRN-004", BLOCK, f"leaving {src}: {why} ({later} needs it; {src} owns the gate)")
 
 
+def manifest_digest(path: Path) -> str:
+    import hashlib
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def stamp_manifest(path: str) -> None:
+    p = Path(path)
+    try:
+        p.with_name(p.name + ".sha256").write_text(manifest_digest(p) + "\n", encoding="utf-8")
+    except OSError:
+        return
+
+
+def manifest_tampered(path: str) -> str:
+    p = Path(path)
+    side = p.with_name(p.name + ".sha256")
+    if not p.is_file() or not side.is_file():
+        return ""
+    try:
+        got = side.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    if got != manifest_digest(p):
+        return "task manifest checksum does not match (edited outside crewline)"
+    return ""
+
+
 def transition(manifest_path: str, to_state: str) -> Result:
     res = check(manifest_path)
     res.validator = "manifest-transition"
+    tampered = manifest_tampered(manifest_path)
+    if tampered:
+        res.add("MAN-023", BLOCK, tampered, remediation="edit the task through crewline commands so the checksum is rewritten")
     if res.status == "NOT_RUN" or res.inputs.get("schema_invalid"):
         return res                       # the guards below assume the schema's types
     doc = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
@@ -592,6 +759,7 @@ def transition(manifest_path: str, to_state: str) -> Result:
         if to_state == "WAITING_FOR_USER" and not doc.get("resume_state"):
             res.add("TRN-002", BLOCK, "WAITING_FOR_USER needs manifest.resume_state")
         return res.finish()
+    _over_budget(manifest_path, doc, res)
     if src in ("WAITING_FOR_USER", "S_ESCALATE"):
         if to_state != doc.get("resume_state"):
             res.add("TRN-001", BLOCK, f"{src} may only resume to {doc.get('resume_state')}")
@@ -638,14 +806,232 @@ def transition(manifest_path: str, to_state: str) -> Result:
         _required_gates(ctx, res)
         from . import freshness
         freshness.enforce(doc, res)
+        _worktree_agrees(doc, res)
         _defects(doc, res)
+        _release_snapshots(doc, res)
+        _refactor_smoke(manifest_path, doc, res)
+        _review_moved(doc, res)
+        _security_reopen(doc, res)
+        _fix_proof(manifest_path, doc, res)
+        _approval_targets(doc, res)
+        _http_contract(manifest_path, doc, res)
+        _consolidation(doc, res)
+        _helm_rendered(manifest_path, doc, res)
+        _practice(doc, res)
+    if src == "INTAKE":
+        from .capabilities import coverage_gap
+        gap = coverage_gap(manifest_path, doc)
+        if gap:
+            res.add("COV-010", BLOCK, gap, remediation="record the coverage numbers on the base before design")
     from . import packets
     packets.enforce(manifest_path, to_state, doc, res)
     return res.finish()
 
 
+def _release_snapshots(doc: dict, res: Result) -> None:
+    """SNAPSHOT coordinates on a release-bound branch are not a reproducible build."""
+    import subprocess
+    bound = re.compile(r"(?i)(^|/)(releases?(?:[/_-][^/]*)?|master|main)(/|$)")
+    for entry in (doc.get("scope") or {}).get("repositories") or []:
+        path = entry.get("path") or ""
+        base = str(entry.get("base_branch") or "")
+        if not path or not Path(path).is_dir():
+            continue
+        try:
+            branch = subprocess.run(["git", "-C", path, "rev-parse", "--abbrev-ref", "HEAD"],
+                                    capture_output=True, text=True, encoding="utf-8", timeout=15).stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            branch = ""
+        if not (bound.search(branch) or bound.search(base)):
+            continue
+        hits = []
+        for pom in Path(path).rglob("pom.xml"):
+            if "target" in pom.parts:
+                continue
+            try:
+                text = pom.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if "-SNAPSHOT" in text:
+                seen = datetime.fromtimestamp(pom.stat().st_mtime, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                hits.append(f"{pom.relative_to(path).as_posix()}@{seen}")
+        if hits:
+            res.add("DEPSEC-003", BLOCK, f"SNAPSHOT on release-bound {branch or base}: {', '.join(hits[:5])}",
+                    remediation="pin a release version, or record the resolved snapshot timestamp on the dependency-security run")
+
+
+def _review_moved(doc: dict, res: Result) -> None:
+    reviews = doc.get("reviews") or {}
+    recorded = (reviews.get("reviewed_at_commit") or {}).get("implementation_review")
+    recorded_digest = (reviews.get("reviewed_at_digest") or {}).get("implementation_review")
+    repos = (doc.get("scope") or {}).get("repositories") or []
+    path = repos[0].get("path") if repos else ""
+    if not path or not (recorded or recorded_digest):
+        return
+    try:
+        from .gitio import head, worktree_digest
+        now = head(path) if recorded else ""
+        digest = worktree_digest(path) if recorded_digest else ""
+    except (RuntimeError, OSError):
+        return
+    if (recorded and now and now != recorded) or (recorded_digest and digest != recorded_digest):
+        res.add("MAN-025", BLOCK, "the checkout moved after implementation_review; record the review again",
+                remediation="crewline review record --review implementation_review")
+
+
+def _security_reopen(doc: dict, res: Result) -> None:
+    """Unresolved security findings reopen the review. A PASS clears them once every such row is fixed or accepted."""
+    findings = (doc.get("reviews") or {}).get("findings") or {}
+    open_security = False
+    for rows in findings.values() if isinstance(findings, dict) else []:
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            tagged = str(row.get("severity") or "").lower() == "security" or str(row.get("category") or "").lower() == "security"
+            if tagged and str(row.get("status") or "open").lower() not in ("fixed", "accepted"):
+                open_security = True
+    sec = str((doc.get("reviews") or {}).get("security_review") or "NOT_STARTED")
+    if open_security and sec in ("NOT_STARTED", "NOT_APPLICABLE", "PASS"):
+        res.add("MAN-027", BLOCK, "an unresolved security finding reopens security_review",
+                remediation="mark the finding fixed or accepted, then record security_review PASS")
+
+
+def _approval_targets(doc: dict, res: Result) -> None:
+    covered: set[str] = set()
+    limited = False
+    for rec in (doc.get("approvals") or []) + (doc.get("exceptions") or []):
+        if rec.get("targets"):
+            limited = True
+            covered.update(rec["targets"])
+    if not limited:
+        return
+    extra = []
+    for rows in ((doc.get("reviews") or {}).get("findings") or {}).values():
+        if isinstance(rows, list):
+            extra.extend(str(row.get("id")) for row in rows if isinstance(row, dict) and row.get("id") and str(row.get("id")) not in covered)
+    if extra:
+        res.add("APR-002", BLOCK, "a finding appeared after the approval: " + ", ".join(extra),
+                remediation="ask the user again; a new finding needs a new approval")
+
+
+def _practice(doc: dict, res: Result) -> None:
+    from .practice import run
+    decisions = [str(row.get("key")) for row in doc.get("decisions") or [] if isinstance(row, dict)]
+    for entry in (doc.get("scope") or {}).get("repositories") or []:
+        path = entry.get("path") or ""
+        if not path or not Path(path).is_dir():
+            continue
+        probe = run(path, decisions)
+        for finding in probe.findings:
+            if finding.severity == BLOCK:
+                res.findings.append(finding)
+
+
+def _consolidation(doc: dict, res: Result) -> None:
+    from .capabilities import missing_decisions
+    missing = missing_decisions(doc)
+    if missing:
+        res.add("CON-001", BLOCK, "service-consolidation needs a decision for: " + ", ".join(missing),
+                remediation="crewline decision add --key <item> --value <what was decided>")
+
+
+def _helm_rendered(manifest_path: str, doc: dict, res: Result) -> None:
+    from .capabilities import helm_gap
+    evidence = str(Path(manifest_path).parent / "evidence")
+    for entry in (doc.get("scope") or {}).get("repositories") or []:
+        path = entry.get("path") or ""
+        if path and Path(path).is_dir():
+            gap = helm_gap(path, evidence)
+            if gap:
+                res.add("HELM-001", BLOCK, gap)
+
+
+def _http_contract(manifest_path: str, doc: dict, res: Result) -> None:
+    from . import http_contract
+    evidence = str(Path(manifest_path).parent / "evidence")
+    for entry in (doc.get("scope") or {}).get("repositories") or []:
+        path = entry.get("path") or ""
+        if not path or not Path(path).is_dir():
+            continue
+        probe = http_contract.run(path, evidence=evidence)
+        for finding in probe.findings:
+            if finding.severity == BLOCK:
+                res.findings.append(finding)
+
+
+def _fix_proof(manifest_path: str, doc: dict, res: Result) -> None:
+    findings = (doc.get("reviews") or {}).get("findings") or {}
+    rows = []
+    if isinstance(findings, dict):
+        for value in findings.values():
+            if isinstance(value, list):
+                rows.extend(row for row in value if isinstance(row, dict))
+    if not rows:
+        return
+    proof = Path(manifest_path).parent / "evidence" / "fix-proof.json"
+    try:
+        data = json.loads(proof.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        res.add("FIX-001", BLOCK, "a review finding needs evidence/fix-proof.json: red on the pre-fix tree, green after",
+                remediation="record before_exit_code (non-zero) and after_exit_code 0")
+        return
+    before, after = data.get("before_exit_code"), data.get("after_exit_code")
+    if before in (0, "0", None) or after not in (0, "0"):
+        res.add("FIX-001", BLOCK, "fix-proof.json must show a failing before_exit_code and after_exit_code 0")
+
+
+def _refactor_smoke(manifest_path: str, doc: dict, res: Result) -> None:
+    """A refactor that waives the suite and touches security or exception handling still needs a role-negative smoke."""
+    if doc.get("task_type") != "refactor" or not _waived_suite_gates(doc):
+        return
+    touched = False
+    for entry in (doc.get("scope") or {}).get("repositories") or []:
+        path = entry.get("path") or ""
+        base = (doc.get("scope") or {}).get("base_commit") or entry.get("baseline_commit") or entry.get("base_commit") or ""
+        if not path or not base or not Path(path).is_dir():
+            continue
+        try:
+            from .gitio import changed_files
+            names = changed_files(path, base)
+        except (RuntimeError, OSError):
+            continue
+        if any(re.search(r"(?i)(security|exception|auth)", p) for p in names):
+            touched = True
+    if not touched:
+        return
+    folder = Path(manifest_path).parent / "evidence"
+    proved = False
+    if folder.is_dir():
+        for path in list(folder.glob("smoke*.json")) + list(folder.glob("system-tests*.json")):
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if "401" in text or "403" in text:
+                proved = True
+    if not proved:
+        res.add("MAN-024", BLOCK, "refactor touches security or exception handling and waives system_tests or full_regression: "
+                "record a real-stack smoke that asserts 401/403",
+                remediation="crewline run --kind system --out <task>/evidence/smoke.json -- <suite with a role-negative case>")
+
+
 def apply(manifest_path: str, to_state: str, note: str = "") -> Result:
     """Check the transition and, only if it passes, record it. The single way state moves."""
+    try:
+        pre = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pre = {}
+    src = pre.get("current_state")
+    if src:
+        ctx = Ctx(pre)
+        default = ctx.default_next(src)
+        if default and to_state != default and to_state in ctx.next_states(src) and not note.strip():
+            res = Result("manifest-transition", inputs={"from": src, "to": to_state})
+            res.add("TRN-007", BLOCK, f"{src} -> {to_state} is not the default next ({default}); pass --note with why",
+                    remediation="crewline manifest <m> --to <state> --apply --note <reason>")
+            return res.finish()
     res = transition(manifest_path, to_state)
     if res.status != "PASS":
         return res
@@ -682,5 +1068,11 @@ def apply(manifest_path: str, to_state: str, note: str = "") -> Result:
             res.summary += f"; cleared repair.classification {stale}"
     doc["current_state"] = to_state
     p.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    stamp_manifest(manifest_path)
     res.summary += f"; applied {src} -> {to_state}"
+    from . import usage
+    hint = usage.compact_hint(manifest_path)
+    if hint:
+        res.add("USE-013", WARN, hint)
+        res.summary += "; " + hint
     return res

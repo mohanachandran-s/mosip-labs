@@ -1,6 +1,7 @@
 """Small git helpers shared by the SDLC validators (change-scope, test-integrity, migration, evidence)."""
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import subprocess
 from pathlib import Path
@@ -56,11 +57,53 @@ def head(repo: str | Path) -> str:
     return git(repo, "rev-parse", "HEAD").strip()
 
 
+def path_ignored(path: str, patterns: list[str]) -> bool:
+    """True when `path` matches a generated-file glob (`**/git.properties`, `target/**`)."""
+    path = path.replace("\\", "/")
+    name = path.rsplit("/", 1)[-1]
+    for pattern in patterns:
+        pattern = pattern.replace("\\", "/")
+        if pattern.startswith("./"):
+            pattern = pattern[2:]
+        if fnmatch.fnmatchcase(path, pattern) or fnmatch.fnmatchcase(name, pattern):
+            return True
+        if pattern.startswith("**/"):
+            rest = pattern[3:]
+            if fnmatch.fnmatchcase(name, rest) or fnmatch.fnmatchcase(path, rest) or path.endswith("/" + rest):
+                return True
+        if pattern.endswith("/**") and (path == pattern[:-3] or path.startswith(pattern[:-3] + "/")):
+            return True
+    return False
+
+
+def generated_patterns(repo: str | Path) -> list[str]:
+    """Files a build writes. `**/git.properties` is always included; `build.generated` in module.yaml adds more."""
+    patterns = ["**/git.properties"]
+    try:
+        from .workspace import module_config
+        extra = (module_config(repo).get("build") or {}).get("generated") or []
+    except Exception:
+        extra = []
+    if isinstance(extra, str):
+        extra = [extra]
+    patterns.extend(str(item) for item in extra if item)
+    return patterns
+
+
 def worktree_digest(repo: str | Path) -> str:
-    """Hash of the uncommitted state (tracked diff vs HEAD + untracked file contents). Identifies what was tested."""
+    """Hash of the uncommitted state (tracked diff vs HEAD + untracked file contents). Identifies what was tested.
+
+    Generated files (`generated_patterns`) are left out, so a build that writes `git.properties` does not make
+    the evidence look stale.
+    """
     root = top(repo)
-    h = hashlib.sha256(git(root, "diff", "--binary", "HEAD").encode("utf-8", "replace"))
+    skip = generated_patterns(repo)
+    names = [n for n in git(root, "diff", "--name-only", "HEAD").splitlines() if n and not path_ignored(n, skip)]
+    blob = git(root, "diff", "--binary", "HEAD", "--", *names) if names else ""
+    h = hashlib.sha256(blob.encode("utf-8", "replace"))
     for path in sorted(git(root, "ls-files", "--others", "--exclude-standard").splitlines()):
+        if path_ignored(path, skip):
+            continue
         h.update(path.encode())
         try:
             h.update((root / path).read_bytes())

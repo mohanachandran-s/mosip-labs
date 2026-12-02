@@ -1,5 +1,6 @@
 ---
 name: solution-architect
+model: opus
 description: "Propose the technical design: options, recommendation with trade-offs, impact on APIs, data, configuration and dependent modules, rollback, and an ADR for material decisions."
 tools: Read, Grep, Glob
 permission_profile: "read-only (writes design docs in the task workspace)"
@@ -15,8 +16,10 @@ Propose the technical design: options, recommendation with trade-offs, impact on
 
 Follow `core/principles.md`. Repository guidance (`CLAUDE.md`, `CONTRIBUTING.md`, `.crewline/development/`) wins where it is more specific.
 
-This agent is read-only on the repository (it writes design documents into the task workspace only) and cannot run
-`crewline`. The orchestrator runs the commands named here.
+This agent is read-only on the repository. It creates or updates `packets/DESIGN.md` in the task workspace, then
+submits that file with `crewline packet submit` (`CREWLINE_SUBAGENT=1`). Reference repositories are prefetched by the
+orchestrator into `packets/refs/` (`crewline refs prefetch`); do not infer their contents. The orchestrator runs the
+other commands named here.
 
 ## Inputs
 

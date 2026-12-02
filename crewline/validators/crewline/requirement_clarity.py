@@ -35,6 +35,18 @@ RESOURCE_LIMITS = ("input_size", "nesting_depth", "memory", "time", "error_behav
 UNTRUSTED = re.compile(r"\b(pars(e|es|er|ing)|decod(e|es|er|ing)|deseriali[sz]\w*|decompress\w*|untrusted|upload\w*|qr|cbor|zip|xml)\b", re.I)
 
 
+def _refactor_behaviour(doc: dict, res: Result) -> Result:
+    """A refactor keeps the observable behaviour: endpoints, error bodies, auth outcomes, base tests green."""
+    acs = (doc.get("requirements") or {}).get("acceptance_criteria") or []
+    text = " ".join(str(ac.get("text") or "") for ac in acs).lower()
+    missing = [word for word in ("endpoint", "error", "auth") if word not in text]
+    if not acs or missing or not re.search(r"\b(?:green|pass(?:ed|es|ing)?)\b", text):
+        res.add("REQ-007", BLOCK, "refactor needs behaviour-preservation ACs: same endpoints, error bodies, auth outcomes, "
+                "and the base tests stay green",
+                remediation="record those ACs before leaving INPUT_VALIDATION")
+    return res.finish()
+
+
 def run(manifest_path: str) -> Result:
     res = Result("requirement-clarity", inputs={"manifest": manifest_path})
     try:
@@ -42,6 +54,8 @@ def run(manifest_path: str) -> Result:
     except (OSError, ValueError) as e:
         return Result.not_run("requirement-clarity", str(e))
     task_type = doc.get("task_type") or "test-automation"
+    if task_type == "refactor":
+        return _refactor_behaviour(doc, res)
     if task_type not in STORY_TASKS:
         return res.finish()
     req = doc.get("requirements") or {}

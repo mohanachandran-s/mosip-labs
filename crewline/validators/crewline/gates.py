@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -27,7 +26,13 @@ from .freshness import BOUND, branch_head, checkout_heads, digest, tree_name
 from .gitio import changed_files, head
 from .result import BLOCK, INFO, Result
 
+def _token_budget(manifest_path: str) -> Result:
+    from . import usage
+    return usage.report(manifest_path, [])
+
+
 REPO_LESS = {
+    "token_budget": _token_budget,
     "requirement_clarity": requirement_clarity.run,
     "integration_disposition": integration.disposition,
     "dependencies_merged": integration.dependencies,
@@ -47,11 +52,9 @@ RECORDS = {
 }
 RERUN = {"build", "unit_tests", "component_tests", "dependency_security"}
 ON_COMMAND = {
-    "diff_coverage": "crewline diff-coverage --repo <dir> --base <base> --jacoco <report>; it needs the coverage report path",
-    "full_regression": "crewline regression --baseline <base report> --candidate <branch report> --out <task>/evidence/full-regression.json",
-    "token_budget": "crewline usage --manifest <m> --transcript <session.jsonl>",
     "pr_ci": "gh pr checks <n> --repo <upstream_repo>",
 }
+REPORT_NAMES = ("jacoco.xml", "lcov.info", "coverage.xml")
 
 
 class Repo:
@@ -61,7 +64,8 @@ class Repo:
         self.name = entry.get("name", "")
         self.path = entry.get("path") or next((w.get("path") for w in (doc.get("workspace") or {}).get("worktrees") or []
                                                if w.get("purpose") == "task" and not w.get("removed_at")), "")
-        self.base = entry.get("baseline_commit") or entry.get("base_commit") or entry.get("base_ref") or ""
+        self.base = (doc.get("scope") or {}).get("base_commit") or entry.get("baseline_commit") \
+            or entry.get("base_commit") or entry.get("base_ref") or ""
 
 
 def _test_integrity(r: Repo) -> Result:
@@ -77,7 +81,83 @@ def _coding_standards(r: Repo) -> Result:
 
 def _secrets(r: Repo) -> Result:
     files = [f for f, st in changed_files(r.path, r.base).items() if st != "D"]
-    return secrets_scan.run(files, r.path)
+    allow = r.task_dir / "evidence" / "secrets-allow.txt"
+    return secrets_scan.run(files, r.path, allowlist=str(allow) if allow.is_file() else None)
+
+
+def _reports_under(root: Path) -> list[Path]:
+    if not root.exists():
+        return []
+    if root.is_file():
+        return [root] if root.name in REPORT_NAMES else []
+    return [p for name in REPORT_NAMES for p in root.rglob(name)]
+
+
+def _coverage_report(r: Repo) -> str:
+    """JaCoCo, lcov or coverage.xml next to the unit run: its cwd, a copied report, or the evidence folder."""
+    roots: list[Path] = []
+    folder = r.task_dir / "evidence"
+    if folder.is_dir():
+        roots.append(folder)
+        for path in sorted(folder.glob("*.json")):
+            try:
+                rec = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(rec, dict) or not _record_matches("unit_tests", path, rec):
+                continue
+            if rec.get("cwd"):
+                roots.append(Path(rec["cwd"]))
+            for key in ("report",):
+                if rec.get(key):
+                    roots.append(Path(rec[key]))
+            for one in rec.get("reports") or []:
+                roots.append(Path(one))
+    found = [p for root in roots for p in _reports_under(root)]
+    if not found:
+        return ""
+    return str(max(found, key=lambda p: p.stat().st_mtime))
+
+
+def _diff_coverage(r: Repo) -> Result:
+    from . import diff_coverage
+    report = _coverage_report(r)
+    if not report:
+        return Result.not_run("diff-coverage", "no jacoco.xml, lcov.info or coverage.xml beside the unit run "
+                               "(crewline run --kind unit, then jacoco:report or --cov-report)")
+    return diff_coverage.run(r.path, r.base, report)
+
+
+def _regression_pair(r: Repo) -> tuple[str, str] | None:
+    folder = r.task_dir / "evidence"
+    if not folder.is_dir():
+        return None
+    pair = None
+    for path in sorted(folder.glob("full-regression*.json")):
+        try:
+            rec = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        inputs = (rec.get("inputs") or {}) if isinstance(rec, dict) else {}
+        base, cand = inputs.get("baseline") or "", inputs.get("candidate") or ""
+        if base and cand and Path(base).exists() and Path(cand).exists():
+            pair = (str(base), str(cand))
+    return pair
+
+
+def _full_regression(r: Repo) -> Result:
+    from . import regression, regression_decision
+    pair = _regression_pair(r)
+    if not pair:
+        return Result.not_run("full-regression", "no evidence/full-regression*.json naming a baseline and a candidate "
+                               "that still exist (crewline regression --out <task>/evidence/full-regression.json)")
+    return regression.run(pair[0], pair[1], regression_decision.deferred_tests(r.doc) or None)
+
+
+def _open_exception(doc: dict, gate: str) -> bool:
+    return any(e.get("gate") == gate and not e.get("removed_at") and not e.get("test_ids")
+               and e.get("approver") and e.get("reason") and e.get("timestamp")
+               for e in doc.get("exceptions") or [])
 
 
 def _branch_scope(r: Repo) -> Result:
@@ -97,13 +177,37 @@ REPO_RUNNERS = {
     "secrets": _secrets,
     "dco": lambda r: dco.run(r.path, f"{r.base}..HEAD"),
     "branch_scope": _branch_scope,
+    "diff_coverage": lambda r: _diff_coverage(r),
+    "full_regression": lambda r: _full_regression(r),
 }
 PER_REPO = {"dco", "branch_scope"}                # gate names MAN-007 expects per repository: `dco:<name>`
 
 
+KIND_FOR = {
+    "build": "build", "unit_tests": "unit", "component_tests": "component",
+    "dependency_security": "dependency-security", "system_tests": "system",
+}
+
+
+def _record_matches(gate: str, path: Path, rec: dict) -> bool:
+    """A baseline record is not this task's result. `kind` names the gate when the file name does not."""
+    if rec.get("role") == "baseline" or ("-base" in path.stem or "baseline" in path.stem) and rec.get("role") != "candidate":
+        return False
+    return rec.get("kind") == KIND_FOR[gate] or path.match(RECORDS[gate])
+
+
 def _records(gate: str, r: Repo, rerun: bool) -> Result:
     folder = r.task_dir / "evidence"
-    found = sorted(p for p in folder.glob(RECORDS[gate]) if p.is_file())
+    found = []
+    for path in sorted(folder.glob("*.json")):
+        if not path.is_file() or path.name.endswith(".rerun.json"):
+            continue
+        try:
+            rec = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            rec = {}
+        if _record_matches(gate, path, rec if isinstance(rec, dict) else {}):
+            found.append(path)
     if not found:
         return Result.not_run(gate, f"no {folder.name}/{RECORDS[gate]}: record it with crewline run --repo {r.path} --out "
                                     f"<task>/evidence/{RECORDS[gate].replace('*', '')} -- <command>")
@@ -120,11 +224,7 @@ def _records(gate: str, r: Repo, rerun: bool) -> Result:
 
 
 def _rerun(record: Path, r: Repo) -> Result:
-    rec = json.loads(record.read_text(encoding="utf-8"))
-    command = shlex.split(rec.get("command") or "", posix=os.name != "nt")
-    if not command:
-        return Result.not_run("run", f"{record.name} has no command")
-    return evidence.capture(r.path, str(record), command, rec.get("report"), rec.get("cwd"))
+    return evidence.rerun(str(record), r.path)
 
 
 def _deterministic(results: dict[str, Result], r: Repo) -> Result:
@@ -150,7 +250,8 @@ def _select(ctx: manifest.Ctx, state: str | None, every: bool) -> list[str]:
     for name, g in spec.items():
         if name in ctx.tpl.get("not_applicable_gates", {}) and name not in ctx.tpl.get("required_gates", []):
             continue
-        if g.get("state") not in ctx.path or name not in needed:
+        required = set(ctx.tpl.get("required_gates") or [])
+        if name not in needed or (g.get("state") not in ctx.path and name not in required):
             continue
         if every or g.get("state") == state:
             out.append(name)
@@ -188,6 +289,9 @@ def refresh(manifest_path: str, state: str | None = None, every: bool = False, r
     for name in sorted(names, key=lambda n: n == "deterministic_validation"):
         if (recorded.get(name) or {}).get("status") == "NOT_APPLICABLE":
             res.add("GAT-003", INFO, f"{name}: stays NOT_APPLICABLE ({(recorded[name].get('rationale') or 'no rationale')[:80]})")
+            continue
+        if name == "full_regression" and _open_exception(doc, name):
+            res.add("GAT-003", INFO, f"{name}: stays waived (open exception); refresh does not overwrite it")
             continue
         per_repo: list[tuple[Repo | None, Result]] = []
         if name in REPO_LESS:
@@ -270,5 +374,9 @@ def _record(manifest_path: str, fresh: dict) -> None:
                 entry["checked_at_commits"] = {name: sha for name, sha in heads}
         if gate in BOUND:
             entry["inputs_hash"] = digest(doc, gate)
-        entry.update(status=status, rationale=why, evidence_refs=refs, checked_at_commit=commit, checked_at=at)
+        entry.update(status=status, rationale=why, evidence_refs=refs, checked_at_commit=commit, checked_at=at,
+                     recorded_by="command")
+        entry.pop("entry_hash", None)
+        entry["entry_hash"] = manifest.gate_digest(entry)
     p.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    manifest.stamp_manifest(manifest_path)

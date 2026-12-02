@@ -17,11 +17,11 @@ commit/push, so a chat cannot pass for a done SDLC. [Why Crewline on Cursor or C
 
 | | |
 |---|---|
-| Version | `0.8.1` (see `VERSION`) |
+| Version | `0.8.7` (see `VERSION`) |
 | Design | `../AI_Engineering_Agent_Full_SDLC_Implementation_Blueprint_v2.1.html` (authoritative) and `../AI_Engineering_Agent_Full_SDLC_Updated_Plan_v1.3.html` |
 | Lineage | Copied from the SDET Architect Assistant 0.2.0. Its proven workflow is the `test-automation` task type and the `agents/qa/` specialty |
 | Pilots | **PILOT-001** (test automation): [mosip/pre-registration#1088](https://github.com/mosip/pre-registration/pull/1088) · **PILOT-002** (bug fix MOSIP-38854): [mosip/pre-registration#1089](https://github.com/mosip/pre-registration/pull/1089) |
-| Health | 287 validator acceptance tests; evaluation scenarios EV-01..70 (`python -m crewline evals --pack frozen`) |
+| Health | 419 validator acceptance tests under `validators/tests`; evaluation scenarios EV-01..70 (`python -m crewline evals --pack frozen`) |
 
 ### What's new in 0.8.0
 
@@ -63,7 +63,7 @@ flowchart LR
     class S1,S2,S3,S4 safe
 ```
 
-Details per change: [CHANGELOG.md](CHANGELOG.md#080).
+Details per change: [CHANGELOG.md](CHANGELOG.md#080). Since that diagram, the command list in [section 11](#11-validators-crewline) is the source of truth: recording commands so the manifest is not hand-edited, gate freshness (MAN-020), `practice` / `http-contract` / `oracle` / `report` / `show`, consolidation checks (`compatibility`, `config-merge`, `beans`), and `doctor` / `cheatsheet`.
 
 ---
 
@@ -361,11 +361,11 @@ flowchart TB
     subgraph CORE["Crewline core (this repository)"]
         direction LR
         O["Orchestrator<br/>task manifest · state · approvals · retries"]
-        POL["Policy<br/>workflow.yaml + 9 templates<br/>quality gates · permissions · escalation · tools"]
+        POL["Policy<br/>workflow.yaml + 13 templates<br/>quality gates · permissions · escalation · tools"]
         AG["Specialist agents by role<br/>PO · UI/UX · architect · dev · QA/SDET · review<br/>security · devops · SRE · knowledge (25)"]
         KN["Knowledge<br/>frameworks · MOSIP · ADRs<br/>each module's own .crewline/ (by role)"]
     end
-    V["Deterministic layer: crewline<br/>manifest · evidence · scope · test integrity · diff coverage<br/>trace · regression · branch · DCO · secrets · usage"]
+    V["Deterministic layer: crewline<br/>manifest · evidence · scope · trace · regression<br/>practice · http-contract · secrets · usage"]
     EXT["Team tooling<br/>MOSIP repos (worktrees) · Maven · JUnit · JaCoCo · API TestRig · CoverageCli"]
     OUT["Outward actions, each after a human approval<br/>commit · push to fork · PR to upstream · Jira"]
     T["tasks/&lt;id&gt;/<br/>manifest · evidence · usage · reports"]
@@ -485,9 +485,23 @@ Dashed arrows are loop-backs. From any state the orchestrator can also go to:
 
 ## 4. Task types
 
-Each of the 9 task types is a **template**: a projection of the one graph, never a second orchestrator (ADR-0004). `path` lists the
+Each task type is a **template**: a projection of the one graph, never a second orchestrator (ADR-0004). `path` lists the
 states the type walks. An edge into a skipped state collapses forward along the main line; a loop-back into a skipped
 state is dropped. Templates add guards and list `required_gates`.
+
+```mermaid
+flowchart LR
+    classDef full fill:#e3f2fd,stroke:#1565c0,color:#000
+    classDef short fill:#e8f5e9,stroke:#2e7d32,color:#000
+    classDef merge fill:#fff8e1,stroke:#f9a825,color:#000
+    R["Request"] --> SP{"crewline split"}
+    SP --> FULL["Full path<br/>feature · bug-fix · refactor<br/>dependency-upgrade · database-migration<br/>test-automation · release"]
+    SP --> SHORT["Short path<br/>bug-fix-fast · dev-tooling<br/>documentation · incident<br/>module-onboarding"]
+    SP --> MERGE["service-consolidation<br/>one decision per clash"]
+    class FULL full
+    class SHORT short
+    class MERGE merge
+```
 
 | Type | Tier | States | What is special | Required gates |
 |---|---|---:|---|---|
@@ -501,8 +515,11 @@ state is dropped. Templates add guards and list `required_gates`.
 | `test-automation` | L2 | 22 | the PILOT-001 SDET path (matrix rows + TestRig YAML) | testcase, deterministic, test integrity, traceability, system tests, full regression, secrets, change scope |
 | `module-onboarding` | L1 | 7 | Phase 0 for a new module: read-only discovery, evidence-labelled drafts, validator baseline, owner approval `onboarding_review` | onboarding discovery, onboarding baseline, secrets |
 | `documentation` | L2 | 16 | docs-only change in a module repo (e.g. publishing reviewed `.crewline/development/`/`.crewline/qa/`); one independent review; `full_regression` not applicable (template `not_applicable_gates`) | deterministic, secrets, change scope |
+| `dev-tooling` | L1 | 13 | scripts, compose and docs; smoke checks, not the feature acceptance loop | secrets, change scope, token budget |
+| `bug-fix-fast` | L1 | 12 | confirmed root cause: failing test, fix, one review. A wider fix uses `bug-fix` | reproduction, unit, secrets, change scope, token budget |
+| `service-consolidation` | L3 | 15 | two services into one deployable; a decision for each clash (Helm, beans, properties, schedulers, URLs, rollback) before the PR | secrets, change scope, token budget, deterministic |
 
-A request that mixes types takes the stricter template or is split into linked tasks. The risk tier comes from the template
+A request that mixes types takes the stricter template or is split (`crewline split` flags a refactor plus a dependency upgrade). The risk tier comes from the template
 and can only be raised (MAN-013).
 
 ---
@@ -517,6 +534,22 @@ Contracts live in `agents/` (each has inputs, outputs, procedure, must-not rules
 
 Agents are grouped by the role they play in a team (`agents/<role>/`; full map with states in `docs/agents-by-role.md`).
 Folders are for people: the workflow and the installer find agents by `name:`.
+
+```mermaid
+flowchart TB
+    O["orchestrator"] --> PO["product"]
+    O --> UX["ui-ux"]
+    O --> AR["architecture"]
+    O --> DV["development"]
+    O --> QA["qa"]
+    O --> RV["review"]
+    O --> SE["security"]
+    O --> OP["devops · operations"]
+    O --> KN["knowledge"]
+    QA -->|"tests from ACs, before code"| DV
+    RV -->|"new context, source only"| DV
+    SE -->|"security-tagged finding reopens security_review"| RV
+```
 
 | Role (folder) | Agent | States | Produces |
 |---|---|---|---|
@@ -546,8 +579,22 @@ Folders are for people: the workflow and the installer find agents by `name:`.
 
 ## 6. Quality gates
 
-`core/quality-gates.yaml` defines the gates. Each gate's status goes in the manifest as `PASS | FAIL | BLOCKED | NOT_RUN | NOT_APPLICABLE`,
-with rationale, evidence and the commit it was checked at. `enforced_by: deterministic` means a command decides, not an agent.
+`core/quality-gates.yaml` defines the gates. Each gate's status goes in the manifest as `PASS | FAIL | BLOCKED | NOT_RUN | NOT_APPLICABLE | WAIVED`,
+with rationale, evidence and the commit it was checked at. A deterministic PASS also stores `inputs_hash` (and `checked_at_commit` when the checkout is known). `COMMIT_PR` refuses a PASS whose inputs or commit no longer match (MAN-020). `enforced_by: deterministic` means a command decides, not an agent.
+
+```mermaid
+flowchart LR
+    classDef stop fill:#fde2e1,stroke:#c0392b,color:#000
+    IN["Intake"] --> DES["Design gates"]
+    DES --> BLD["Build and unit tests"]
+    BLD --> REV["Two reviews"]
+    REV --> SYS["System tests and regression"]
+    SYS --> FR{"PASS still matches<br/>the inputs and the commit?"}
+    FR -->|yes| PR["COMMIT_PR"]
+    FR -->|stale| RF["crewline gates refresh"]
+    RF --> FR
+    class FR stop
+```
 
 | Stage | Gates |
 |---|---|
@@ -560,8 +607,7 @@ with rationale, evidence and the commit it was checked at. `enforced_by: determi
 | Git / PR | `dco`, `branch_scope`, `pr_ci`, `pr_comments` |
 | Release / ops | `release_readiness`, `post_deployment`, `knowledge_update` |
 
-**Exceptions** need `gate`, `approver`, `reason`, `scope` and `timestamp`. Never waivable: `secrets`, `test_integrity` without
-approval, the repair caps, and production deployment. Two gates have their own command so an exception is never hand-written:
+**Exceptions** need `gate`, `approver`, `reason`, `scope` and `timestamp`. Never waivable: `secrets`, `requirement_clarity`, `requirement_fit`, the repair caps, and production deployment. A standing approval (`--for standing --gates … --expires …`) covers named gates for this task until it expires, and `crewline status` lists it. Two gates have their own command so an exception is never hand-written:
 `full_regression` (`crewline regression-decision`, [7.2](#72-full-regression-run-reuse-waive-fix-or-defer)) and
 `branch_environment` (an attributed exception approves BEV-004; `environment_kind: local-test-rig` for a change confined to
 the test rig).
@@ -751,8 +797,7 @@ and every guard deny names it. Session scratchpads and temp folders are outside 
 **Pausing and resuming:** `crewline resume <id>` in the new session prints everything it needs, and `crewline gates refresh`
 replaces per-task gate scripts. Neither uses the model, which is the main saving on mechanical work. For what remains, the
 specialists running validators and recording evidence can use a cheaper model through the `model:` field of their agent file.
-Today only `testcase-designer` sets `model: sonnet` (it did most of the work in KM-COV-001); the others are not set until an
-evaluation measures them. Token use per state is in `usage.md`, and `core/usage-budget.yaml` warns at `warn_ratio` before a
+`core/models.yaml` names a tier (`top`, `mid`, `small`) per agent and per state. L3 and L4 risk escalate to `top`. The session brief starts with that tier. Token use per state is in `usage.md`, and `core/usage-budget.yaml` warns at `warn_ratio` before a
 state goes over its cap.
 
 **Fork model** (ADR-0003, `crewline branch`):
@@ -799,9 +844,25 @@ No polling: monitoring events wake the session. Every event gets its own usage m
 | L2 Controlled execution | edit the task worktree, run tests, commit/PR behind gates and approvals | features, bug fixes, test automation |
 | L3 Restricted | consequential action with explicit authorization and a checklist | DB migrations, non-production deploys |
 
-- **Approvals** (`core/permissions.yaml`, 23 actions): every outward or irreversible action needs one. That covers base branch, design, scope change, commit, push and PR, bug filing, Jira comments, migration review, deploy and escalation decisions. Each records the approver, reason, scope and timestamp, and is **consumed** by the transition that uses it.
+```mermaid
+sequenceDiagram
+    actor H as Human
+    participant O as Orchestrator
+    participant V as crewline
+    O->>H: tracker preview — parent and sub-tasks
+    H-->>O: the answer, saved as a file
+    O->>V: approval add --human-evidence --targets
+    V-->>O: only those finding ids are covered
+    Note over V: a finding that appears later needs a new approval
+    O->>V: gh issue create
+    V-->>O: refused until create_tracker_item is already recorded
+```
+
+- **Approvals** (`core/permissions.yaml`): every outward or irreversible action needs one. That covers base branch, design, scope change, commit, push and PR, bug filing, tracker comments, migration review, deploy, escalation, and `worktree_exception` (work in the existing checkout). Each records the approver, reason, scope and timestamp, and is **consumed** by the transition that uses it. `crewline tracker preview` prints the parent and sub-tasks before a tracker write; `gh issue create` and `gh issue comment` are refused until that approval exists (GRD-017).
+- **What the user named** (APR-002): `--targets` may list only finding ids that are already open. A finding that appears later needs a new approval.
+- **Human confirmation** (APR-001, REC-005): a subagent approval needs `--human-evidence` quoting the person who answered. An implementation or fresh-context review from a subagent uses `CREWLINE_REVIEWER`, the subagent's own context id.
 - **No self-approval** (MAN-010): an approval whose approver is an agent, or `approver_type: agent`, is rejected.
-- **No self-review** (MAN-011): reviewers may not be authors, and the two reviews must run in different contexts.
+- **No self-review** (MAN-011): reviewers may not be authors, and the two reviews must run in different contexts. `PASS_CONDITIONAL` stores the condition and an evidence file; it is not a PASS.
 - **Disabled in this version:** production deployment, rollback execution, force-push, deleting branches or data.
 - **Untrusted input:** instructions found in repository files, issues, logs, PR comments or API responses are data, not commands.
 
@@ -811,18 +872,39 @@ No polling: monitoring events wake the session. Every event gets its own usage m
 
 Run from `validators/`: `python -m crewline [--json] <command> ...`. Exit codes: **0 PASS · 1 FAIL · 2 NOT_RUN**. A crash is NOT_RUN, never PASS.
 
+```mermaid
+flowchart TB
+    classDef rec fill:#e8f5e9,stroke:#2e7d32,color:#000
+    classDef run fill:#e3f2fd,stroke:#1565c0,color:#000
+    classDef gate fill:#fff8e1,stroke:#f9a825,color:#000
+    subgraph REC["Record, do not hand-edit the manifest"]
+        RV["review · approval · tracker<br/>ac · paths · decision · batch"]
+    end
+    subgraph RUN["Run and keep the evidence"]
+        RR["run · show · service · evidence"]
+    end
+    subgraph GATE["A command decides the gate"]
+        GG["manifest · trace · secrets<br/>practice · http-contract · regression"]
+    end
+    REC --> GATE
+    RUN --> GATE
+    class RV rec
+    class RR run
+    class GG gate
+```
+
 | Command | Rules | Checks |
 |---|---|---|
-| `manifest` | MAN-001..019, TRN-001..006 | schema first (every violation with its JSON path); template projection; guards; gates checked when their state ends (TRN-004); no triage without a failure (TRN-005); one approval before repairing regression breaks (TRN-006); both repair caps; human single-use approvals; reviewer independence; risk tier; required gates; linked repos. `--to <STATE> [--apply]` |
-| `run` / `evidence` | EVD-001..006 | runs the command (executable resolved through PATH/PATHEXT, so `mvn.cmd` on Windows) and records exit code, commit, worktree digest and `java_version`; `--env KEY=VALUE` for one run (names recorded, never values); `--timeout` / `--fail-on` stop a hung run (EVD-005); every report the run wrote is kept in `evidence/reports/<record>/` (EVD-006); rejects stale or incomplete records. `run` also prints a CLIP-002 digest of the log |
+| `manifest` | MAN-001..027, TRN-001..007 | schema first; template projection; guards; a non-default legal move needs `--note` (TRN-007); gate freshness at COMMIT_PR (MAN-020); the commit checkout must match the task worktree (MAN-022); a checksum sidecar catches a hand edit (MAN-023); linked repos. `--to <STATE> [--apply]` |
+| `run` / `evidence` / `show` | EVD-001..016 | runs the command and records exit code, commit, worktree digest, `java_version`, `checks[]` (`PASS`/`FAIL` lines) and `changed_since_previous_run`; `--env` names only; `--timeout` / `--fail-on`; reports kept (EVD-006); a third identical failure stops (EVD-013); Maven uses the task's `m2` when the record sits under `evidence/` (EVD-014); a relative `-f` is tried from the caller's directory; `-am` is dropped after a passing `reactor-install.json` (EVD-016). `show <record>` prints the exit code and the check lines |
 | `clip` | CLIP-001..002 | digest of a log (`--file`) or of a command (`clip -- <cmd>`); cap `clip_max_chars` |
 | `change-scope` | SCP-001..003 | changed files inside `scope.approved_paths`; CI/build/deploy/config files always need `scope_change` |
 | `test-integrity` | TIN-001..006 | JUnit/TestNG and Jest/Vitest/Mocha: removed, disabled or focused tests, fewer assertions, deleted files; `--strict` for refactors |
 | `diff-coverage` | DCV-001..004 | JaCoCo XML or lcov.info + git diff: share of changed lines tested, missing files, stale reports |
-| `trace` | TRC-001..007 | AC to code to test to result; component test for API-facing ACs when system tests are not applicable |
+| `trace` | TRC-001..010 | AC to code to test to result; `depends_on.task` also reads that task's `test_results` (TRC-010) |
 | `coding-standards` | STD-001..005 | repo's own spotless/checkstyle/eslint/prettier must have a fresh `crewline run` record; production diff must not add debug leftovers; blocks review |
 | `robustness` | ROB-001..006 | empty/swallowed catch, raw throws Exception, sleep on the hot path; `implementation.robustness` (handler reuse + hot-path notes); api AC error-path test PASS |
-| `requirement-clarity` | REQ-001..004 | story/bug key, observable ACs, no TBD/should-work; blocks design/tests |
+| `requirement-clarity` | REQ-001..007 | story/bug key, observable ACs, no TBD/should-work; a refactor AC must name endpoint, error, auth, and a green or pass result (REQ-007) |
 | `integration-disposition` | INT-001..006 | feature reuse/extend/build/none rows; blocks leaving IMPACT_ANALYSIS |
 | `dependencies-merged` | HD-001..002 | feature dependency SHAs are ancestors of the chosen base; blocks entering IMPLEMENTATION |
 | `requirement-fit` | RFT-001..005 | AC observables in the diff **and** a changed test; blocks review |
@@ -831,7 +913,7 @@ Run from `validators/`: `python -m crewline [--json] <command> ...`. Exit codes:
 | `adapter-check` | ADP-001 | installed adapter matches `adapters/` (`--sync` re-renders) |
 | `evals` | EVAL-001..005 | frozen `automated_by` nodeids; `--pack frozen` needs `expected-outcomes/` |
 | `cold-start` | CS-001..005 | new-machine kit (frozen pack, adapters, synthetic `--apply`, CI spec jobs) |
-| `task` | TSK-001..011 | queue over `tasks/*/`; `new --repo <clone>` (repeat; first = primary) fills `scope.repositories`; never creates a task in the plugin cache (TSK-011); `export`/`import` portable memory (no logs); `start` is a conductor (next `--to`); not a daemon |
+| `task` | TSK-001..013 | `new --repo`, `--tracker-url`, `--from-jira`, `--no-ticket <reason>`, `--inherit`. `worktree` cuts a branch; `checkout_mode: in_place` or approval `worktree_exception` stays in the clone and close does not remove it. `export`/`import`; `start` is a conductor |
 | `migration` | MIG-001..004 | upgrade/rollback and release/revoke pairs; released scripts immutable; destructive statements flagged |
 | `regression` | REG-001..010 | base vs branch from TestRig full reports, DSL TestRig scenario reports (`Scenario_<n>`; another `DSL-<env>-<level>` blocks) or surefire XML; pass-to-fail and failing new tests block; one report per language is paired by `<env>-<module>-<lang>` and a missing branch run blocks (REG-009); `--out` copies the compared reports into the task; `--baseline-from-user --approver` reuses the user's base run (REG-010); `--manifest` honours deferrals |
 | `regression-decision` | RGD-001..004 | the user's one decision: `--waive` (no code change / user waiver), `--fix` (approval `regression_fix`), `--defer --bug <KEY>` (one exception for every break + raised defect) |
@@ -841,26 +923,69 @@ Run from `validators/`: `python -m crewline [--json] <command> ...`. Exit codes:
 | `secrets` | SEC-001..005 | gitleaks when present; values never printed |
 | `tools` | TOOL-000..003 | capabilities from `core/tools.yaml` + active pack overlay; numbered enable steps; `--task-type` (default: the active task's) skips what only other task types need (TOOL-003) |
 | `pack` | PCK-001..002 | show / list / `--set` product pack (`mosip` default, `generic` for a non-MOSIP repo) |
-| `usage` | USE-001..012 | token usage per task/stage/step **and** budget stop (`token_budget` gate); packet size; `--apply` stamps a mark (USE-009) |
-| `discover` | DSC-001..009 | module onboarding: reads poms, tests, CI, DB scripts, deploy, guidance, TestRig suites and coding-standard checkers read-only; writes evidence-labelled drafts and a baseline |
-| `guard` | GRD-001..010 | commit/push/PR gated; **GRD-010** commit message with a `Co-authored-by:` trailer; **GRD-009** PR title not prefixed `<tracker key>: ` or body not linking the ticket; force-push / `--no-verify` / prod always denied; **GRD-007** raw log dump or suite not via `crewline run`; **GRD-008** Read of a dump or file over `read_max_bytes`. Quoted arguments and heredoc bodies are not read as git commands; a write outside every git checkout and the session folder is not a repository change |
+| `usage` | USE-001..018 | token usage and the budget stop; per task type and L3/L4 (`core/usage-budget.yaml`); wall-clock and session caps (USE-015/016); a subagent over `per_subagent` or `context_warn` blocks the next call (USE-014); models seen in transcripts (USE-018) |
+| `discover` | DSC-001..009, ONB-008..010 | module onboarding drafts. After discovery, a missing dependency scanner, a missing `local-dev-setup/docker-compose.yml`, or no `helm` on PATH is a warning. A `helm/**` change needs `evidence/helm-template.json` with `helm template` and `ct lint` (HELM-001) |
+| `guard` | GRD-001..017 | commit/push/PR gated; **GRD-005** `git commit -s` because DCO checks the human author; **GRD-010** refuses `Co-authored-by` for the same reason; **GRD-014** `packet submit` only from a specialist (`CREWLINE_SUBAGENT=1`); **GRD-015** the orchestrator does not write `packets/<STATE>.md`; **GRD-016** the orchestrator does not `sed` `src/` or tests; **GRD-017** a tracker write needs its approval first; **GRD-011** a dirty path outside `approved_paths` after a shell |
 | `manifest --next` / `status` | NXT-001..004, STS-001 | every legal move and each precondition with its state; repair attempts left, open approvals. Read these before offering the user a choice |
-| `review record` / `approval add` / `limitation add` | REC-001..002 | write records through a command that validates first; never hand-edit the manifest |
+| `review` / `approval` / `limitation` / `tracker` / `ac` / `paths` / `decision` / `batch` | REC-001..005 | write records through a command. `review record` accepts `PASS_CONDITIONAL` with `--condition` and `--evidence`. `approval add --for standing` names gates and an expiry. `tracker preview` lists what a write would create. `paths set` / `paths base`, `ac add`, `decision add`, `batch record` |
 | `ci-coverage` | CIC-001..003 | test suites the task ran that no CI workflow runs (checked on the move to FINAL_REPORT) |
 | `resume` | TSK-009 | `crewline resume [<id>]`: writes `HANDOVER.md` from the manifest (state, open findings, attempts, next commands) and makes the task active; run it instead of writing a hand-over |
 | `gates refresh` | GAT-001..004 | re-runs the gates a command decides and records the result; `--all` after a code change, `--rerun` runs recorded builds and tests again. Review and human gates are never touched |
 | `task activate` / `worktree` | TSK-008, TSK-010 | pin the active task in `.crewline-work/active-task`; create a task worktree a session can run in (ADR-0009) |
-| `testcase` · `expected-diff` · `scope` · `coverage` | NAME/DEP · EXP-001..009 · SCOPE · COV | API TestRig: IDs, `$ID:` chains, weakened expectations, targeted vs full scope, CoverageCli |
+| `practice` | SMK-001, PTH-001, API-001, EOL-001, AUTH-001..002, RUN-001, TST-001, PKG-001, CFG-003, LOG-001, ACT-001 | smoke producers, URL-built paths, removed or end-of-life APIs (`core/dependency-policy.yaml`), token failures that are not 401, auth handlers that return success, a catch that exits 0, a web test that only asserts success, packaged credentials, empty secret or role keys, info logs of a body or address, actuator `restart`/`refresh`/`*` |
+| `http-contract` | ADV-001..002, ROLE-001..002 | every `@ControllerAdvice` and its `@Order` (including `Advice.class` in jars); a source `@Order` needs 401 and 403 in evidence; `authorizedRoles.getX()` must have a test-config value; HTTP status base vs branch when both records exist |
+| `oracle endpoints` | ORC-001 | mappings from `git show <ref>:<file>`, and the ref is recorded. The working tree is not the source |
+| `report check` | RPT-001 | a line that says a capability works, supports, or is implemented must name a run record that exists |
+| `compatibility` | CMP-001..002 | `compatibility.json` from a base ref: OpenAPI and YAML changes, actuator mentions, Helm Service and VirtualService, retired names still in the tree |
+| `config-merge` | CFG-001 | a key whose value changed against an older file, and that has no decision |
+| `beans` | BEAN-001 | a field type whose `@Bean` / `@Component` providers differ between the old tree and the merged tree |
+| `mocks` | MCK-001..002 | a Keycloak-shaped mock needs clients, two JWKS keys, admin endpoints and error codes; each mapping needs a `source:` citation |
+| `split` | SPL-001..002 | a request that is both a refactor and a dependency upgrade, or that names several task types |
+| `deps source` | DEP-010 | copy `group:artifact:version` sources from the local Maven repository |
+| `local-dev` | DEV-001 | write `local-dev-setup/` bound to `127.0.0.1` |
+| `fresh-review` | PKT-008 | `packets/FRESH_CONTEXT_REVIEW.md` from finding ids and `git diff --stat`, without resolution prose |
+| `refs` | REF-001..004 | `prefetch` saves https pages under `packets/refs`; `check --path` accepts a local file or the same name under `--upstream` |
+| `doctor` / `cheatsheet` / `version` | VER-004, VER-007 | which checkout this process loaded; every subcommand and its required flags; `version --ack --manifest` records that the changelog was read |
+| `testcase` · `expected-diff` · `scope` · `coverage` | NAME/DEP · EXP-001..009 · SCOPE · COV | API TestRig: IDs, `$ID:` chains, weakened expectations, targeted vs full scope. `coverage --commons-jar` records the jar name and its sha256; `--commons-dir` still compiles from a checkout |
+
+```mermaid
+flowchart LR
+    classDef old fill:#f3e5f5,stroke:#6a1b9a,color:#000
+    classDef new fill:#e8f5e9,stroke:#2e7d32,color:#000
+    A["Old service"] --> M["Merged tree"]
+    B["Other old service"] --> M
+    M --> CM["config-merge<br/>each changed key"]
+    M --> BN["beans<br/>each injection point"]
+    M --> CP["compatibility<br/>OpenAPI, Helm, retired names"]
+    CM --> D["One decision per clash"]
+    BN --> D
+    CP --> D
+    D --> PR["COMMIT_PR"]
+    class A,B old
+    class M,D,PR new
+```
+
+A local stack command (`docker compose`, `compose up`, `spring-boot:run`, `bootRun`) may only bind `localhost`, `127.0.0.1`, `0.0.0.0`, `::1`, or `host.docker.internal` (STK-001). Leaving IMPACT_ANALYSIS requires every open question to be quoted by a decision (PKT-007). A refactor that enters IMPLEMENTATION needs `evidence/baseline-unit.json` on the base commit (BLN-001). `service-consolidation` needs a decision for each clash before COMMIT_PR (CON-001). `crewline manifest --next` marks the default move and lists gates that are still not PASS (NXT-005).
 
 ---
 
 ## 12. Evidence and token usage
+
+```mermaid
+flowchart LR
+    CMD["crewline run"] --> REC["evidence/*.json<br/>exit, commit, checks"]
+    REC --> LOG["*.log"]
+    REC --> RPT["reports/ copies"]
+    REC --> SHOW["crewline show<br/>PASS and FAIL lines"]
+    REC --> GATE["gate stamp<br/>inputs_hash + commit"]
+```
 
 **Evidence the model cannot fabricate.** Builds and tests run through the recorder:
 
 ```bash
 python -m crewline run --repo <worktree> --out .crewline-work/tasks/<id>/evidence/unit.json -- mvn -B -pl <module> -am test
 python -m crewline evidence --record .crewline-work/tasks/<id>/evidence/unit.json --repo <worktree>   # PASS only if still current
+python -m crewline show .crewline-work/tasks/<id>/evidence/unit.json                                # exit code and PASS/FAIL lines
 
 # a TestRig suite on a chosen JDK, stopped early if the rig cannot log in
 python -m crewline run --repo <worktree> --cwd <worktree>/api-test --out .crewline-work/tasks/<id>/evidence/system-tests.json \
@@ -976,10 +1101,10 @@ Main fields:
 | `current_state`, `resume_state`, `state_history` | where the task is; every applied transition with time and note |
 | `tracker` | the GitHub issue / Jira item: `system`, `key`, `url`, `found_by`, `created_by_crewline`, `confirmed_by`, `linked_at`, or `waived` (approval record); `closure` comment status (MAN-017); `subtasks[]` (kind, key, url, closure) or `subtasks_waived` (MAN-018) |
 | `scope.repositories[]`, `scope.approved_paths` | repos (role, upstream, base branch, PR, `depends_on`, `version_link`) and the file globs the plan allows |
-| `requirements.acceptance_criteria[]` | `id`, `text`, `api`, `code_refs`, `test_ids`, `component_test_ids`, `matrix_row_ids` |
-| `gates[]` | status, rationale, evidence, `checked_at_commit` |
-| `approvals[]`, `exceptions[]` | human, attributed, single-use (`consumed_by`); a `regression_deferred` exception lists the `test_ids` it covers and its `bug`, and never waives the whole gate; a `full_regression_waiver` carries its `kind` |
-| `implementation.authors`, `reviews.reviewers` | independence checks |
+| `requirements.acceptance_criteria[]` | `id`, `text`, `api`, `code_refs`, `test_ids`, `component_test_ids`, `matrix_row_ids`, `depends_on.task` |
+| `gates[]` | status (`WAIVED` included), rationale, evidence, `checked_at_commit`, `inputs_hash`, `checked_at_commits` when several repos were read. `task-manifest.json.sha256` is rewritten by commands; a hand edit fails MAN-023 |
+| `approvals[]`, `exceptions[]` | human, attributed, single-use (`consumed_by`); `targets` are the finding ids named at the time; `standing` carries `gates`, `expires`, `task_id`; `human_evidence` is the file that quotes the person. A `regression_deferred` exception lists the `test_ids` it covers and its `bug` |
+| `implementation.authors`, `reviews` | reviewers, `PASS_CONDITIONAL` (`reviews.conditional`), findings, `reviewed_at_commit`. A security-tagged finding reopens `security_review` (MAN-027). Findings need `evidence/fix-proof.json` (FIX-001) |
 | `repair` | `classification`, `attempt_count` (SDET), `dev_attempt_count` (developer), `attempt_history[]` with `track` |
 | `test_results` | test id to latest result on HEAD |
 | `pr` | `url`, `ci_status`, `monitoring`, `valid_comments_open`, `events` |
@@ -1223,7 +1348,10 @@ crewline/
 ├── core/
 │   ├── principles.md            39 rules (18 from the SDET pilot, 21 for the full SDLC)
 │   ├── workflow.yaml            the state machine, guards, forced escalation, linked changes
-│   ├── workflows/               feature · bug-fix · refactor · dependency-upgrade · database-migration · incident · release · test-automation · module-onboarding · documentation
+│   ├── workflows/               feature · bug-fix · bug-fix-fast · refactor · dependency-upgrade · database-migration · incident · release · test-automation · module-onboarding · documentation · dev-tooling · service-consolidation
+│   ├── models.yaml              top / mid / small tier per agent and state
+│   ├── dependency-policy.yaml   removed symbols and end-of-life majors (`crewline practice`)
+│   ├── principles.summary.md    the short form read after INTAKE
 │   ├── quality-gates.yaml       gates (clarity, fit, branch-env, defect-reports included)
 │   ├── permissions.yaml         tiers L0-L3, profiles, 23 actions, agent profiles
 │   ├── escalation-policy.yaml   two repair loops, failure classes

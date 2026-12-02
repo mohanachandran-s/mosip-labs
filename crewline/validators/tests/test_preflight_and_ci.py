@@ -159,6 +159,10 @@ def test_approval_and_limitation_records(tmp_path):
     assert "MAN-010" in ids(records.approval_add(str(m), "commit_pr", "orchestrator", "r", "s"))
     assert "REC-001" in ids(records.approval_add(str(m), "gate_exception", "mohan", "r", "s", exception=True))
     assert records.approval_add(str(m), "commit_pr", "mohan", "said yes", "this commit").status == "PASS"
+    before_bytes = m.read_bytes()
+    rejected = records.approval_add(str(m), "design_approval", "mohan", "r", "s")
+    assert rejected.status == "FAIL" and "REC-002" in ids(rejected)
+    assert m.read_bytes() == before_bytes
     assert records.approval_add(str(m), "gate_exception", "mohan", "r", "s", gate="diff_coverage", exception=True, follow_up="MOSIP-9").status == "PASS"
     assert "REC-001" in ids(records.limitation_add(str(m), "KL-1"))
     first = records.limitation_add(str(m), "KL-1", "deep nesting fails", ["a.py:3"])
