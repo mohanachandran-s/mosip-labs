@@ -22,7 +22,59 @@ on:
       - release*
 
 jobs:
+  # Which apps this run touches. A pull request or push builds only the apps whose folder changed (crewline/ and
+  # docs build nothing here); a release, a manual run, a push with no usable base, or a change to this workflow
+  # builds everything. Skipped jobs report "skipped", which a required status check accepts.
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tracker_backend: ${{ steps.filter.outputs.tracker_backend }}
+      tracker_frontend: ${{ steps.filter.outputs.tracker_frontend }}
+      nexus_matrix: ${{ steps.filter.outputs.nexus_matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            pull_request) base="$PR_BASE" ;;
+            push) base="$PUSH_BEFORE" ;;
+            *) base="" ;;
+          esac
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] \
+             || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            changed="*"
+          else
+            changed="$(git diff --name-only "$base" HEAD)"
+          fi
+          printf 'changed files:\n%s\n' "$changed"
+          hit() {
+            if [ "$changed" = "*" ] || printf '%s\n' "$changed" | grep -qE "^($1|\.github/workflows/push-trigger\.yml$)"; then
+              echo true
+            else
+              echo false
+            fi
+          }
+          nexus=()
+          [ "$(hit 'MosipNexus/Server/')" = true ] && nexus+=('{"SERVICE_LOCATION":"./MosipNexus/Server","SERVICE_NAME":"nexus-server"}')
+          [ "$(hit 'MosipNexus/UI/')" = true ] && nexus+=('{"SERVICE_LOCATION":"./MosipNexus/UI","SERVICE_NAME":"nexus-ui"}')
+          {
+            echo "tracker_backend=$(hit 'github-activity-tracker/backend/')"
+            echo "tracker_frontend=$(hit 'github-activity-tracker/frontend/')"
+            echo "nexus_matrix=[$(IFS=,; echo "${nexus[*]:-}")]"
+          } | tee -a "$GITHUB_OUTPUT"
+
   build-github-activity-tracker-service:
+    needs: changes
+    if: needs.changes.outputs.tracker_backend == 'true'
     uses: mosip/kattu/.github/workflows/npm-build.yml@develop
     with:
       SERVICE_LOCATION: ./github-activity-tracker/backend
@@ -34,6 +86,8 @@ jobs:
       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK }}
 
   build-github-activity-tracker-ui:
+    needs: changes
+    if: needs.changes.outputs.tracker_frontend == 'true'
     uses: mosip/kattu/.github/workflows/npm-build.yml@develop
     with:
       SERVICE_LOCATION: ./github-activity-tracker/frontend
@@ -71,16 +125,15 @@ jobs:
   # Dockerfiles (no separate maven/npm artifact step), so no NPM_BUILD /
   # BUILD_ARTIFACT / needs: here — docker-build.yml just runs
   # `docker buildx build` directly against SERVICE_LOCATION.
+  # Only the Nexus images whose folder changed (the `changes` job builds this list).
   build-dockers-nexus:
+    needs: changes
+    if: needs.changes.outputs.nexus_matrix != '[]'
     permissions:
       contents: read
     strategy:
       matrix:
-        include:
-          - SERVICE_LOCATION: './MosipNexus/Server'
-            SERVICE_NAME: 'nexus-server'
-          - SERVICE_LOCATION: './MosipNexus/UI'
-            SERVICE_NAME: 'nexus-ui'
+        include: ${{ fromJSON(needs.changes.outputs.nexus_matrix) }}
       fail-fast: false
     name: ${{ matrix.SERVICE_NAME }}
     # Pinned to the master-java21 commit reviewed for this change (verified

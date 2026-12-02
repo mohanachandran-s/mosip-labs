@@ -23,7 +23,7 @@ import yaml
 from . import (branch, branch_env, change_scope, ci_coverage, coding_standards, dco, defect_reports, evidence, integration, manifest, migration,
                onboarding, requirement_clarity, requirement_fit, robustness, secrets_scan, test_integrity, traceability)
 from .freshness import BOUND, branch_head, checkout_heads, digest, tree_name
-from .gitio import changed_files, head
+from .gitio import changed_files, head, rename_sources
 from .result import BLOCK, INFO, Result
 
 def _token_budget(manifest_path: str) -> Result:
@@ -80,9 +80,20 @@ def _coding_standards(r: Repo) -> Result:
 
 
 def _secrets(r: Repo) -> Result:
-    files = [f for f, st in changed_files(r.path, r.base).items() if st != "D"]
+    """Score only the lines this change added (a moved file is diffed against its source); a new file is all added."""
+    root = Path(r.path)
+    renames = rename_sources(root, r.base)
+    files, lines = [], {}
+    for f, st in changed_files(r.path, r.base).items():
+        if st == "D":
+            continue
+        files.append(f)
+        added = {n for n, _ in coding_standards._added_lines(root, r.base, f, renames.get(f))}
+        if not added and st == "A":
+            continue                       # untracked: not in git diff, so every line is new
+        lines[f] = added
     allow = r.task_dir / "evidence" / "secrets-allow.txt"
-    return secrets_scan.run(files, r.path, allowlist=str(allow) if allow.is_file() else None)
+    return secrets_scan.run(files, r.path, allowlist=str(allow) if allow.is_file() else None, lines=lines)
 
 
 def _reports_under(root: Path) -> list[Path]:

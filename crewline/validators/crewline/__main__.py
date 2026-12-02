@@ -39,7 +39,7 @@ Development (any repository)
   python -m crewline usage         --manifest <m> (--mark "<step>" | --transcript <session.jsonl> [--out <json>])
   python -m crewline regression    --baseline <report|surefire dir> --candidate <report|surefire dir> [--allow-fail <id>]
 Git / PR
-  python -m crewline secrets       <path>... [--base-dir <dir>] [--no-gitleaks]
+  python -m crewline secrets       <path>... [--base-dir <dir>] [--no-gitleaks] [--allowlist <secrets-allow.txt>]
   python -m crewline dco           --repo <dir> --range <base>..<head>
   python -m crewline branch        --repo <dir> --upstream upstream/<branch> --base <sha> (--story <KEY> | --manifest <m>) [--allow <sha>] [--upstream-repo o/r --pr-repo o/r --pr-base <b>]
   python -m crewline version       [--repo <git root> --base <ref>]   (shipped changes must raise the plugin version)
@@ -50,7 +50,7 @@ SDET (API TestRig — MOSIP pack; NOT_RUN when sdet.testrig/coverage_cli is fals
                                     (profile default: <module repo>/.crewline/qa/profile.yaml)
   python -m crewline expected-diff --module-root <api-test> --profile <yaml> --base <ref> [--approvals <yaml>]
   python -m crewline scope         --module-root <api-test> --profile <yaml> --ref <last fully-regressed commit>
-  python -m crewline coverage      --commons-dir <dir> --module-root <api-test> --module-code <CODE> [--offline]
+  python -m crewline coverage      --commons-dir <dir> --module-root <api-test> --module-code <CODE> [--offline] [--action check|init|sync] [--manifest <m>]
 
 Exit code 0 PASS, 1 FAIL, 2 NOT_RUN. Add --json for machine-readable output.
 """
@@ -163,6 +163,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--commons-jar", help="run this built jar instead of compiling; its sha256 is recorded")
     p.add_argument("--module-root", required=True)
     p.add_argument("--module-code", required=True); p.add_argument("--offline", action="store_true")
+    p.add_argument("--action", choices=["check", "init", "sync"], default="check",
+                   help="check (gate), init (create the matrix) or sync (update it); init only after the user chose it")
+    p.add_argument("--manifest", help="init: the task manifest holding the user's coverage_decision approval")
     p = sub.add_parser("branch")
     p.add_argument("--repo", help="default: scope.repositories[].path on --manifest")
     p.add_argument("--upstream", help="e.g. upstream/develop; default: the manifest repository's remote and base branch")
@@ -548,7 +551,8 @@ def main(argv: list[str] | None = None) -> int:
                 if not a.commons_jar and not a.commons_dir:
                     res = Result.not_run("coverage", "pass --commons-dir or --commons-jar")
                 else:
-                    res = coverage.run(a.commons_dir or "", a.module_root, a.module_code, a.offline, commons_jar=a.commons_jar)
+                    res = coverage.run(a.commons_dir or "", a.module_root, a.module_code, a.offline, commons_jar=a.commons_jar,
+                                       action=a.action, manifest_path=a.manifest)
         elif a.cmd == "compatibility":
             from .capabilities import compatibility
             res = compatibility(a.repo, a.ref, a.out, a.retired)
