@@ -751,6 +751,24 @@ def test_approval_commands_reject_a_missing_person(tmp_path):
     assert path.read_text(encoding="utf-8") == before
 
 
+def test_status_does_not_restamp_a_tampered_manifest(tmp_path):
+    from crewline import manifest, records, task
+    made = task.skeleton("t-status", "feature")
+    made["approval_requests"] = [{"action": "commit_pr", "scope": "src/a.py", "status": "open",
+                                  "requested_at": "2020-01-01T00:00:00Z"}]
+    path = tmp_path / "task-manifest.json"
+    path.write_text(json.dumps(made), encoding="utf-8")
+    manifest.stamp_manifest(str(path))
+    path.write_text(path.read_text(encoding="utf-8").replace("t-status", "t-edited"), encoding="utf-8")
+    before = path.read_bytes()
+    side = (path.parent / "task-manifest.json.sha256").read_bytes()
+    res = records.status(str(path))
+    assert res.status == "FAIL" and "MAN-023" in ids(res)
+    assert path.read_bytes() == before
+    assert (path.parent / "task-manifest.json.sha256").read_bytes() == side
+    assert json.loads(before)["approval_requests"][0]["status"] == "open"
+
+
 def test_stop_refuses_an_expired_request_and_cancels_the_rest(tmp_path):
     from datetime import datetime, timezone
     from crewline import records, task

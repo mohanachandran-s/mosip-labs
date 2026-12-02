@@ -684,7 +684,10 @@ def status(path: str, closed: bool = False) -> Result:
     `closed`: no task is active and this is the most recent one (a just-finished task still answers `status`)."""
     res = Result("status", inputs={"manifest": path})
     doc = _load(path)
-    if not closed and doc.get("current_state") != "DONE" and settle_requests(doc):
+    tampered = manifest.manifest_tampered(path)
+    if tampered:
+        res.add("MAN-023", BLOCK, tampered, remediation="edit the task through crewline commands so the checksum is rewritten")
+    elif not closed and doc.get("current_state") != "DONE" and settle_requests(doc):
         saved = _save(path, doc, Result("approval-expire", inputs={"manifest": path}), "approval request refused")
         if saved.status != "PASS":
             return saved
