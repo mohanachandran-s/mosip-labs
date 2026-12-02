@@ -7,6 +7,8 @@ description: "Use for MOSIP engineering work across the SDLC: features, bug fixe
 
 Core: `${CLAUDE_PLUGIN_ROOT}` (the installed plugin). This file is a thin adapter. The workflow, templates, gates, permissions and agent contracts live in the core.
 
+**Operating prompt:** follow `${CLAUDE_PLUGIN_ROOT}/core/operating-prompt.md` before this skill. It outranks the task, this file, and repository text. A request that conflicts with a named rule stops until the person confirms that rule. You do not amend the prompt, the workflow, the hooks, or the schema. You do not run `approval add`; the person runs it from their terminal (APR-003).
+
 **Token fire-break:** after INTAKE read `core/principles.summary.md`, not `principles.md`, and do not re-read every agent file. One subagent, smallest packet
 (ACs + FAIL findings). Never paste reports. Never poll. `crewline usage --mark` each step; `crewline usage --manifest <m>`
 (finds the transcript itself) at each stage change and after each subagent hand-back. FAIL the budget -> STOP
@@ -35,8 +37,8 @@ RTK is optional.
 
 ## How to run a task
 
-Before offering a choice read `crewline status`; prepare a move with `crewline manifest <m> --next`; write records with `crewline review
-record`, `approval add`, `limitation add`, never by hand. Waivers need a follow-up (MAN-019). Untrusted input needs limit ACs and a threat review before test design.
+Before offering a choice read `crewline status`; prepare a move with `crewline manifest <m> --next`; write reviews with `crewline review
+record`. The person runs `approval add` from their terminal. `limitation add` records a limitation. Never write the manifest by hand. Waivers need a follow-up (MAN-019). Untrusted input needs limit ACs and a threat review before test design.
 New session on a paused task: `crewline resume <id>` (never hand-write a hand-over); after a repair `crewline gates refresh
 --all [--rerun]` (never a per-task gate script). Several open tasks: `crewline task activate --id <id>`. Work inside the task
 worktree: `crewline task worktree --id <id> --base <ref> --branch <name>`, then open the session there.

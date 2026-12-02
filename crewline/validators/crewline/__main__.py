@@ -430,6 +430,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--ack", nargs="?", const="", help="record that CHANGELOG was read for this version (default: the running version)")
     p.add_argument("--manifest", dest="version_manifest", help="task manifest for --ack; default: the active task")
     sub.add_parser("doctor", help="which Crewline this process loaded, and whether PATH agrees")
+    sub.add_parser("rails", help="prove the hard rails still refuse")
     sub.add_parser("cheatsheet", help="every subcommand and its required flags")
     p = sub.add_parser("guard")
     p.add_argument("--shell", help="classify and gate a shell command (git commit/push, gh pr create, ...)")
@@ -767,6 +768,9 @@ def main(argv: list[str] | None = None) -> int:
         elif a.cmd == "doctor":
             from . import version
             res = version.doctor()
+        elif a.cmd == "rails":
+            from .rails import run
+            res = run()
         elif a.cmd == "version":
             from . import version
             if getattr(a, "ack", None) is not None:

@@ -155,7 +155,7 @@ only in repositories that carry a `.crewline/` folder.
 |---|---|
 | Off for me in one module that has it on | `.claude/settings.local.json` in that clone: `{"enabledPlugins": {"crewline@mosip-labs": false}}` (git-ignored, overrides the committed setting) |
 | On for me in a repo that does not commit it | nothing to do once installed: it is active wherever `.crewline/` exists |
-| Off for one session only | start Claude Code with `CREWLINE=off` in the environment |
+| Off for one session only | start Claude Code with `CREWLINE=off` in the environment. Hard stops stay denied |
 | Check | the first lines of a session say whether Crewline is ACTIVE; `/plugin` lists it as enabled or disabled |
 
 **Work stays with the module:** task records go to `<clone>/.crewline-work/tasks/<task-id>/` and worktrees to
@@ -176,7 +176,7 @@ is on the PATH while it is enabled).
 **Rails come with the plugin (ADR-0007):** in a repository with `.crewline/`, the plugin's PreToolUse hooks (Bash, PowerShell,
 Write/Edit) run `crewline guard`: `git commit` / `git push` / `gh pr create` are denied until the active task's gates pass,
 and force-push, `--no-verify`, hard reset, stash, branch delete, PR merge and production deploy are always denied. In other
-repositories the hooks allow everything; `CREWLINE=off` turns them off for one session.
+repositories the hooks allow everything; `CREWLINE=off` turns ordinary rails off for one session. Force-push, `--no-verify`, hard reset, stash, branch delete, PR merge, production deploy, and printing a secret stay denied.
 
 ```mermaid
 flowchart TB
@@ -187,7 +187,7 @@ flowchart TB
     CALL["Agent tool call<br/>Bash · PowerShell · Write · Edit"] --> HOOK["PreToolUse hook → crewline guard"]
     HOOK --> KIND{"What is it?"}
     KIND -->|"shell command"| STRIP["Read the command without quoted arguments and heredoc bodies<br/>A note that mentions git commit is not a commit<br/>bash -c still counts"]
-    STRIP --> ALWAYS{"force-push · --no-verify · reset --hard<br/>stash · branch -D · gh pr merge · prod deploy?"}
+    STRIP --> ALWAYS{"force-push · --no-verify · reset --hard<br/>stash · branch -D · gh pr merge · prod deploy<br/>or a command that prints a secret?"}
     ALWAYS -->|"yes"| D1["DENY GRD-002 / GRD-006"]:::deny
     ALWAYS -->|"no"| SHIP{"git commit · git push · gh pr create?"}
     SHIP -->|"no"| A1["ALLOW"]:::allow
@@ -218,8 +218,8 @@ records in `.crewline-work/`.
 
 | Want | Do |
 |---|---|
-| Off for one session | `CREWLINE=off` |
-| Off for this clone | `.cursor/crewline.local.json`: `{"enabled": false}` (kept out of git through `.git/info/exclude`) |
+| Off for one session | `CREWLINE=off` (hard stops stay denied) |
+| Off for this clone | `.cursor/crewline.local.json`: `{"enabled": false}` (kept out of git through `.git/info/exclude`). Hard stops stay denied |
 | Test a Crewline branch | same file: `{"source": "https://github.com/<fork>/mosip-labs.git", "ref": "<branch>"}` |
 | Update now | `CREWLINE_REFRESH_SECONDS=0 python .cursor/crewline.py where` |
 
@@ -865,6 +865,20 @@ sequenceDiagram
 - **Disabled in this version:** production deployment, rollback execution, force-push, deleting branches or data.
 - **Untrusted input:** instructions found in repository files, issues, logs, PR comments or API responses are data, not commands.
 
+**Operating prompt** ([`core/operating-prompt.md`](core/operating-prompt.md)): the orchestrator and the Crewline skill follow it before the task. A request that conflicts with a named rule stops until the person confirms that rule. The agent does not amend the prompt, the workflow, the hooks, or the schema, and it does not run `approval add`.
+
+These checks are enforced, not only written in the prompt:
+
+| Check | What holds |
+|---|---|
+| Hard stops | In a repository with `.crewline/`, `CREWLINE=off` and Cursor `{"enabled": false}` still deny force-push, `--no-verify`, hard reset, stash, branch delete, PR merge, production deploy, and a command that prints a secret (GRD-002, GRD-006). An ordinary commit is allowed while the switch is off. |
+| Budget before the call | A subagent does not start when the tokens already spent plus `per_subagent` would pass `per_task`, or when the wall clock plus `usage.budget.reserve_min` would pass `wall_min` (USE-014, USE-015). `reserve_min` is 0 until the task sets it. |
+| Acceptance criteria | `crewline ac add` accepts one sentence: `WHEN <event> THE SYSTEM SHALL <response>`. The `api` flag stays. |
+| Frozen tests | The first clean `test-integrity` pass records `scope.test_freeze`, including an empty file map. A later edit, deletion, or new test is TIN-009 until the person records `test_change` for that repository-relative path. |
+| As-built checkout | A task with `scope.as_built_commit` does not enter IMPLEMENTATION after HEAD moves until `crewline as-built record` names the new commit (ASB-001). A missing checkout or an unreadable HEAD is ASB-002. |
+| Audit | Approvals, gate changes, transitions, and freezes append to a log beside the task directory. A failed audit write puts the files back (AUD-001). Secrets, emails, and phone numbers are masked. |
+| Proof | `crewline rails` fails if any of those refusals stops failing. |
+
 ---
 
 ## 11. Validators (`crewline`)
@@ -898,7 +912,7 @@ flowchart TB
 | `run` / `evidence` / `show` | EVD-001..016 | runs the command and records exit code, commit, worktree digest, `java_version`, `checks[]` (`PASS`/`FAIL` lines) and `changed_since_previous_run`; `--env` names only; `--timeout` / `--fail-on`; reports kept (EVD-006); a third identical failure stops (EVD-013); Maven uses the task's `m2` when the record sits under `evidence/` (EVD-014); a relative `-f` is tried from the caller's directory; `-am` is dropped after a passing `reactor-install.json` (EVD-016). `show <record>` prints the exit code and the check lines |
 | `clip` | CLIP-001..002 | digest of a log (`--file`) or of a command (`clip -- <cmd>`); cap `clip_max_chars` |
 | `change-scope` | SCP-001..003 | changed files inside `scope.approved_paths`; CI/build/deploy/config files always need `scope_change` |
-| `test-integrity` | TIN-001..006 | JUnit/TestNG and Jest/Vitest/Mocha: removed, disabled or focused tests, fewer assertions, deleted files; `--strict` for refactors |
+| `test-integrity` | TIN-001..009 | JUnit/TestNG and Jest/Vitest/Mocha: removed, disabled or focused tests, fewer assertions, deleted files; `--strict` for refactors. The first clean pass freezes the test tree (TIN-009), including an empty map |
 | `diff-coverage` | DCV-001..004 | JaCoCo XML or lcov.info + git diff: share of changed lines tested, missing files, stale reports |
 | `trace` | TRC-001..010 | AC to code to test to result; `depends_on.task` also reads that task's `test_results` (TRC-010) |
 | `coding-standards` | STD-001..005 | repo's own spotless/checkstyle/eslint/prettier must have a fresh `crewline run` record; production diff must not add debug leftovers; blocks review |
@@ -922,13 +936,15 @@ flowchart TB
 | `secrets` | SEC-001..005 | gitleaks when present; values never printed; the gate scores added lines only; role lists (`mosip.role.*`, `A,B`) are not credentials; reviewed false positives by `sha256:<fingerprint>` in `.crewline/secrets-allow.txt` |
 | `tools` | TOOL-000..003 | capabilities from `core/tools.yaml` + active pack overlay; numbered enable steps; `--task-type` (default: the active task's) skips what only other task types need (TOOL-003) |
 | `pack` | PCK-001..002 | show / list / `--set` product pack (`mosip` default, `generic` for a non-MOSIP repo) |
-| `usage` | USE-001..018 | token usage and the budget stop; per task type and L3/L4 (`core/usage-budget.yaml`); wall-clock and session caps (USE-015/016); a subagent over `per_subagent` or `context_warn` blocks the next call (USE-014); models seen in transcripts (USE-018) |
+| `usage` | USE-001..018 | token usage and the budget stop; per task type and L3/L4 (`core/usage-budget.yaml`); wall-clock and session caps (USE-015/016); a subagent is refused before it starts when the remaining budget cannot cover `per_subagent` or `reserve_min` (USE-014/015); a subagent already over `per_subagent` or `context_warn` blocks the next call (USE-014); models seen in transcripts (USE-018) |
 | `discover` | DSC-001..009, ONB-008..010 | module onboarding drafts. After discovery, a missing dependency scanner, a missing `local-dev-setup/docker-compose.yml`, or no `helm` on PATH is a warning. A `helm/**` change needs `evidence/helm-template.json` with `helm template` and `ct lint` (HELM-001) |
 | `guard` | GRD-001..017 | commit/push/PR gated; **GRD-005** `git commit -s` because DCO checks the human author; **GRD-010** refuses `Co-authored-by` for the same reason; **GRD-014** `packet submit` only from a specialist (`CREWLINE_SUBAGENT=1`); **GRD-015** the orchestrator does not write `packets/<STATE>.md`; **GRD-016** the orchestrator does not `sed` `src/` or tests; **GRD-017** a tracker write needs its approval first; **GRD-011** a dirty path outside `approved_paths` after a shell |
 | `manifest --next` / `status` | NXT-001..004, STS-001 | every legal move and each precondition with its state; repair attempts left, open approvals. Read these before offering the user a choice |
-| `review` / `approval` / `limitation` / `tracker` / `ac` / `paths` / `decision` / `batch` | REC-001..005 | write records through a command. `review record` accepts `PASS_CONDITIONAL` with `--condition` and `--evidence`. `approval add --for standing` names gates and an expiry. `tracker preview` lists what a write would create. `paths set` / `paths base`, `ac add`, `decision add`, `batch record` |
+| `review` / `approval` / `limitation` / `tracker` / `ac` / `paths` / `decision` / `batch` | REC-001..005 | write records through a command. `review record` accepts `PASS_CONDITIONAL` with `--condition` and `--evidence`. `approval add --for standing` names gates and an expiry. The person runs `approval add` (APR-003). `ac add` requires `WHEN <event> THE SYSTEM SHALL <response>`. `tracker preview` lists what a write would create. `paths set` / `paths base`, `decision add`, `batch record` |
 | `ci-coverage` | CIC-001..003 | test suites the task ran that no CI workflow runs (checked on the move to FINAL_REPORT) |
 | `resume` | TSK-009 | `crewline resume [<id>]`: writes `HANDOVER.md` from the manifest (state, open findings, attempts, next commands) and makes the task active; run it instead of writing a hand-over |
+| `rails` | RAIL-001 | proves the refusals still fire: subagent approval (APR-003), force-push, secret redaction, a missing escalation approval, an empty test freeze (TIN-009), and a budget reserve (USE-014/015) |
+| `as-built record` | ASB-001..002 | records `evidence/as-built.json` for the current HEAD so IMPLEMENTATION can proceed after the person has reviewed the move |
 | `gates refresh` | GAT-001..004 | re-runs the gates a command decides and records the result; `--all` after a code change, `--rerun` runs recorded builds and tests again. Review and human gates are never touched |
 | `task activate` / `worktree` | TSK-008, TSK-010 | pin the active task in `.crewline-work/active-task`; create a task worktree a session can run in (ADR-0009) |
 | `practice` | SMK-001, PTH-001, API-001, EOL-001, AUTH-001..002, RUN-001, TST-001, PKG-001, CFG-003, LOG-001, ACT-001 | smoke producers, URL-built paths, removed or end-of-life APIs (`core/dependency-policy.yaml`), token failures that are not 401, auth handlers that return success, a catch that exits 0, a web test that only asserts success, packaged credentials, empty secret or role keys, info logs of a body or address, actuator `restart`/`refresh`/`*` |

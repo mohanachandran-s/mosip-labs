@@ -357,6 +357,9 @@ def quality_gate(path: str) -> Result:
     return saved.finish()
 
 
+_EARS = re.compile(r"(?is)\bWHEN\b.+\bTHE SYSTEM SHALL\b.+")
+
+
 def ac_import(path: str, source: str) -> Result:
     """Read `AC-1: text` lines (or a markdown table cell) from a packet and record each one."""
     res = Result("ac-import", inputs={"manifest": path, "source": source})
@@ -371,17 +374,27 @@ def ac_import(path: str, source: str) -> Result:
         return res.finish()
     doc = _load(path)
     acs = doc.setdefault("requirements", {}).setdefault("acceptance_criteria", [])
-    added = 0
+    pending: list[tuple[str, str]] = []
+    skipped: list[str] = []
     for ac_id, body in found:
         body = body.strip()
         if any(a.get("id") == ac_id for a in acs) or not body:
             continue
-        acs.append({"id": ac_id, "text": body})
-        added += 1
-    if not added:
+        if not _EARS.search(body):
+            skipped.append(ac_id)
+            continue
+        pending.append((ac_id, body))
+    if skipped:
+        res.add("REC-001", BLOCK,
+                "an acceptance criterion is one sentence: WHEN <event> THE SYSTEM SHALL <response> ("
+                + ", ".join(skipped) + ")")
+        return res.finish()
+    if not pending:
         res.add("REC-001", BLOCK, "every AC id in the file is already on the manifest")
         return res.finish()
-    return _save(path, doc, res, f"{added} acceptance criterion(s) from {Path(source).name}")
+    for ac_id, body in pending:
+        acs.append({"id": ac_id, "text": body})
+    return _save(path, doc, res, f"{len(pending)} acceptance criterion(s) from {Path(source).name}")
 
 
 _CASE = re.compile(r"<testcase\b([^>]*)(?<!/)>(.*?)</testcase>|<testcase\b([^>]*)/>", re.S)
@@ -425,6 +438,9 @@ def import_results(path: str, source: str) -> Result:
 
 def ac_add(path: str, ac_id: str, text: str, api: bool = False, nfr: bool = False) -> Result:
     res = Result("ac-add", inputs={"manifest": path, "id": ac_id})
+    if not _EARS.search(text or ""):
+        res.add("REC-001", BLOCK, "an acceptance criterion is one sentence: WHEN <event> THE SYSTEM SHALL <response>")
+        return res.finish()
     doc = _load(path)
     req = doc.setdefault("requirements", {})
     acs = req.setdefault("acceptance_criteria", [])

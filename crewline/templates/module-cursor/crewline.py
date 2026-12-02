@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -40,6 +41,54 @@ def local() -> dict:
 
 def disabled(cfg: dict) -> bool:
     return str(os.environ.get("CREWLINE", "")).lower() in ("off", "0", "false", "disabled") or cfg.get("enabled") is False
+
+
+_HARD_STOP = re.compile(
+    r"(?i)(--no-verify"
+    r"|\bgit(?:\.exe)?\b[^\n]*\bpush\b[^\n]*(?:--force\b|-f\b|--force-with-lease)"
+    r"|\bgit(?:\.exe)?\b[^\n]*\breset\b[^\n]*--hard"
+    r"|\bgit(?:\.exe)?\b[^\n]*\bstash\b"
+    r"|\bgit(?:\.exe)?\b[^\n]*\bbranch\b[^\n]*\s-[dD]\b"
+    r"|\bgh(?:\.exe)?\b[^\n]*\bpr\b[^\n]*\bmerge\b"
+    r"|\b(?:helm|kubectl)\b[^\n]*\b(?:prod|production|live)\b)"
+)
+_SECRET_PRINT = re.compile(
+    r"""(?i)\b(?:api[_-]?key|password|secret|token|authorization)\b\s*['"]?\s*[:=]"""
+)
+_COMMIT_MSG = re.compile(
+    r"""(?i)((?:-m|--message)\s+)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)"""
+)
+
+
+def _command_text(command: str) -> str:
+    """Join a trailing backslash continuation (LF or CRLF) so a flag on the next line is visible."""
+    return re.sub(r"\\\r?\n", " ", command or "")
+
+
+def _secret_visible(command: str) -> str:
+    """A git commit message is an ordinary argument. The rest of the command is still scanned."""
+    if re.search(r"(?i)\bgit(?:\.exe)?\b", command) and re.search(r"(?i)\bcommit\b", command):
+        return _COMMIT_MSG.sub(r"\1''", command)
+    return command
+
+
+def hard_stopped(raw: str) -> bool:
+    """True when the shell command is a hard stop. Ordinary edits stay allowed while Crewline is off."""
+    try:
+        payload = json.loads(raw or "{}")
+    except ValueError:
+        return False
+    command = ""
+    if isinstance(payload, dict):
+        inner = payload.get("tool_input") or payload.get("input") or {}
+        if isinstance(inner, dict) and inner.get("command"):
+            command = str(inner["command"])
+        else:
+            command = str(payload.get("command") or "")
+    command = _command_text(command)
+    if _HARD_STOP.search(command):
+        return True
+    return _SECRET_PRINT.search(_secret_visible(command)) is not None
 
 
 def _git(*args: str, cwd: Path | None = None, timeout: int = 60) -> subprocess.CompletedProcess:
@@ -121,6 +170,10 @@ def hook(mode: str) -> int:
     cfg = local()
     allow = {"permission": "allow"}
     if disabled(cfg):
+        if mode == "shell" and (REPO / ".crewline").is_dir() and hard_stopped(raw):
+            msg = "Crewline guard: GRD-002: this action stays denied when CREWLINE=off"
+            print(json.dumps({"permission": "deny", "user_message": msg, "agent_message": msg}))
+            return 0
         print(json.dumps({} if mode == "session" else allow))
         return 0
     exclude_local_files()

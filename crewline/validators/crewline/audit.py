@@ -16,6 +16,14 @@ from pathlib import Path
 _SECRET = re.compile(
     r"""(?i)(["']?)(api[_-]?key|password|secret|token|authorization)\1\s*[:=].*"""
 )
+_EMAIL = re.compile(r"\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b")
+_PHONE = re.compile(
+    r"(?<!\d)(?:"
+    r"\(\d{3}\)\s*\d{3}[\s.-]?\d{4}"
+    r"|(?:\+\d{1,3}[\s.-]?)?(?:\d{3}[\s.-]){2}\d{4}"
+    r"|(?:\+\d{1,3}[\s.-]?)\d{10}"
+    r")(?!\d)"
+)
 
 
 def log_path(manifest_path: str) -> Path:
@@ -25,7 +33,9 @@ def log_path(manifest_path: str) -> Path:
 
 
 def mask(text: str) -> str:
-    return _SECRET.sub(lambda m: f"{m.group(2)}=***", text or "")
+    hidden = _SECRET.sub(lambda m: f"{m.group(2)}=***", text or "")
+    hidden = _EMAIL.sub("***", hidden)
+    return _PHONE.sub("***", hidden)
 
 
 def snapshot(paths: list[Path]) -> list[tuple[Path, bytes | None]]:
