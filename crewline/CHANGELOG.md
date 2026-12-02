@@ -9,6 +9,13 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.11.0
+MINOR: `crewline skill-surface` checks the instruction files Crewline ships (#177). Tasks in progress are unchanged. The check runs in Crewline's own CI, beside the adapter sync.
+- **Harness load (HRN-001..004).** The Claude skill and the Cursor rule. A duplicate frontmatter key, a tab, a missing `name`, or a Cursor rule with neither `alwaysApply` nor `globs` is not loaded. A description over 1024 characters fails (Agent Skills listing cap). A body over the 5000-token delivery estimate is degraded. A clean file reports `loads`.
+- **Instruction overlap (OVL-001..002).** Every rule id `core/operating-prompt.md` cites must also appear in `skills/crewline/SKILL.md` and `adapters/cursor/crewline.mdc`. Two specialists whose descriptions claim the same work are a warning and do not fail.
+- **Instruction scan (SCN-001..002).** Invisible Unicode and role-tags (`<system>`, `<tool_call>`, and the same family) in `skills/`, `agents/`, and `knowledge/`.
+- **Skill lift (LFT-001..005).** A hand-reviewed pair for a frozen story is printed (`evals/skill-lift.md`). A missing pair does not fail. A generated dataset is refused. A pair where the skill did not help does not fail the merge. `gated` stays false.
+
 ## 0.10.0
 Fixes from MOSIP-45850 (partner-management-services) on 0.9.0: two decisions the user recorded in the task did not count.
 MINOR: ROB-002 now also covers `catch (RuntimeException e)` and a multi-catch with a broad member, so a catch that passed

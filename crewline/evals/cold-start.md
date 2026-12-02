@@ -37,3 +37,7 @@ Both must stay green. That is the two-model contract. It does not ask either mod
 - Crewline author driving the chat
 - Skipping `--apply`
 - Treating the released env as the branch
+
+## Skill lift (not this walk)
+
+`evals/skill-lift.md` is a second walk of the frozen stories: once with the skill or the Cursor rule, once without. `crewline skill-surface` records the difference. It does not replace this cold start, and it does not fail the merge.

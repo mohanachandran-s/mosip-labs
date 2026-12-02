@@ -105,6 +105,10 @@ raw run reports or logs; touch uncommitted work that is not yours; paste a resul
 skip Crewline hooks (`disableAllHooks`, `--no-verify`, wrapping Bash); re-read core after INTAKE; dump a full report
 into the chat; poll a long command or PR check; continue past a failed `token_budget`.
 
+## Named rails
+
+The operating prompt cites these rule ids. This skill repeats them so a session that loaded only this file still has the id: APR-002, APR-003, MAN-010, GRD-002, GRD-006, TIN-009, ASB-001, ASB-002, USE-014, USE-015. Follow `core/operating-prompt.md` for what each one refuses.
+
 ## Where Crewline is active and where work goes
 
 - Active only in repositories with a `.crewline/` folder (the SessionStart hook says so at the start of a session), or

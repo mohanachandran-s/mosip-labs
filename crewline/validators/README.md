@@ -32,6 +32,7 @@ Result fields: `validator, status, summary, findings[rule_id, severity BLOCK|WAR
 | `branch-env` | BEV-001..004 | branch-build env (Q8); released-only host refused (BEV-004). Blocks SYSTEM_TEST_EXECUTION |
 | `defect-reports` | DEF-001..003 | APPLICATION/SECURITY defects need a secret-scanned `report_path`; values never printed |
 | `adapter-check` | ADP-001 | installed Cursor/Claude/generic files match `adapters/` (`--sync` re-renders) |
+| `skill-surface` | HRN-001..004, OVL-001..002, SCN-001..002, LFT-001..005 | harness load for the Claude skill and the Cursor rule; operating-prompt rule ids in both copies; invisible Unicode and role-tags; skill lift recorded, not a merge gate |
 | `evals` | EVAL-001..005 | `automated_by` tests exist; `--pack frozen` requires `expected-outcomes/` (`--run` executes them) |
 | `cold-start` | CS-001..004 | new-machine kit: frozen pack, adapter --sync/--check, synthetic `--apply` |
 | `task` | TSK-001..004 | queue over `tasks/*/task-manifest.json` (`list` / `status` / `resume` / `new`). Not a daemon |
