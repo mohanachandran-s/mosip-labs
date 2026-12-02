@@ -7,14 +7,20 @@ developer to record how they reused the module's handler and which test proves e
 IMPLEMENTATION_REVIEW is refused until the gate PASSes.
 
   ROB-001  empty or comment-only catch/except in production code                                  BLOCK
-  ROB-002  catch (Exception|Throwable|Error) / except Exception that does not rethrow             BLOCK
+  ROB-002  catch (Exception|RuntimeException|Throwable|Error) / except Exception, no rethrow     BLOCK
   ROB-003  new `throws Exception` (raw) on production code                                        BLOCK
   ROB-004  Thread.sleep / time.sleep / await setTimeout used as a wait in production              BLOCK
   ROB-005  api:true AC with no error-path record (status/error_code + test id)                    BLOCK
   ROB-006  code task missing implementation.robustness (exception_reuse + hot_path_notes)         BLOCK
+  ROB-007  a rule approval names an AC that is not on the task: not honoured                      WARN
   MAN-001  the manifest fails its schema (reported with JSON paths before any check reads it)     BLOCK
 
-  python -m crewline robustness --repo <dir> --base <ref> --manifest <m>
+A finding a person accepted is APPROVED, not a FAIL: a row in the task's approvals.yaml (`crewline approval add
+--rule ROB-002 --target <path>:<line> [--ac AC-1] --approver <who> --reason <why>`) whose rule_id matches and whose
+target is the finding's path, path:line or evidence. The gate PASSes when every BLOCK finding is approved, so the
+state move (TRN-004) accepts it. A target with :line is tied to that line; an edit that moves the catch asks again.
+
+  python -m crewline robustness --repo <dir> --base <ref> --manifest <m> [--approvals <approvals.yaml>]
 """
 from __future__ import annotations
 
@@ -23,13 +29,14 @@ import re
 from pathlib import Path
 
 from .coding_standards import _added_lines, is_test_path
+from .expected_diff import load_approvals
 from .gitio import changed_files, git, rename_sources, top
 from .manifest import schema_errors
-from .result import BLOCK, Result
+from .result import BLOCK, WARN, Result
 
 CODE_TASKS = {"feature", "bug-fix", "database-migration", "dependency-upgrade"}
 COMMENT_OR_EMPTY = re.compile(r"^(?://.*|/\*.*\*/|#.*|\s)*$", re.S)
-BROAD_JAVA = re.compile(r"^(?:final\s+)?(Exception|Throwable|Error)\s+\w+$")
+BROAD_JAVA = re.compile(r"^(?:final\s+)?(?:java\.lang\.)?(Exception|RuntimeException|Throwable|Error)\s+\w+$")
 BROAD_PY = re.compile(r"^(Exception|BaseException|Error)(\s+as\s+\w+)?$")
 SLEEP_RX = re.compile(
     r"Thread\.sleep\s*\(|TimeUnit\.\w+\.sleep\s*\(|time\.sleep\s*\("
@@ -38,6 +45,15 @@ SLEEP_RX = re.compile(
 THROWS_RAW = re.compile(r"\bthrows\s+Exception\b")
 CATCH_HEAD = re.compile(r"\bcatch\s*\(")
 EXCEPT_HEAD = re.compile(r"^\s*except\s+([^:]*)\s*:", re.M)
+
+
+def _broad_java(param: str) -> bool:
+    """`Exception e`, `final RuntimeException e`, or a multi-catch with a broad member (`IOException | Exception e`)."""
+    flat = " ".join(param.split())
+    if BROAD_JAVA.match(flat):
+        return True
+    types, _, _name = flat.rpartition(" ")
+    return "|" in types and any(BROAD_JAVA.match(f"{t.strip()} e") for t in types.split("|"))
 
 
 def _strip_body(body: str) -> str:
@@ -112,8 +128,56 @@ def _error_tests(ac: dict) -> set[str]:
             + (ac.get("system_test_ids") or [])}
 
 
-def run(repo: str, base: str, manifest_path: str) -> Result:
+def _norm(path: str) -> str:
+    return str(path or "").replace("\\", "/").strip()
+
+
+def _target_matches(target: str, path: str, line: int | None, evidence: str) -> bool:
+    """`target` names the finding: its path, path:line, or evidence. A path may be absolute or a unique suffix."""
+    t = _norm(target)
+    if not t:
+        return False
+    if t == _norm(evidence):
+        return True
+    m = re.match(r"^(.*):(\d+)$", t)
+    t_path, t_line = (m.group(1), int(m.group(2))) if m else (t, None)
+    p = _norm(path)
+    if not p or not (t_path == p or t_path.endswith("/" + p) or p.endswith("/" + t_path)):
+        return False
+    return t_line is None or t_line == line
+
+
+def _apply_approvals(res: Result, doc: dict, approvals_file: str | None) -> None:
+    if not approvals_file or not Path(approvals_file).is_file():
+        return
+    res.inputs["approvals"] = approvals_file
+    try:
+        rows = load_approvals(approvals_file)
+    except (OSError, ValueError) as e:
+        res.add("ROB-007", WARN, f"approvals not read: {e}", path=approvals_file)
+        return
+    acs = {str(a.get("id")) for a in (doc.get("requirements") or {}).get("acceptance_criteria") or [] if a.get("id")}
+    for row in rows:
+        if str(row.get("status", "")).upper().startswith(("SUPERSEDED", "REVOKED")):
+            continue
+        if not str(row.get("rule_id", "")).startswith("ROB-") or not row.get("approver") or not row.get("reason"):
+            continue
+        ac = str(row.get("ac_id") or "")
+        hits = [f for f in res.findings if f.rule_id == row["rule_id"] and f.severity == BLOCK and not f.approved_by
+                and _target_matches(str(row.get("target") or ""), f.path, f.line, f.evidence)]
+        if hits and ac and ac not in acs:
+            res.add("ROB-007", WARN, f"approval of {row['rule_id']} at {row.get('target')} names {ac}, which is not an AC "
+                                     "on this task: not honoured", remediation="record it again with an AC id from the task")
+            continue
+        for f in hits:
+            f.approved_by = f"{row['approver']} ({ac})" if ac else str(row["approver"])
+
+
+def run(repo: str, base: str, manifest_path: str, approvals_file: str | None = None) -> Result:
+    """`approvals_file`: rule approvals; default the task's approvals.yaml beside the manifest."""
     res = Result("robustness", inputs={"repo": repo, "base": base, "manifest": manifest_path})
+    if approvals_file is None:
+        approvals_file = str(Path(manifest_path).parent / "approvals.yaml")
     try:
         doc = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
         root = top(repo)
@@ -161,7 +225,7 @@ def run(repo: str, base: str, manifest_path: str) -> Result:
                         path=path, line=start, evidence=param or "(empty)",
                         remediation="handle it with the module's exception type / handler, or rethrow; do not leave it empty")
                 continue
-            broad = bool(BROAD_JAVA.match(param.replace("\n", " ").strip())) if not path.endswith(".py") \
+            broad = _broad_java(param) if not path.endswith(".py") \
                 else bool(BROAD_PY.match(param) or param == "")
             if broad and not re.search(r"\bthrow\b|\braise\b", stripped):
                 res.add("ROB-002", BLOCK, f"{path}:{start} catches {param or 'Exception'} and does not rethrow",
@@ -201,4 +265,5 @@ def run(repo: str, base: str, manifest_path: str) -> Result:
             elif results.get(tid.lower()) != "PASS":
                 res.add("ROB-005", BLOCK, f"{aid}: error-path test {tid} has no PASS result on the branch "
                         f"(actual {results.get(tid.lower())!r})", evidence=tid)
+    _apply_approvals(res, doc, approvals_file)
     return res.finish()

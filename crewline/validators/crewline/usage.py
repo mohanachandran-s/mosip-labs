@@ -39,6 +39,10 @@ was written after started_at. `CLAUDE_CONFIG_DIR` overrides ~/.claude.
   USE-016  wall clock is past 80% of the plan session (5h) or the week's task time                    WARN
 
 Exceeding a budget is WAITING_FOR_USER: continue (attributed exception on token_budget), split the task, or abort.
+A recorded `crewline approval add --exception --gate token_budget [--budget-limit <tokens>]` (or a standing approval
+naming token_budget) turns USE-003, USE-004, USE-015 and the USE-014 reserve refusal into WARN naming the exception.
+With --budget-limit, spend past that new ceiling blocks again. Per-subagent hygiene (USE-011, USE-014 for one
+subagent over its cap) stays BLOCK: the fix is a fresh subagent with a packet, not more budget.
 """
 from __future__ import annotations
 
@@ -330,6 +334,7 @@ def report(manifest_path: str, transcripts: list[str], out: str | None = None) -
                    f"{overall['budgeted']:,}, waiting on a person {overall['waited']:,}); {md}")
     for stage, b in by_stage.items():
         res.add("USE-STAGE", INFO, f"{stage}: {b['calls']} calls, fresh {b['fresh']:,}, total {b['total']:,}")
+    _accept(res, doc, int(overall.get("budgeted") or 0))
     return res.finish()
 
 
@@ -438,6 +443,59 @@ def _week_minutes(manifest_path: str) -> float:
     return total
 
 
+RESERVE = "refuse the call before it starts"
+ACCEPTABLE = {"USE-003", "USE-004", "USE-015"}
+
+
+def budget_exception(doc: dict) -> dict | None:
+    """The newest attributed token_budget exception still in force (or a standing approval naming token_budget).
+
+    Returns the record plus `ref`, the id the report cites: `exceptions[<i>] by <approver> at <timestamp>`.
+    """
+    rows = [(i, e) for i, e in enumerate(doc.get("exceptions") or []) if isinstance(e, dict)
+            and e.get("gate") == "token_budget" and not e.get("removed_at") and not e.get("test_ids")
+            and e.get("approver") and e.get("reason") and e.get("timestamp")]
+    if rows:
+        i, e = rows[-1]
+        return {**e, "ref": f"exceptions[{i}] by {e['approver']} at {e['timestamp']}"}
+    from .manifest import standing_gates
+    if "token_budget" in standing_gates(doc):
+        for i, a in reversed(list(enumerate(doc.get("approvals") or []))):
+            if a.get("action") == "standing" and "token_budget" in (a.get("gates") or []):
+                return {**a, "ref": f"approvals[{i}] (standing) by {a.get('approver')} until {a.get('expires')}"}
+    return None
+
+
+def _limit(exc: dict) -> int | None:
+    try:
+        value = int(exc.get("budget_limit") or 0)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _accept(res: Result, doc: dict, spent: int, reserve: int = 0) -> None:
+    """Budget findings a person accepted become WARN naming the exception; past its --budget-limit they stay BLOCK."""
+    exc = budget_exception(doc)
+    if not exc:
+        return
+    limit = _limit(exc)
+    res.inputs["token_budget_exception"] = exc["ref"]
+    for f in res.findings:
+        if f.severity != BLOCK:
+            continue
+        is_reserve = f.rule_id == "USE-014" and f.message.startswith(RESERVE)
+        if f.rule_id not in ACCEPTABLE and not is_reserve:
+            continue
+        need = spent + (reserve if is_reserve else 0)
+        if limit and f.rule_id in ("USE-003", "USE-014") and need > limit:
+            f.message += f"; past the {limit:,} that token_budget exception {exc['ref']} allowed"
+            f.remediation = "WAITING_FOR_USER: a new exception with a higher --budget-limit, split the task, or abort"
+            continue
+        f.severity = WARN
+        f.message += f"; accepted by token_budget exception {exc['ref']}" + (f" (up to {limit:,})" if limit else "")
+
+
 def _reserve(doc: dict, budget: dict, data: dict, res: Result) -> None:
     """Refuse the call before it starts when the remaining budget cannot cover its reserve."""
     overall = data.get("overall") if isinstance(data.get("overall"), dict) else {}
@@ -456,8 +514,9 @@ def _reserve(doc: dict, budget: dict, data: dict, res: Result) -> None:
         return
     if per_task and per_sub and spent + per_sub > per_task:
         res.add("USE-014", BLOCK,
-                f"refuse the call before it starts: {spent:,} spent plus a reserve of {per_sub:,} exceeds per_task {per_task:,}",
+                f"{RESERVE}: {spent:,} spent plus a reserve of {per_sub:,} exceeds per_task {per_task:,}",
                 remediation="split the task, or a person records a token_budget exception")
+    res.inputs["_spent"], res.inputs["_reserve"] = spent, per_sub
     try:
         reserve_min = float(budget.get("reserve_min") or 0)
         wall = int(budget.get("wall_min") or 0)
@@ -465,7 +524,7 @@ def _reserve(doc: dict, budget: dict, data: dict, res: Result) -> None:
         return
     if wall and reserve_min and _working_minutes(doc) + reserve_min > wall:
         res.add("USE-015", BLOCK,
-                f"refuse the call before it starts: wall clock plus a reserve of {reserve_min:.0f} min exceeds wall_min {wall}",
+                f"{RESERVE}: wall clock plus a reserve of {reserve_min:.0f} min exceeds wall_min {wall}",
                 remediation="stop, or a person records a token_budget exception")
 
 
@@ -559,6 +618,8 @@ def hook_check(manifest_path: str, tool: str = "", event: str = "") -> Result:
                         f"(per_subagent {cap:,}, context_warn {ctx:,}); hand back a progress packet",
                         remediation="start a fresh subagent with the packet; do not SendMessage this one")
     _wall(doc, budget, res, manifest_path)
+    spent = int(res.inputs.pop("_spent", 0) or 0) or int(((data.get("overall") or {}).get("budgeted")) or 0)
+    _accept(res, doc, spent, int(res.inputs.pop("_reserve", 0) or 0))
     return res.finish()
 
 

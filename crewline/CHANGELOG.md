@@ -9,6 +9,25 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.10.0
+Fixes from MOSIP-45850 (partner-management-services) on 0.9.0: two decisions the user recorded in the task did not count.
+MINOR: ROB-002 now also covers `catch (RuntimeException e)` and a multi-catch with a broad member, so a catch that passed
+before can fail now. Tasks in progress: run `crewline gates refresh`, and approve a catch you mean to keep (below).
+- **Robustness reads rule approvals (B77, B78).** `crewline approval add --rule ROB-002 --target <file>:<line>` wrote to
+  the task's `approvals.yaml`, but `robustness` never read it, so the gate stayed FAIL ("0 approved") and the task could not
+  leave DETERMINISTIC_VALIDATION (TRN-004). The gate now marks a finding APPROVED when an approvals row has its rule and
+  names its path, `path:line` or evidence, like test-integrity. When every BLOCK finding is approved the gate PASSes, so
+  the state move accepts it. `--ac AC-1` ties the decision to an acceptance criterion (shown as `approver (AC-1)`); an AC id
+  not on the task is not honoured (ROB-007 WARN). A `path:line` target is tied to that line: moving the catch asks again.
+  `crewline robustness --approvals <file>` overrides the default (`approvals.yaml` beside the manifest).
+- **ROB-002 by another name (B79).** `RuntimeException` and `java.lang.*` spellings, and multi-catch such as
+  `catch (IOException | Exception e)`, are broad catches. A module's own type (`MyRuntimeException`) is not.
+- **Token budget exceptions are read (B81).** `crewline usage` said to record a `token_budget` exception and then ignored
+  it. An attributed exception (or a standing approval naming `token_budget`) now turns USE-003, USE-004, USE-015 and the
+  USE-014 "refuse before it starts" check into WARN naming it (`exceptions[<i>] by <approver> at <timestamp>`).
+  `--budget-limit <tokens>` on that exception sets a new ceiling; spend past it blocks again, so the next overrun asks the
+  user. Per-subagent checks (USE-011, USE-014 for one subagent over its cap) stay BLOCK: the fix is a fresh subagent.
+
 ## 0.9.0
 Fixes from a refactor run (#143, MOSIP-45834 partner-management-services). MINOR: two new refusals (REC-006, COV-013);
 both stop something that never worked or that the user decides, so tasks in progress continue.
