@@ -11,7 +11,8 @@ because Claude Code updates an installed plugin only when that version changes. 
 
 ## 0.11.1
 PATCH: fixes from MOSIP-45850 (partner-management-services) on 0.10.0 and 0.11.0. No rule or gate becomes stricter. A task
-blocked only by a finished subagent's overrun, or by findings already on its base, can continue after `crewline gates refresh`.
+blocked only by a finished subagent's overrun, by findings already on its base, or by a committed sibling task waiting
+for a push, can continue (`crewline gates refresh`, or `crewline task activate`).
 - **A finished subagent's overrun no longer blocks the task forever (B82).** A subagent from an earlier session went
   over `per_subagent`. USE-011 stayed BLOCK whatever the person decided, because spend already made cannot be undone.
   The USE-014 hook also refused every `Agent`/`SendMessage` while any subagent was over its cap, so "start a fresh
@@ -31,6 +32,12 @@ blocked only by a finished subagent's overrun, or by findings already on its bas
   introduced by this task"), to raise as a follow-up. A new finding still blocks. ROLE-001 compares role keys and
   keeps only the new ones. ROLE-002 already compares recorded runs and is unchanged. Without a known base, every BLOCK
   still blocks.
+- **A task can be activated to commit its own work while finished siblings wait for a push (B94).** TSK-013 refused
+  `task activate` whenever another open task listed the same checkout and the checkout had any uncommitted change.
+  MOSIP-45834 and MOSIP-45841 were committed and only waiting for a push, so they stayed open, and the uncommitted
+  changes were MOSIP-45836's own: it could not activate, write its allow-list or commit. Now a dirty path blocks only
+  when the other task's plan covers it (`approved_paths` or a `scope_change` grant) and this task's does not; the
+  message names the paths. A task with no `approved_paths` still covers every path.
 
 ## 0.11.0
 MINOR: `crewline skill-surface` checks the instruction files Crewline ships (#177). Tasks in progress are unchanged. The check runs in Crewline's own CI, beside the adapter sync.
