@@ -9,6 +9,23 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.12.1
+PATCH, from MOSIP-45836 reaching COMMIT_PR on 0.12.0 (B101). No gate becomes stricter, except that `approval add --rule`
+now refuses an agent's name as approver (MAN-010), as every other approval already did.
+- **The COMMIT_PR scans read only this repository.** `practice` and `http_contract` walked the whole checkout,
+  including `.crewline-work/` (other tasks' worktrees and copies) and any checkout nested in it. The base comparison
+  has none of those, so their findings looked new: 102 of MOSIP-45836's 109 blocks. Both scans now prune build output,
+  `.crewline-work/` and any directory with its own `.git` while walking. On that task the check went from 109 blocks to 7,
+  and from about 70 s to 14 s (it no longer walks 656 MB of kept evidence).
+- **A person can accept a COMMIT_PR scan finding.** A row in the task's `approvals.yaml` (`approval add --rule <id>
+  --target <path or glob>`, or `rules:` in a `crewline decide` file) marks a matching `practice` or `http_contract`
+  finding APPROVED by that person, as the robustness and expected-diff gates already do. Another rule or path is not
+  covered. Example: PKG-001 on `local-dev-setup/**`, dummy values of a local stack that no image or chart packages.
+- **FIX-001 asks for a fix proof only when a review finding was fixed.** A finding accepted as a known limitation was not
+  fixed, so it needs no red-then-green proof. When a fixed finding has no possible pre-fix run (the file was untracked),
+  the person can approve FIX-001 on `evidence/fix-proof.json` with what verified the fix; the finding stays in the report
+  as APPROVED.
+
 ## 0.12.0
 MINOR: stop the loops without lowering a gate (I55, I56, B98, B100, S53). New rules LOOP-002, DEF-001, REC-006 and
 EVD-020 can refuse a move that 0.11.1 allowed. Tasks in progress continue: read this entry, and tell the user that a

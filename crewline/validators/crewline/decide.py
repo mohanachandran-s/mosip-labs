@@ -17,6 +17,8 @@ written; with --apply it records all of it or none of it. Only a person runs it 
       to: MOSIP-1
       gates: [build, unit_tests, system_tests]
       reason: one combined run at the end of MOSIP-1
+    rules:                             # a finding a person accepts (approval add --rule), read by the gate
+      - {rule: PKG-001, target: local-dev-setup/**, reason: ..., ac: AC-1}
     approvals:
       - {for: commit_pr, reason: ..., scope: ...}
 
@@ -58,11 +60,20 @@ def _steps(data: dict, by: str, source: str) -> list[tuple[str, callable]]:
         steps.append((f"defer {', '.join(d.get('gates') or [])} to {d.get('to')}: {d.get('reason')}",
                       lambda p: records.defer_gates(p, list(d.get("gates") or []), str(d.get("to") or ""), by,
                                                     str(d.get("reason") or ""))))
+    for rule in data.get("rules") or []:
+        steps.append((f"rule approval {rule.get('rule')} on {rule.get('target')}: {rule.get('reason')}",
+                      lambda p, r=rule: _add_rule(p, r, by)))
     for apr in data.get("approvals") or []:
         steps.append((f"approval {apr.get('for')}: {apr.get('reason')}",
                       lambda p, a=apr: records.approval_add(p, str(a.get("for") or ""), by, str(a.get("reason") or ""),
                                                             str(a.get("scope") or ""), targets=a.get("targets"))))
     return steps
+
+
+def _add_rule(manifest_path: str, rule: dict, by: str) -> Result:
+    from .expected_diff import add_rule
+    return add_rule(str(Path(manifest_path).parent / "approvals.yaml"), str(rule.get("rule") or ""),
+                    str(rule.get("target") or ""), by, str(rule.get("reason") or ""), rule.get("ac"))
 
 
 def _run_all(path: str, steps) -> list[tuple[str, Result]]:
@@ -91,7 +102,7 @@ def run(manifest_path: str, decision_file: str, apply: bool = False) -> Result:
         return res.finish()
     steps = _steps(data, by, source or "decide")
     if not steps:
-        res.add("DEC-001", BLOCK, "nothing to record: limitations, decisions, exceptions, defer or approvals")
+        res.add("DEC-001", BLOCK, "nothing to record: limitations, decisions, exceptions, defer, rules or approvals")
         return res.finish()
 
     # Every record is made on a copy first: a refusal anywhere means nothing is written.
@@ -99,7 +110,7 @@ def run(manifest_path: str, decision_file: str, apply: bool = False) -> Result:
     with tempfile.TemporaryDirectory() as td:
         copy_dir = Path(td) / "tasks" / task.parent.name
         copy_dir.mkdir(parents=True)
-        for f in (task, task.with_name(task.name + ".sha256")):
+        for f in (task, task.with_name(task.name + ".sha256"), task.with_name("approvals.yaml")):
             if f.is_file():
                 shutil.copy2(f, copy_dir / f.name)
         trial = _run_all(str(copy_dir / task.name), steps)
@@ -117,7 +128,7 @@ def run(manifest_path: str, decision_file: str, apply: bool = False) -> Result:
         return res
 
     from .audit import append, restore, snapshot
-    saved = snapshot([task, task.with_name(task.name + ".sha256")])
+    saved = snapshot([task, task.with_name(task.name + ".sha256"), task.with_name("approvals.yaml")])
     done = _run_all(str(task), steps)
     if any(one.status != "PASS" for _, one in done):
         restore(saved)

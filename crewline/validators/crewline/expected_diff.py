@@ -100,6 +100,11 @@ def add_rule(path: str, rule_id: str, target: str, approver: str, reason: str, a
     """Append one rule approval to approvals.yaml. A file that does not parse is left untouched."""
     import os
     from .result import BLOCK, Result
+    from .records import _is_agent
+    if _is_agent(approver):
+        res = Result("approval-rule", inputs={"file": path, "rule_id": rule_id, "target": target})
+        res.add("MAN-010", BLOCK, f"{approver!r} is an agent: a person approves a finding")
+        return res.finish()
     if os.environ.get("CREWLINE_SUBAGENT") == "1":
         res = Result("approval-rule", inputs={"file": path, "rule_id": rule_id, "target": target})
         res.add("APR-003", BLOCK, "an approval is recorded only from a human terminal",

@@ -50,7 +50,7 @@ from pathlib import Path
 
 import yaml
 
-from .result import BLOCK, INFO, WARN, Result
+from .result import BLOCK, INFO, WARN, Finding, Result
 
 CORE = Path(__file__).resolve().parents[2]
 WORKFLOW = CORE / "core" / "workflow.yaml"
@@ -1135,6 +1135,36 @@ def _only_new(findings: list, base_findings: list, base: str) -> list:
     return out
 
 
+def _rule_approved(manifest_path: str, findings: list) -> list:
+    """A COMMIT_PR scan finding a person accepted (B101): a row in the task's approvals.yaml (`crewline approval add
+    --rule <id> --target <path or glob>`), the same route the robustness and expected-diff gates read. The finding stays
+    in the report as APPROVED by that person; a row for another rule or path covers nothing."""
+    if not manifest_path:
+        return findings
+    approvals = Path(manifest_path).parent / "approvals.yaml"
+    if not approvals.is_file():
+        return findings
+    import fnmatch
+    from .expected_diff import load_approvals
+    try:
+        rows = load_approvals(str(approvals))
+    except (OSError, ValueError):
+        return findings
+    for row in rows:
+        if str(row.get("status", "")).upper().startswith(("SUPERSEDED", "REVOKED")):
+            continue
+        rule, target = str(row.get("rule_id") or ""), str(row.get("target") or "").replace("\\", "/")
+        if not rule or not target or not row.get("approver") or not row.get("reason"):
+            continue
+        for f in findings:
+            if f.rule_id != rule or f.severity != BLOCK or f.approved_by:
+                continue
+            where = (f.path or f.message.split(":", 1)[0]).replace("\\", "/")
+            if where == target or fnmatch.fnmatchcase(where, target):
+                f.approved_by = str(row["approver"])
+    return findings
+
+
 def _practice(doc: dict, res: Result, manifest_path: str = "") -> None:
     from .practice import run
     decisions = [str(row.get("key")) for row in doc.get("decisions") or [] if isinstance(row, dict)]
@@ -1145,12 +1175,8 @@ def _practice(doc: dict, res: Result, manifest_path: str = "") -> None:
         probe = run(path, decisions)
         base = _repo_base(doc, entry)
         tree = _base_tree(path, base) if base else None
-        if tree is not None:
-            res.findings.extend(_only_new(probe.findings, run(str(tree), decisions).findings, base))
-            continue
-        for finding in probe.findings:
-            if finding.severity == BLOCK:
-                res.findings.append(finding)
+        found = _only_new(probe.findings, run(str(tree), decisions).findings, base) if tree is not None             else [f for f in probe.findings if f.severity == BLOCK]
+        res.findings.extend(_rule_approved(manifest_path, found))
 
 
 def _consolidation(doc: dict, res: Result) -> None:
@@ -1185,11 +1211,10 @@ def _http_contract(manifest_path: str, doc: dict, res: Result) -> None:
         if tree is not None:
             # ROLE-002 compares recorded runs (already a base-vs-branch check), so it is never downgraded here
             base_findings = [f for f in http_contract.run(str(tree), evidence=evidence).findings if f.rule_id != "ROLE-002"]
-            res.findings.extend(_only_new(probe.findings, base_findings, base))
-            continue
-        for finding in probe.findings:
-            if finding.severity == BLOCK:
-                res.findings.append(finding)
+            found = _only_new(probe.findings, base_findings, base)
+        else:
+            found = [f for f in probe.findings if f.severity == BLOCK]
+        res.findings.extend(_rule_approved(manifest_path, found))
 
 
 def _fix_proof(manifest_path: str, doc: dict, res: Result) -> None:
@@ -1199,18 +1224,27 @@ def _fix_proof(manifest_path: str, doc: dict, res: Result) -> None:
         for value in findings.values():
             if isinstance(value, list):
                 rows.extend(row for row in value if isinstance(row, dict))
-    if not rows:
+    # A finding accepted as a known limitation was not fixed, so there is nothing to prove red-then-green (B101).
+    fixed = [str(row.get("id")) for row in rows if str(row.get("status") or "open").lower() != "accepted"]
+    if not fixed:
         return
     proof = Path(manifest_path).parent / "evidence" / "fix-proof.json"
     try:
         data = json.loads(proof.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        res.add("FIX-001", BLOCK, "a review finding needs evidence/fix-proof.json: red on the pre-fix tree, green after",
-                remediation="record before_exit_code (non-zero) and after_exit_code 0")
-        return
-    before, after = data.get("before_exit_code"), data.get("after_exit_code")
-    if before in (0, "0", None) or after not in (0, "0"):
-        res.add("FIX-001", BLOCK, "fix-proof.json must show a failing before_exit_code and after_exit_code 0")
+        data = None
+    if data is None:
+        found = [Finding("FIX-001", BLOCK, f"a fixed review finding ({', '.join(fixed)}) needs evidence/fix-proof.json: "
+                         "red on the pre-fix tree, green after", path="evidence/fix-proof.json",
+                         remediation="record before_exit_code (non-zero) and after_exit_code 0; when no pre-fix run is "
+                                     "possible, the person approves it: approval add --rule FIX-001 --target "
+                                     "evidence/fix-proof.json --reason <what verified the fix>")]
+    else:
+        before, after = data.get("before_exit_code"), data.get("after_exit_code")
+        found = [] if before not in (0, "0", None) and after in (0, "0") else [
+            Finding("FIX-001", BLOCK, "fix-proof.json must show a failing before_exit_code and after_exit_code 0",
+                    path="evidence/fix-proof.json")]
+    res.findings.extend(_rule_approved(manifest_path, found))
 
 
 def _refactor_smoke(manifest_path: str, doc: dict, res: Result) -> None:

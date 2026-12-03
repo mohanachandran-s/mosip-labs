@@ -15,6 +15,7 @@ import zipfile
 from pathlib import Path
 
 from .gitio import git
+from .practice import walk
 from .result import BLOCK, INFO, Result
 
 ADVICE = re.compile(r"@ControllerAdvice")
@@ -92,7 +93,7 @@ def report_claims(report: str) -> Result:
 
 def _advices(root: Path) -> list[dict]:
     rows = []
-    for path in root.rglob("*.java"):
+    for path in walk(root, (".java",)):
         if "target" in path.parts:
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -100,7 +101,7 @@ def _advices(root: Path) -> list[dict]:
             continue
         order = ORDER.search(text)
         rows.append({"file": path.relative_to(root).as_posix(), "order": order.group(1).strip() if order else ""})
-    for jar in root.rglob("*.jar"):
+    for jar in walk(root, (".jar",), keep_target=True):
         if "target" in jar.parts:
             continue
         try:
@@ -128,15 +129,15 @@ def _has_status_evidence(evidence: str | None) -> bool:
 
 def _missing_roles(root: Path) -> list[str]:
     keys = set()
-    for path in root.rglob("*.java"):
+    for path in walk(root, (".java",)):
         if "target" in path.parts:
             continue
         keys.update(ROLE.findall(path.read_text(encoding="utf-8", errors="replace")))
     if not keys:
         return []
     config = []
-    for path in root.rglob("*"):
-        if path.suffix.lower() not in (".properties", ".yml", ".yaml") or "target" in path.parts:
+    for path in walk(root, (".properties", ".yml", ".yaml")):
+        if "target" in path.parts:
             continue
         if "test" not in path.as_posix().lower():
             continue

@@ -323,3 +323,69 @@ def test_status_shows_deferrals_both_ways_and_returns(tmp_path, monkeypatch):
     assert "deferred to T2: build, system_tests" in s3 and "returns so far: IMPLEMENTATION 1" in s3
     s2 = records.status(t2).to_text()
     assert "deferred here" in s2 and "build from T3" in s2
+
+
+# --- B101: scans skip the task workspace and nested checkouts; rule approvals at COMMIT_PR --------------------------
+
+from crewline import expected_diff, practice  # noqa: E402
+from crewline.result import Finding  # noqa: E402
+
+
+def test_scans_skip_the_task_workspace_and_nested_checkouts(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.properties").write_text("x=1\n", encoding="utf-8")
+    other = tmp_path / ".crewline-work" / "worktrees" / "T1" / "src"
+    other.mkdir(parents=True)
+    (other / "b.properties").write_text("y=1\n", encoding="utf-8")
+    nested = tmp_path / "copy"
+    (nested / ".git").mkdir(parents=True)
+    (nested / "c.properties").write_text("z=1\n", encoding="utf-8")
+    names = {p.name for p in practice.walk(tmp_path, (".properties",))}
+    assert names == {"a.properties"}
+
+
+def test_a_person_can_approve_a_commit_pr_scan_finding(tmp_path, monkeypatch):
+    monkeypatch.delenv("CREWLINE_SUBAGENT", raising=False)
+    m = write(tmp_path, doc())
+    f1 = Finding("PKG-001", BLOCK, "local-dev-setup/deps/docker-compose.yml: credential PGPASSWORD is in a packaged file")
+    f2 = Finding("PKG-001", BLOCK, "partner/src/main/resources/application.properties: credential x is in a packaged file")
+    f3 = Finding("ACT-001", BLOCK, "local-dev-setup/deps/mosip-config/a.properties: actuator exposure")
+    assert manifest._rule_approved(m, [f1, f2, f3]) and not any(f.approved_by for f in (f1, f2, f3))
+    res = expected_diff.add_rule(str(tmp_path / "approvals.yaml"), "PKG-001", "local-dev-setup/**", "Mohan",
+                                 "local-only dummy values, never packaged")
+    assert res.status == "PASS"
+    manifest._rule_approved(m, [f1, f2, f3])
+    assert f1.approved_by == "Mohan" and not f2.approved_by and not f3.approved_by   # same rule, other path; other rule
+    assert "MAN-010" in ids(expected_diff.add_rule(str(tmp_path / "approvals.yaml"), "PKG-001", "x", "code-reviewer", "r"))
+
+
+def test_decide_records_rule_approvals(tmp_path, monkeypatch):
+    monkeypatch.delenv("CREWLINE_SUBAGENT", raising=False)
+    (tmp_path / "tasks" / "T").mkdir(parents=True)
+    m = write(tmp_path / "tasks" / "T", doc())
+    f = tmp_path / "d.yaml"
+    f.write_text(yaml.safe_dump({"by": "Mohan", "rules": [{"rule": "ACT-001", "target": "local-dev-setup/**",
+                                                           "reason": "local stack only"}]}), encoding="utf-8")
+    assert decide.run(m, str(f)).status == "PASS" and not (tmp_path / "tasks" / "T" / "approvals.yaml").exists()
+    assert decide.run(m, str(f), apply=True).status == "PASS"
+    rows = yaml.safe_load((tmp_path / "tasks" / "T" / "approvals.yaml").read_text(encoding="utf-8"))["approvals"]
+    assert rows[0]["rule_id"] == "ACT-001" and rows[0]["approver"] == "Mohan"
+
+
+def test_fix_proof_only_for_fixed_findings_and_a_person_may_approve_its_absence(tmp_path, monkeypatch):
+    monkeypatch.delenv("CREWLINE_SUBAGENT", raising=False)
+    d = doc()
+    d["reviews"]["findings"] = {"fresh_context_review": [{"id": "F-1", "severity": "MINOR", "status": "accepted"}]}
+    m = write(tmp_path, d)
+    r = Result("t")
+    manifest._fix_proof(m, d, r)
+    assert not r.findings                                                          # accepted, not fixed: no proof
+    d["reviews"]["findings"]["implementation_review"] = [{"id": "R1-1", "severity": "MAJOR", "status": "fixed"}]
+    r = Result("t")
+    manifest._fix_proof(m, d, r)
+    assert r.findings[0].rule_id == "FIX-001" and not r.findings[0].approved_by and "R1-1" in r.findings[0].message
+    expected_diff.add_rule(str(tmp_path / "approvals.yaml"), "FIX-001", "evidence/fix-proof.json", "Mohan",
+                           "script untracked before the fix; verified by r1-report-parse.json and review 2")
+    r = Result("t")
+    manifest._fix_proof(m, d, r)
+    assert r.findings[0].approved_by == "Mohan" and r.finish().status == "PASS"
