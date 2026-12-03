@@ -168,6 +168,12 @@ def _segments(command: str) -> list[str]:
     return [p.strip() for p in parts if p.strip()]
 
 
+# B103: the command word, not any `.net` in a URL or host name (`mosip.atlassian.net` was refused as `net use`).
+OS_CMD = re.compile(r"(?<![\w.\-/\\:@])(?:subst|setx|mklink)(?:\.exe)?(?=\s|$)"
+                    r"|(?<![\w.\-/\\:@])net(?:\.exe)?\s+(?:use|user|localgroup|group|share|session|start|stop|accounts|"
+                    r"config|time|view|file|pause|continue)\b")
+
+
 def classify_shell(command: str) -> str:
     """Map a shell command to a guard action: deny_*, commit, push, pr, other."""
     text = (command or "").strip()
@@ -245,7 +251,7 @@ def _classify_one(text: str) -> str:
             return "deny_dump"
         if RAW_SUITE.search(low):
             return "deny_raw_suite"
-    if re.search(r"\b(subst|setx|mklink|net)\b", low) or ("executionpolicy" in low and "bypass" in low):
+    if OS_CMD.search(low) or ("executionpolicy" in low and "bypass" in low):
         return "deny_os"
     if (re.search(r"(^|[\s;&|])rm(\.exe)?\s+", low) and re.search(r"-[a-z]*r", low) and re.search(r"-[a-z]*f|--force\b", low)) \
             or (re.search(r"\bremove-item\b", low) and "recurse" in low and "force" in low):

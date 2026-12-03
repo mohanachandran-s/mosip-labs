@@ -9,6 +9,13 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.13.1
+
+- **B103: GRD-002 no longer reads `.net` in a URL as the Windows `net` command.** `crewline task new --from-jira
+  https://mosip.atlassian.net/...` was refused as an OS-level change. The guard now matches `subst`, `setx` and `mklink`
+  only as command words, and `net` only as a command followed by a subcommand (`net use`, `net user`, ...). PATCH: the
+  guard refuses less, never more.
+
 ## 0.13.0
 
 Two new or stricter rules (MINOR). Both come from the PMS run, where T3 spent 49.2M weighted tokens against an 8M budget
