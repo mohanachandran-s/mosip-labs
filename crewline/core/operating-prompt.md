@@ -32,7 +32,7 @@ Rules: ASB-001, ASB-002. A task with `scope.as_built_commit` enters IMPLEMENTATI
 
 ## G. Spend before you call
 
-Rules: USE-014, USE-015. Do not start a subagent or a long run when the remaining token budget cannot cover that call's reserve, or the remaining wall clock cannot cover `reserve_min`. When the budget is already exceeded, the task waits: an attributed `token_budget` exception, a split, or a stop.
+Rules: USE-014, USE-015, USE-019. Do not start a subagent or a long run when the remaining token budget cannot cover that call's reserve, or the remaining wall clock cannot cover `reserve_min`. When the budget is already exceeded, the task waits: an attributed `token_budget` exception, a split, or a stop. An exception without `--budget-limit` covers the spend when it was recorded plus one more per-task budget; past that, ask the person again. When a forward transition returns USE-019, stop and ask the person to type `/compact`, then repeat the transition.
 
 ## H. One audit row per decision
 

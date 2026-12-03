@@ -118,7 +118,7 @@ def test_token_budget_exception_turns_use003_and_use004_into_warn(tmp_path):
     res = usage.report(m, [str(tr)])
     assert _finding(res, "USE-003").severity == BLOCK and _finding(res, "USE-004").severity == BLOCK
     exc = {"action": "gate_exception", "gate": "token_budget", "approver": "mohan", "reason": "continue",
-           "scope": "task", "timestamp": "2026-11-19T10:05:00Z"}
+           "scope": "task", "timestamp": "2026-11-19T10:05:00Z", "budget_spent": 4500}   # I58: covers 4500 + per_task
     m, tr = _over_budget(tmp_path, [exc])
     res = usage.report(m, [str(tr)])
     use003, use004 = _finding(res, "USE-003"), _finding(res, "USE-004")

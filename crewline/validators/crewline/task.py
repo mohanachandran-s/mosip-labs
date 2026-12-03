@@ -125,9 +125,14 @@ def _budget_note(doc: dict) -> str:
         try:
             data = json.loads(usage.read_text(encoding="utf-8"))
             overall = data.get("overall") or {}
-            cap = (data.get("budget") or {}).get("per_task")
-            return f"tokens {overall.get('total', 0)}/{cap}"
-        except (OSError, ValueError):
+            budget = data.get("budget") or {}
+            cap, metric = budget.get("per_task"), budget.get("metric") or "weighted"
+            spent = overall.get("budgeted", overall.get(metric, 0)) or 0
+            note = f"tokens {metric} {int(spent):,}/{int(cap):,}" if cap else f"tokens {metric} {int(spent):,}"
+            if cap and spent > cap:
+                note += f" ({spent / cap:.1f}x)"
+            return note
+        except (OSError, ValueError, TypeError):
             pass
     return "tokens unmetered (run crewline usage, or Cursor fire-break)"
 

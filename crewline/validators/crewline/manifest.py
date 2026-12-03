@@ -548,12 +548,40 @@ def _over_budget(manifest_path: str, doc: dict, res: Result) -> None:
     cap, spent = budget.get("per_task"), overall.get("budgeted", 0)
     if isinstance(cap, bool) or not isinstance(cap, int) or isinstance(spent, bool) or not isinstance(spent, (int, float)) or spent <= cap:
         return
-    waived = any(e.get("gate") == "token_budget" and not e.get("removed_at") and not e.get("test_ids")
-                 for e in doc.get("exceptions") or [])
-    if waived:
+    from .usage import budget_exception, exception_ceiling
+    exc = budget_exception(doc)
+    if exc:
+        ceiling, basis = exception_ceiling(exc, cap)
+        if ceiling is None or spent <= ceiling:
+            return
+        res.add("USE-003", BLOCK, f"recorded budget {spent:,} {budget.get('metric') or 'weighted'} is past the "
+                f"{ceiling:,} that token_budget exception {exc['ref']} covers ({basis}); the next transition waits "
+                "for the user", remediation="WAITING_FOR_USER: the person decides again: a new token_budget exception "
+                "(with --budget-limit, or in a decide file), split the task, or abort")
         return
     res.add("USE-003", BLOCK, f"recorded budget {spent:,} weighted exceeds {cap:,}; the next transition waits for the user",
             remediation="crewline usage, then an exception for token_budget or a smaller task")
+
+
+_NO_COMPACT_TARGETS = {"WAITING_FOR_USER", "S_ESCALATE", "FAILURE_TRIAGE"}
+
+
+def _compact_first(ctx: "Ctx", manifest_path: str, doc: dict, src: str | None, to_state: str, res: Result) -> None:
+    """I58: a forward stage change under Claude Code with the main context over context_warn waits for /compact.
+
+    Packets and records are complete at a stage boundary, so compacting there loses little and every later call
+    re-reads a fraction of the context. Going back, waiting on the user and triage are never held up.
+    """
+    if not src or to_state in _NO_COMPACT_TARGETS or src not in ctx.wf["states"] or to_state not in ctx.wf["states"]:
+        return
+    if ctx.idx(to_state) <= ctx.idx(src):
+        return
+    from . import usage
+    why = usage.compact_required(manifest_path, doc)
+    if why:
+        res.add("USE-019", BLOCK, f"compact before {to_state}: {why}",
+                remediation="stop and ask the person to type /compact (an agent cannot run it), then repeat this "
+                            "transition; records and packets carry the task across the compaction")
 
 
 def _version_drift(doc: dict, res: Result) -> None:
@@ -829,6 +857,7 @@ def transition(manifest_path: str, to_state: str) -> Result:
                 "and defer", remediation="crewline regression-decision --manifest <m> --fix --approver <who> --reason <why>,"
                 " or --defer --bug <KEY> --record <evidence/full-regression.json> ...")
     _tracker_guard(ctx, src, to_state, res)
+    _compact_first(ctx, manifest_path, doc, src, to_state, res)
     _subtask_guard(ctx, src, to_state, res)
     _before_final_report(ctx, manifest_path, to_state, res)
     _threat_review(ctx, manifest_path, to_state, res)

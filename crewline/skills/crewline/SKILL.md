@@ -12,7 +12,7 @@ Core: `${CLAUDE_PLUGIN_ROOT}` (the installed plugin). This file is a thin adapte
 **Token fire-break:** after INTAKE read `core/principles.summary.md`, not `principles.md`, and do not re-read every agent file. One subagent, smallest packet
 (ACs + FAIL findings). Never paste reports. Never poll. `crewline usage --mark` each step; `crewline usage --manifest <m>`
 (finds the transcript itself) at each stage change and after each subagent hand-back. FAIL the budget -> STOP
-(continue / split / abort). USE-012 on main -> `/compact` or a new session via `crewline resume`. Many-file batches:
+(continue / split / abort). USE-012 on main -> `/compact` or a new session via `crewline resume`; USE-019 at a stage change -> ask the person for `/compact`, then repeat the transition. Many-file batches:
 `packets/FACTS.md` first, ≤4 files per designer, ≤2 designers at once, fresh run instead of SendMessage past ~120k.
 Every call re-reads ~100k of fixed context: batch independent reads into one shell call. Multi-repo task from a parent
 folder: `crewline task new --type <t> --id <id> --repo <primary> --repo <dependency>` (fills `scope.repositories`);
@@ -107,7 +107,7 @@ into the chat; poll a long command or PR check; continue past a failed `token_bu
 
 ## Named rails
 
-The operating prompt cites these rule ids. This skill repeats them so a session that loaded only this file still has the id: APR-002, APR-003, MAN-010, GRD-002, GRD-006, TIN-009, ASB-001, ASB-002, USE-014, USE-015, LOOP-002, REC-006, DEF-001. Follow `core/operating-prompt.md` for what each one refuses.
+The operating prompt cites these rule ids. This skill repeats them so a session that loaded only this file still has the id: APR-002, APR-003, MAN-010, GRD-002, GRD-006, TIN-009, ASB-001, ASB-002, USE-014, USE-015, USE-019, LOOP-002, REC-006, DEF-001. Follow `core/operating-prompt.md` for what each one refuses.
 
 ## Where Crewline is active and where work goes
 

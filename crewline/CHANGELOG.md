@@ -9,6 +9,26 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.13.0
+
+Two new or stricter rules (MINOR). Both come from the PMS run, where T3 spent 49.2M weighted tokens against an 8M budget
+with nothing stopping it, and its main context reached 389k while USE-013 asked for a compact at 150k.
+
+- **I58: a token_budget exception has a ceiling.** With `--budget-limit` the limit is that number, as before. Without one,
+  the exception covers the spend when it was recorded (now stored as `budget_spent`) plus one more `per_task`. An older
+  exception with no recorded spend covers twice `per_task`. Past the ceiling, USE-003 blocks the next transition again
+  and names the exception and how the ceiling was reached. Before, `manifest` treated any token_budget exception as a
+  waiver of every later token. **Tasks in progress:** a task whose spend is already past its exception's ceiling waits
+  at its next transition for the person to decide again (a `decide` file can now carry `budget_limit:` on a
+  token_budget exception).
+- **I58: USE-019, compact before a forward stage change.** Under Claude Code, a forward transition reads the main
+  session's latest call from the end of its transcript. When that context is over `context_warn`, the transition is
+  blocked until the person types `/compact`; then it is repeated. Going back, WAITING_FOR_USER, S_ESCALATE and
+  FAILURE_TRIAGE are never held, nor is a subagent, Cursor or a plain terminal. USE-013 stays as the after-the-fact
+  warning.
+- **B102: `task list` shows the budgeted number.** It printed the raw total (cache reads at full weight, 379M for T3)
+  against a cap compared with `weighted`. It now prints `tokens weighted 49,230,128/8,000,000 (6.2x)`.
+
 ## 0.12.1
 PATCH, from MOSIP-45836 reaching COMMIT_PR on 0.12.0 (B101). No gate becomes stricter, except that `approval add --rule`
 now refuses an agent's name as approver (MAN-010), as every other approval already did.

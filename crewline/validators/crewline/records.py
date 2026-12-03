@@ -402,6 +402,11 @@ def approval_add(path: str, action: str, approver: str, reason: str, scope: str,
             res.add("REC-001", BLOCK, "--budget-limit belongs to an exception on gate token_budget")
             return res.finish()
         rec["budget_limit"] = int(budget_limit)
+    if exception and gate == "token_budget":
+        from .usage import recorded_spend
+        spent = recorded_spend(path)
+        if spent:
+            rec["budget_spent"] = spent          # without --budget-limit the exception covers this plus one per_task
     if named:
         rec["targets"] = named
     if gates:

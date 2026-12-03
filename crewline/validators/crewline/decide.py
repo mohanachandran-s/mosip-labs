@@ -13,6 +13,7 @@ written; with --apply it records all of it or none of it. Only a person runs it 
       - {key: fresh_context_review_F-5, value: accepted ...}
     exceptions:                        # gate exceptions (approval add --exception)
       - {gate: dependency_security, reason: ..., scope: ..., follow_up: MOSIP-1}
+      - {gate: token_budget, reason: ..., budget_limit: 60000000, no_follow_up: spend decision}
     defer:                             # gates a later task verifies instead (DEF-001 holds that task to it)
       to: MOSIP-1
       gates: [build, unit_tests, system_tests]
@@ -54,7 +55,8 @@ def _steps(data: dict, by: str, source: str) -> list[tuple[str, callable]]:
         steps.append((f"exception on {exc.get('gate')}: {exc.get('reason')} (follow-up {exc.get('follow_up') or exc.get('no_follow_up')})",
                       lambda p, e=exc: records.approval_add(p, "gate_exception", by, str(e.get("reason") or ""),
                                                             str(e.get("scope") or e.get("gate") or ""), e.get("gate"), True,
-                                                            e.get("follow_up"), e.get("no_follow_up"), e.get("evidence"))))
+                                                            e.get("follow_up"), e.get("no_follow_up"), e.get("evidence"),
+                                                            budget_limit=e.get("budget_limit"))))
     d = data.get("defer") or {}
     if d:
         steps.append((f"defer {', '.join(d.get('gates') or [])} to {d.get('to')}: {d.get('reason')}",
