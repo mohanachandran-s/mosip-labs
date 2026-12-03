@@ -102,6 +102,14 @@ def review_record(path: str, review: str, result: str, reviewer: str | None = No
             res.add("REC-005", BLOCK, "the reviewer id comes from the subagent context (CREWLINE_REVIEWER), not a typed argument",
                     remediation="the specialist process sets CREWLINE_REVIEWER to its own context id")
             return res.finish()
+    if result == "PASS_WITH_LIMITATIONS":
+        problem = _accepted_findings_problem(doc, review)
+        if problem:
+            res.add("REC-006", BLOCK, problem, remediation=(
+                "record the findings (--findings, status fixed or accepted, with severity), and for each accepted one a "
+                "known limitation a person accepted: crewline limitation add --lim <KL-id> --text <t> --follow-up <key> "
+                "--by <person>; put its id in the finding as \"limitation\". A MAJOR finding is fixed, not accepted"))
+            return res.finish()
     if result == "PASS_CONDITIONAL":
         if not (condition or "").strip() or not (evidence or "").strip() or not Path(evidence).is_file():
             res.add("REC-001", BLOCK, "PASS_CONDITIONAL needs --condition and --evidence <file that shows the condition was met>",
@@ -134,6 +142,39 @@ def review_record(path: str, review: str, result: str, reviewer: str | None = No
         _stamp(doc, review, {"PASS": "PASS", "FINDINGS": "FAIL", "WAIVED": "NOT_APPLICABLE",
                              "NOT_APPLICABLE": "NOT_APPLICABLE"}[result], f"review record {result}")
     return _save(path, doc, res, f"{review} = {result}" + (f" by {reviewer}" if reviewer else ""))
+
+
+MINOR_SEVERITIES = {"MINOR", "LOW", "NIT", "TRIVIAL", "INFO"}
+
+
+def _accepted_findings_problem(doc: dict, review: str) -> str:
+    """PASS_WITH_LIMITATIONS (B100): the review found only MINOR problems, each one either fixed or accepted by a person
+    as a known limitation with a follow-up. Anything else is FINDINGS. Stricter than recording PASS with a note."""
+    rows = ((doc.get("reviews") or {}).get("findings") or {}).get(review)
+    if not rows:
+        return f"{review} has no recorded findings: PASS_WITH_LIMITATIONS lists what was accepted (otherwise PASS)"
+    lims = {k.get("id"): k for k in doc.get("known_limitations") or [] if isinstance(k, dict)}
+    accepted = 0
+    for row in rows:
+        fid, status = row.get("id"), row.get("status")
+        if status == "open":
+            return f"{fid} is still open"
+        if status != "accepted":
+            continue
+        accepted += 1
+        sev = str(row.get("severity") or "").upper()
+        if sev not in MINOR_SEVERITIES:
+            return f"{fid} is {sev or 'of unknown severity'}: only MINOR findings can be accepted"
+        lim = lims.get(row.get("limitation"))
+        if not lim:
+            return f"{fid} names no recorded known limitation (\"limitation\": \"<KL-id>\")"
+        if not (lim.get("follow_up") or lim.get("no_follow_up")):
+            return f"{fid}: limitation {lim['id']} has no follow-up"
+        if not lim.get("accepted_by") or _is_agent(lim["accepted_by"]):
+            return f"{fid}: limitation {lim['id']} was not accepted by a person (limitation add --by <person>)"
+    if not accepted:
+        return f"{review}: no finding is accepted; with every finding fixed the result is PASS"
+    return ""
 
 
 def review_findings(path: str, review: str, findings_file: str) -> Result:
@@ -370,6 +411,38 @@ def approval_add(path: str, action: str, approver: str, reason: str, scope: str,
     return _save(path, doc, res,
                  f"{'exception' if exception else 'approval'} {action} by {approver} "
                  f"file={path} reason={reason} timestamp={rec['timestamp']}")
+
+
+def defer_gates(path: str, gates: list[str], to_task: str, by: str, reason: str) -> Result:
+    """Defer gates to a later task that will run them (I55): one exception per gate, `deferred_to` that task. The later
+    task cannot reach COMMIT_PR until each of these gates PASSES there, not excepted again (DEF-001), so the check is
+    moved, never dropped."""
+    res = Result("defer", inputs={"manifest": path, "gates": gates, "to": to_task})
+    if _is_agent(by) or os.environ.get("CREWLINE_SUBAGENT") == "1":
+        res.add("MAN-010", BLOCK, f"{by!r}: a person defers a gate, from their own terminal")
+        return res.finish()
+    gates = [g for g in dict.fromkeys(gates) if g]
+    if not gates or not to_task or not reason:
+        res.add("REC-001", BLOCK, "defer needs gates, the task that verifies them, and the reason")
+        return res.finish()
+    from .manifest import NEVER_WAIVABLE
+    never = [g for g in gates if g in NEVER_WAIVABLE]
+    if never:
+        res.add("REC-006", BLOCK, f"{', '.join(never)} can never be deferred: run it in this task")
+        return res.finish()
+    doc = _load(path)
+    if to_task == doc.get("task_id"):
+        res.add("REC-001", BLOCK, "a gate is deferred to another task, not to this one")
+        return res.finish()
+    now = _now()
+    exc = doc.setdefault("exceptions", [])
+    for g in gates:
+        if any(e.get("gate") == g and e.get("deferred_to") == to_task and not e.get("removed_at") for e in exc):
+            continue
+        exc.append({"action": "gate_exception", "approver": by, "approver_type": "human", "reason": reason,
+                    "scope": f"{g} of {doc.get('task_id')}, verified by {to_task}", "timestamp": now, "gate": g,
+                    "follow_up": to_task, "deferred_to": to_task})
+    return _save(path, doc, res, f"deferred {', '.join(gates)} to {to_task} by {by}")
 
 
 def approval_remove(path: str, gate: str, approver: str, reason: str) -> Result:
@@ -637,9 +710,13 @@ def tracker_waive(path: str, approver: str, reason: str, scope: str, subtasks: b
 
 
 def limitation_add(path: str, lim_id: str, text: str | None = None, refs: list[str] | None = None,
-                   follow_up: str | None = None, no_follow_up: str | None = None) -> Result:
-    """Add a known limitation, or re-run with the same id to link its follow-up (MAN-019 needs one by FINAL_REPORT)."""
+                   follow_up: str | None = None, no_follow_up: str | None = None, by: str | None = None) -> Result:
+    """Add a known limitation, or re-run with the same id to link its follow-up (MAN-019 needs one by FINAL_REPORT).
+    `by`: the person who accepted it; a review may then pass with it as PASS_WITH_LIMITATIONS (B100)."""
     res = Result("limitation-add", inputs={"manifest": path, "id": lim_id})
+    if by and (_is_agent(by) or os.environ.get("CREWLINE_SUBAGENT") == "1"):
+        res.add("MAN-010", BLOCK, f"{by!r}: a person accepts a limitation, from their own terminal")
+        return res.finish()
     doc = _load(path)
     items = doc.setdefault("known_limitations", [])
     rec = next((k for k in items if k.get("id") == lim_id), None)
@@ -649,7 +726,8 @@ def limitation_add(path: str, lim_id: str, text: str | None = None, refs: list[s
             return res.finish()
         rec = {"id": lim_id}
         items.append(rec)
-    for key, val in (("text", text), ("refs", refs), ("follow_up", follow_up), ("no_follow_up", no_follow_up)):
+    for key, val in (("text", text), ("refs", refs), ("follow_up", follow_up), ("no_follow_up", no_follow_up),
+                     ("accepted_by", by)):
         if val:
             rec[key] = val
     linked = rec.get("follow_up") or rec.get("no_follow_up")
@@ -729,6 +807,24 @@ def status(path: str, closed: bool = False) -> Result:
                 for a in doc.get("approvals") or [] if a.get("action") == "standing"]
     if standing:
         lines.append("standing approvals: " + "; ".join(standing))
+    out_to = {}
+    for e in doc.get("exceptions") or []:
+        if e.get("deferred_to") and not e.get("removed_at"):
+            out_to.setdefault(e["deferred_to"], []).append(e.get("gate"))
+    for other, gs in out_to.items():
+        lines.append(f"deferred to {other}: {', '.join(gs)} (it must pass them there)")
+    here = manifest.deferred_to(path, str(doc.get("task_id") or ""))
+    if here:
+        lines.append("deferred here, must PASS before COMMIT_PR (DEF-001): " + "; ".join(
+            f"{g} from {o} ({manifest._gate(doc, g) or 'not recorded'})" for o, g in here))
+    rounds = {}
+    for h in doc.get("state_history") or []:
+        n = manifest.loop_rounds({**doc, "state_history": []}, h.get("from") or "", h.get("to") or "")
+        if n:
+            rounds[h["to"]] = rounds.get(h["to"], 0) + 1
+    if rounds:
+        lines.append("returns so far: " + ", ".join(f"{s} {n}" for s, n in rounds.items())
+                     + f" (the {manifest.LOOP_STOP_ROUND}rd return needs a person's decision, LOOP-002)")
     if REPAIR_CAP - sdet <= 0 or REPAIR_CAP - dev <= 0:
         spent = "SDET" if REPAIR_CAP - sdet <= 0 else "developer"
         lines.append(f"do not offer another {spent} repair: the cap is 3 and no approval lifts it; S_ESCALATE is the way out")

@@ -774,6 +774,7 @@ def manifest_tampered(path: str) -> str:
 def transition(manifest_path: str, to_state: str) -> Result:
     res = check(manifest_path)
     res.validator = "manifest-transition"
+    res.summary = ""                     # recounted at the end with the transition's own findings
     tampered = manifest_tampered(manifest_path)
     if tampered:
         res.add("MAN-023", BLOCK, tampered, remediation="edit the task through crewline commands so the checksum is rewritten")
@@ -856,6 +857,7 @@ def transition(manifest_path: str, to_state: str) -> Result:
         _consolidation(doc, res)
         _helm_rendered(manifest_path, doc, res)
         _practice(doc, res, manifest_path)
+        _deferred_here(manifest_path, doc, res)
     if to_state == "IMPLEMENTATION":
         _as_built(manifest_path, doc, res)
     if src == "INTAKE":
@@ -1027,6 +1029,34 @@ def _approval_targets(doc: dict, res: Result) -> None:
 
 
 SCANNED_SUFFIXES = {".java", ".kt", ".yaml", ".yml", ".properties", ".xml"}
+
+
+def deferred_to(manifest_path: str, task_id: str) -> list[tuple[str, str]]:
+    """(other task, gate) pairs that other tasks under the same tasks root deferred to `task_id`."""
+    out = []
+    here = Path(manifest_path).resolve()
+    for other in sorted(here.parent.parent.glob("*/task-manifest.json")):
+        if other.resolve() == here:
+            continue
+        try:
+            odoc = json.loads(other.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for e in odoc.get("exceptions") or []:
+            if e.get("deferred_to") == task_id and not e.get("removed_at") and e.get("gate"):
+                out.append((str(odoc.get("task_id") or other.parent.name), e["gate"]))
+    return out
+
+
+def _deferred_here(manifest_path: str, doc: dict, res: Result) -> None:
+    """DEF-001: a gate another task deferred to this one must PASS here. Excepting it again would drop the check."""
+    for owner, gate in deferred_to(manifest_path, str(doc.get("task_id") or "")):
+        status = _gate(doc, gate)
+        again = any(e.get("gate") == gate and not e.get("removed_at") for e in doc.get("exceptions") or [])
+        if status != "PASS" or again:
+            res.add("DEF-001", BLOCK, f"{owner} deferred {gate} to this task: it must PASS here"
+                    + (" (it is excepted again here)" if again else f" (it is {status or 'not recorded'})"),
+                    remediation=f"run {gate} in this task; it closes {owner}'s deferral too")
 
 
 def _repo_base(doc: dict, entry: dict) -> str:
@@ -1218,6 +1248,43 @@ def _refactor_smoke(manifest_path: str, doc: dict, res: Result) -> None:
                 remediation="crewline run --kind system --out <task>/evidence/smoke.json -- <suite with a role-negative case>")
 
 
+LOOP_WARN_ROUND, LOOP_STOP_ROUND = 2, 3
+
+
+def loop_rounds(doc: dict, src: str, to_state: str) -> int:
+    """Which return to `to_state` this move is: 0 when it is not a move back. Moves out of FAILURE_TRIAGE are left out:
+    that repair loop has its own bound (repair.attempt_count)."""
+    ctx = Ctx(doc)
+
+    def back(a: str, b: str) -> bool:
+        return a != "FAILURE_TRIAGE" and 0 <= ctx.idx(b) < ctx.idx(a)
+    if not src or not back(src, to_state):
+        return 0
+    before = sum(1 for h in doc.get("state_history") or [] if h.get("to") == to_state and back(h.get("from") or "", to_state))
+    return before + 1
+
+
+def _loop_check(doc: dict, src: str, to_state: str, res: Result) -> None:
+    """The loop detector (I55/I56). The second return to a state says so and states the stop rule; from the third, a
+    person decides that another round is worth it (decision loop.<STATE>.<round>), so an agent cannot keep going alone."""
+    n = loop_rounds(doc, src, to_state)
+    if n < LOOP_WARN_ROUND:
+        return
+    rule = ("fix MAJOR findings; a MINOR finding found after the first full review becomes a known limitation the person "
+            "accepts (limitation add --by), and the review records PASS_WITH_LIMITATIONS")
+    if n < LOOP_STOP_ROUND:
+        res.add("LOOP-001", WARN, f"return {n} to {to_state} (from {src}). Stop rule: {rule}")
+        return
+    key = f"loop.{to_state}.{n}"
+    if any(d.get("key") == key and d.get("by") for d in doc.get("decisions") or []):
+        res.add("LOOP-001", WARN, f"return {n} to {to_state}: the person decided another round ({key})")
+        return
+    res.add("LOOP-002", BLOCK, f"return {n} to {to_state} (from {src}): the task is looping; a person decides whether "
+                               f"another round is worth it. Stop rule: {rule}",
+            remediation=f"the person runs: crewline decision add --id <task> --key {key} --value <why another round> "
+                        f"--by <person> --source <where they said it>; or record the findings as limitations instead")
+
+
 def apply(manifest_path: str, to_state: str, note: str = "") -> Result:
     """Check the transition and, only if it passes, record it. The single way state moves."""
     try:
@@ -1234,6 +1301,12 @@ def apply(manifest_path: str, to_state: str, note: str = "") -> Result:
                     remediation="crewline manifest <m> --to <state> --apply --note <reason>")
             return res.finish()
     res = transition(manifest_path, to_state)
+    if src and res.status == "PASS":
+        before = len(res.findings)
+        _loop_check(pre, src, to_state, res)
+        if len(res.findings) > before:
+            res.summary = ""                 # recount with the loop finding
+            res.finish()
     if res.status != "PASS":
         return res
     p = Path(manifest_path)
@@ -1283,4 +1356,40 @@ def apply(manifest_path: str, to_state: str, note: str = "") -> Result:
     if hint:
         res.add("USE-013", WARN, hint)
         res.summary += "; " + hint
+    return res
+
+
+def walk(manifest_path: str, to_state: str, note: str = "") -> Result:
+    """Move along the default path to `to_state` one state at a time (B98): every state's own guards and exit gates
+    are checked exactly as if each move were typed. Stops at the first move that does not pass. Saves the hand-typed
+    IMPLEMENTATION -> DETERMINISTIC_VALIDATION -> UNIT_INTEGRATION_TEST -> IMPLEMENTATION_REVIEW after a review fix."""
+    res = Result("manifest-walk", inputs={"manifest": manifest_path, "to": to_state})
+    try:
+        doc = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return Result.not_run("manifest-walk", f"cannot read manifest: {e}")
+    ctx = Ctx(doc)
+    hops, cur = [], doc.get("current_state")
+    while cur != to_state and len(hops) < len(ctx.order):
+        cur = ctx.default_next(cur) if cur else None
+        if not cur:
+            break
+        hops.append(cur)
+    if not hops or hops[-1] != to_state:
+        res.add("TRN-008", BLOCK, f"{to_state} is not on the default path from {doc.get('current_state')}",
+                remediation="move one state at a time with --to <state> --apply")
+        return res.finish()
+    done = []
+    for i, hop in enumerate(hops):
+        one = apply(manifest_path, hop, note if i == 0 else f"walk to {to_state}" + (f": {note}" if note else ""))
+        for f in one.findings:
+            if f.severity != INFO:
+                res.findings.append(f)
+        if one.status != "PASS":
+            res.summary = f"stopped at {hop}: {one.summary}" + (f"; moved {' -> '.join(done)}" if done else "")
+            res.status = "FAIL"
+            return res
+        done.append(hop)
+    res.finish()
+    res.summary += f"; walked {doc.get('current_state')} -> {' -> '.join(done)}"
     return res

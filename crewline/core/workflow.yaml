@@ -72,14 +72,14 @@ entry_guards:
     - {gate: deterministic_validation, eq: PASS}
   FRESH_CONTEXT_REVIEW:
     - {gate: deterministic_validation, eq: PASS}
-    - {path: reviews.implementation_review, eq: PASS}
+    - {path: reviews.implementation_review, in: [PASS, PASS_WITH_LIMITATIONS]}
   SYSTEM_TEST_EXECUTION:
-    - {path: reviews.implementation_review, eq: PASS}
-    - {path: reviews.fresh_context_review, eq: PASS}
+    - {path: reviews.implementation_review, in: [PASS, PASS_WITH_LIMITATIONS]}
+    - {path: reviews.fresh_context_review, in: [PASS, PASS_WITH_LIMITATIONS]}
     - {gate: branch_environment, eq: PASS}
   QUALITY_GATE:
-    - {path: reviews.implementation_review, eq: PASS}
-    - {path: reviews.fresh_context_review, eq: PASS}
+    - {path: reviews.implementation_review, in: [PASS, PASS_WITH_LIMITATIONS]}
+    - {path: reviews.fresh_context_review, in: [PASS, PASS_WITH_LIMITATIONS]}
   COMMIT_PR:
     - {gate: quality_gate, eq: PASS}
     - {gate: full_regression, eq: PASS}

@@ -90,6 +90,16 @@ def generated_patterns(repo: str | Path) -> list[str]:
     return patterns
 
 
+def dirty_paths(repo: str | Path) -> list[str]:
+    """Paths of the uncommitted state (tracked diff vs HEAD + untracked), generated files left out: what a run tested
+    beyond its commit, so a later check can tell whether only inert files changed (EVD-019)."""
+    root = top(repo)
+    skip = generated_patterns(repo)
+    names = set(git(root, "diff", "--name-only", "HEAD").splitlines())
+    names |= set(git(root, "ls-files", "--others", "--exclude-standard").splitlines())
+    return sorted(n for n in names if n and not path_ignored(n, skip))
+
+
 def worktree_digest(repo: str | Path) -> str:
     """Hash of the uncommitted state (tracked diff vs HEAD + untracked file contents). Identifies what was tested.
 

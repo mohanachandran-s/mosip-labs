@@ -29,6 +29,10 @@ needs no guess of the total run time. The record says `stopped` and why.
   EVD-007  a report path could not be copied                                     WARN
   EVD-008  `-f` pom is missing, or reports were also collected from its directory INFO/WARN
   EVD-009  a rerun would use a different JDK, so the passing record was kept      BLOCK
+  EVD-019  still valid: only inert files (docs, task notes) changed since the run  INFO
+  EVD-020  pre-flight: a system run that the system_tests gate would refuse       BLOCK (before the stack starts)
+Inert files: `*.md`, `*.adoc`, `docs/**`, LICENSE, NOTICE, `.crewline-work/**`, plus `evidence.inert` in module.yaml. A record
+made before 0.11.1 has no `dirty_paths`, so for it any change is stale, as before.
 """
 from __future__ import annotations
 
@@ -42,7 +46,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import clip
-from .gitio import head, worktree_digest
+from .gitio import changed_files, dirty_paths, head, path_ignored, worktree_digest
 from .result import BLOCK, INFO, WARN, Result
 
 REQUIRED = ("command", "exit_code", "started_at", "commit", "worktree_digest", "log")
@@ -372,6 +376,53 @@ def _wsl_bash(command: list[str]) -> str:
     return ""
 
 
+INERT = ["*.md", "*.adoc", "docs/**", "LICENSE", "NOTICE", ".crewline-work/**"]
+
+
+def _inert_patterns(repo: str) -> list[str]:
+    try:
+        from .workspace import module_config
+        extra = (module_config(repo).get("evidence") or {}).get("inert") or []
+    except Exception:
+        extra = []
+    return INERT + ([extra] if isinstance(extra, str) else list(extra))
+
+
+def _only_inert_changes(rec: dict, repo: str) -> list[str]:
+    """Paths that changed since the run, when every one is inert (docs, task notes); [] when any input changed or the
+    record cannot tell (no `dirty_paths`: then the tested uncommitted state is unknown, so it stays stale)."""
+    if "dirty_paths" not in rec or not rec.get("commit"):
+        return []
+    try:
+        paths = set(changed_files(repo, rec["commit"])) | set(rec.get("dirty_paths") or [])
+    except RuntimeError:
+        return []
+    pats = _inert_patterns(repo)
+    if not paths or not all(path_ignored(p, pats) for p in paths):
+        return []
+    return sorted(paths)
+
+
+def _system_preflight(out: str, cwd: str) -> str:
+    """What the system_tests gate (SYS-001/002) would refuse, checked before a long stack run (I55)."""
+    outp = Path(out).resolve()
+    manifest_path = outp.parent.parent / "task-manifest.json"
+    if not manifest_path.is_file():
+        return ""
+    if outp.parent.name == "evidence" and not outp.name.startswith("system-tests"):
+        return f"the record must be named evidence/system-tests[-<suite>].json for the gate to find it (not {outp.name})"
+    try:
+        doc = json.loads(manifest_path.read_text(encoding="utf-8"))
+        from . import systest
+        stack = systest.module_stack(doc)
+    except Exception:
+        return ""
+    if stack["system"] and not any(systest.ran_in({"cwd": str(Path(cwd).resolve())}, root, p) for root, p in stack["system"]):
+        names = ", ".join(sorted({p for _, p in stack["system"]}))
+        return f"--cwd {cwd} is not inside a system-test suite of the task's repositories ({names}) (SYS-002)"
+    return ""
+
+
 def capture(repo: str, out: str, command: list[str], report: str | None = None, cwd: str | None = None,
             env: list[str] | None = None, timeout_min: float | None = None, fail_on: str | None = None,
             stall_min: float | None = None, role: str | None = None, kind: str | None = None,
@@ -398,6 +449,11 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
         res.findings += hosts.findings
         if hosts.status == "FAIL":
             return res.finish()
+    if kind == "system":
+        why = _system_preflight(out, cwd or repo)
+        if why:
+            res.add("EVD-020", BLOCK, f"not started: {why}", remediation="fix this first; the run would be refused after it ran")
+            return res.finish()
     env = _with_module_env(repo, env)
     try:
         child = clip.child_env(env)
@@ -412,7 +468,7 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
     rec = {"command": " ".join(command), "argv": command, "cwd": str(Path(cwd or repo).resolve()),
            "repo": str(Path(repo).resolve()),
            "started_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-           "commit": head(repo), "worktree_digest": worktree_digest(repo),
+           "commit": head(repo), "worktree_digest": worktree_digest(repo), "dirty_paths": dirty_paths(repo),
            "exclude_digest": _exclude_digest(repo), "log": str(log.resolve())}
     if role:
         rec["role"] = role
@@ -473,7 +529,8 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
     elif rec["exit_code"] != 0:
         res.add("EVD-003", INFO, f"baseline exit code {rec['exit_code']} (log {log})")
     if kind == "system":
-        counts = case_counts(log, report)
+        found = report or next((k for k in kept or [] if Path(k).name == "testng-results.xml"), None)
+        counts = case_counts(log, found)
         ran = counts.get("total") if counts else None
         if counts:
             rec["cases"] = counts
@@ -606,10 +663,18 @@ def run(record: str, repo: str) -> Result:
     if missing:
         res.add("EVD-001", BLOCK, f"record misses {', '.join(missing)} (produce it with `crewline run`)")
     try:
+        stale = ""
         if rec.get("commit") and rec["commit"] != head(repo):
-            res.add("EVD-002", BLOCK, f"recorded at {rec['commit'][:10]}, HEAD is {head(repo)[:10]}: re-run on HEAD")
+            stale = f"recorded at {rec['commit'][:10]}, HEAD is {head(repo)[:10]}: re-run on HEAD"
         elif rec.get("worktree_digest") and rec["worktree_digest"] != worktree_digest(repo):
-            res.add("EVD-002", BLOCK, "uncommitted changes differ from what was tested: re-run")
+            stale = "uncommitted changes differ from what was tested: re-run"
+        if stale:
+            inert = _only_inert_changes(rec, repo)
+            if inert:
+                res.add("EVD-019", INFO, f"still valid: only inert files changed since the run ({', '.join(inert[:5])}"
+                                         f"{', …' if len(inert) > 5 else ''})")
+            else:
+                res.add("EVD-002", BLOCK, stale)
         if rec.get("exclude_digest") and rec["exclude_digest"] != _exclude_digest(repo):
             res.add("EVD-010", WARN, "exclude rules changed after the run (.gitignore, .git/info/exclude, or .git/config)")
     except RuntimeError as e:

@@ -46,4 +46,8 @@ Read `crewline status` before offering a choice. Offer only a legal move. Do not
 
 A change to the guard, the audit, the freeze, or the budget is done when `crewline rails` shows the refusal: a subagent approval returns APR-003, a force-push is denied, a secret in an audit line is redacted, a missing escalation approval appears in the gap list, an empty test freeze blocks a new test, and a budget that cannot cover the next call blocks before the call.
 
+## K. Reviews end
+
+Rules: LOOP-002, REC-006, DEF-001. A state gets one full review. Fix a MAJOR finding. A MINOR finding found after that goes to the person as a proposed known limitation with a follow-up. When the person accepts it with `limitation add --by <person>`, record the review `PASS_WITH_LIMITATIONS`, never PASS. Re-review a fix against the finding and its diff only. The third return to a state stops (LOOP-002) until the person records a decision for another round. Give the person one decision file for `crewline decide`: they preview it, then run it with `--apply`. A gate deferred to a later task must pass in that task (DEF-001); do not except it there again. After a fix, return with `crewline manifest <task> --to <STATE> --apply --walk`: every state on the way is still checked.
+
 End a turn with the state, the command you ran, its PASS or FAIL, the gaps still open, and the exact command the person must run if you are waiting.

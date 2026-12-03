@@ -395,6 +395,7 @@
             "NOT_STARTED",
             "PASS",
             "PASS_CONDITIONAL",
+            "PASS_WITH_LIMITATIONS",
             "FINDINGS",
             "WAIVED"
           ]
@@ -404,6 +405,7 @@
             "NOT_STARTED",
             "PASS",
             "PASS_CONDITIONAL",
+            "PASS_WITH_LIMITATIONS",
             "FINDINGS",
             "WAIVED"
           ]
@@ -1252,6 +1254,10 @@
           "no_follow_up": {
             "type": "string",
             "description": "why none is needed, as the user accepted it"
+          },
+          "accepted_by": {
+            "type": "string",
+            "description": "the person who accepted it (limitation add --by); a review may then be PASS_WITH_LIMITATIONS"
           }
         }
       }
@@ -1304,6 +1310,10 @@
         "no_follow_up": {
           "type": "string",
           "description": "for a gate exception: why none is needed, as the user accepted it"
+        },
+        "deferred_to": {
+          "type": "string",
+          "description": "for a gate exception: the later task that runs this gate instead; it must PASS there (DEF-001)"
         },
         "test_ids": {
           "type": "array",

@@ -9,6 +9,38 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.12.0
+MINOR: stop the loops without lowering a gate (I55, I56, B98, B100, S53). New rules LOOP-002, DEF-001, REC-006 and
+EVD-020 can refuse a move that 0.11.1 allowed. Tasks in progress continue: read this entry, and tell the user that a
+third return to a state now needs their decision, and that a review with accepted findings is PASS_WITH_LIMITATIONS.
+- **Reviews end (REC-006, B100).** A new review result `PASS_WITH_LIMITATIONS` for `implementation_review` and
+  `fresh_context_review`. It is accepted only when the recorded findings are all fixed or accepted, every accepted one is
+  MINOR (MINOR, LOW, NIT, TRIVIAL, INFO), and each names a known limitation with a follow-up that a person accepted
+  (`limitation add --by <person>`; an agent name or a subagent is refused, MAN-010). A MAJOR finding cannot be accepted.
+  Before, the only way past accepted findings was to record PASS. The entry guards take PASS or PASS_WITH_LIMITATIONS.
+- **Loop detector (LOOP-001/002, I56).** The second return to a state (a move back, not a FAILURE_TRIAGE repair, which
+  has its own cap) warns with the stop rule. The third is refused until the person records
+  `decision add --key loop.<STATE>.<n> --by <person>`. `crewline status` shows the returns so far.
+- **Walk (TRN-008, B98).** `manifest --to <STATE> --apply --walk` moves along the default path one state at a time, each
+  move checked exactly as if typed, and stops at the first refusal. After a review fix,
+  IMPLEMENTATION -> IMPLEMENTATION_REVIEW is one command instead of three.
+- **One decision, one command (DEC-001..003, S53).** `crewline decide --file <decision.yaml>` records known limitations,
+  decisions, gate exceptions, deferrals and approvals for one decision. Without `--apply` it records them on a copy and
+  prints exactly what would be written; with `--apply` it records all of them or none. Only a person runs it (APR-003).
+- **Deferral to a later task (DEF-001).** `defer: {to, gates, reason}` in a decision file excepts those gates here with
+  `deferred_to`. The later task cannot reach COMMIT_PR until each of them PASSES there; excepting it again there is
+  refused, so the check moves and is never dropped. `crewline status` shows deferrals on both tasks. Never-waivable
+  gates cannot be deferred.
+- **Evidence keyed to inputs (EVD-019).** A run record stays valid when only inert files changed since the run (`*.md`,
+  `*.adoc`, `docs/**`, LICENSE, NOTICE, `.crewline-work/**`, plus `evidence.inert` in module.yaml). Records now keep
+  `dirty_paths` (what was uncommitted when they ran), so a reverted code file still counts as a change. A record from
+  before 0.12.0 has no `dirty_paths` and stays as strict as before.
+- **Pre-flight for system runs (EVD-020, B88/B90).** `crewline run --kind system` refuses to start when the gate would
+  refuse the record afterwards: an out file the gate cannot find (not `evidence/system-tests*.json`), or a `--cwd`
+  outside the system-test suites the task's repositories declare (SYS-002). The executed-case count also reads a
+  `testng-results.xml` the run wrote when `--report` was not given.
+- The operating prompt has a new section K, "Reviews end", and the skill and Cursor rule list LOOP-002, REC-006, DEF-001.
+
 ## 0.11.1
 PATCH: fixes from MOSIP-45850 (partner-management-services) on 0.10.0 and 0.11.0. No rule or gate becomes stricter for
 work done the intended way; GRD-017 only closes a way to pose as a subagent. A task
