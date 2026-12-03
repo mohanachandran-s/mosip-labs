@@ -9,6 +9,21 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.11.1
+PATCH: fixes from MOSIP-45850 (partner-management-services) on 0.10.0. No rule or gate becomes stricter. A task blocked
+only by a finished subagent's overrun can continue after `crewline gates refresh`.
+- **A finished subagent's overrun no longer blocks the task forever (B82).** A subagent from an earlier session went
+  over `per_subagent`. USE-011 stayed BLOCK whatever the person decided, because spend already made cannot be undone.
+  The USE-014 hook also refused every `Agent`/`SendMessage` while any subagent was over its cap, so "start a fresh
+  subagent" (the documented fix) was refused too. Now a subagent is *finished* when it ran in an earlier session, or the
+  session went on for 30 minutes without it (`by_agent[<name>].finished` in `usage.json`). Its overrun is reported as
+  USE-011 WARN ("history only"). A subagent still running stays BLOCK. USE-014 checks `SendMessage` against its target
+  (`to`), so continuing the oversized subagent is still refused, and a fresh `Agent` is not refused because of it.
+- **The PreCompact hook output is valid for Claude Code (B83).** It answered with
+  `hookSpecificOutput.hookEventName: "PreCompact"`, which Claude Code rejects ("Hook JSON output validation failed"),
+  so every `/compact` reported a hook error and the resume brief never reached the model. Events that do not take
+  `hookSpecificOutput.additionalContext` now get the text as `systemMessage`.
+
 ## 0.11.0
 MINOR: `crewline skill-surface` checks the instruction files Crewline ships (#177). Tasks in progress are unchanged. The check runs in Crewline's own CI, beside the adapter sync.
 - **Harness load (HRN-001..004).** The Claude skill and the Cursor rule. A duplicate frontmatter key, a tab, a missing `name`, or a Cursor rule with neither `alwaysApply` nor `globs` is not loaded. A description over 1024 characters fails (Agent Skills listing cap). A body over the 5000-token delivery estimate is degraded. A clean file reports `loads`.

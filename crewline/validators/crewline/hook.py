@@ -48,6 +48,8 @@ def to_claude(cursor_out: dict, event: str) -> dict:
         return {"decision": "block",
                 "reason": cursor_out.get("agent_message") or cursor_out.get("user_message") or ""}
     if "additional_context" in cursor_out:
+        if event and event not in CONTEXT_EVENTS:
+            return {"systemMessage": cursor_out["additional_context"]}
         return {"hookSpecificOutput": {
             "hookEventName": event or "SessionStart",
             "additionalContext": cursor_out["additional_context"],
@@ -60,6 +62,22 @@ def to_claude(cursor_out: dict, event: str) -> dict:
     if perm != "allow":
         out["hookSpecificOutput"]["permissionDecisionReason"] = cursor_out.get("agent_message") or cursor_out.get("user_message") or ""
     return out
+
+
+def _agent_target(payload: dict) -> str:
+    """The subagent a SendMessage goes to, or the one a SubagentStop is about; "" when the payload does not say."""
+    inp = payload.get("tool_input") or payload.get("input") or {}
+    if isinstance(inp, dict) and inp.get("to"):
+        return str(inp["to"])
+    if payload.get("agent_id"):
+        return str(payload["agent_id"])
+    path = str(payload.get("agent_transcript_path") or "")
+    return Path(path).stem if path else ""
+
+
+# Claude Code accepts hookSpecificOutput.additionalContext only for these events; any other event (PreCompact,
+# Stop, Notification, ...) rejects the whole output, so its text goes out as systemMessage instead.
+CONTEXT_EVENTS = {"PreToolUse", "UserPromptSubmit", "SessionStart", "PostToolUse"}
 
 
 def _path_from(payload: dict) -> str:
@@ -148,7 +166,7 @@ def handle(mode: str, payload: dict, cwd: str | None = None) -> dict:
         if tool == "Task":
             tool = "Agent"
         event = str(payload.get("hook_event_name") or "")
-        return _permission(usage.hook_check(manifest, tool, event))
+        return _permission(usage.hook_check(manifest, tool, event, _agent_target(payload)))
     if mode == "post":
         if not manifest:
             return {"permission": "allow"}
