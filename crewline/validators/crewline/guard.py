@@ -16,6 +16,8 @@
   GRD-013  the task manifest checksum does not match the file
   GRD-014  packet submit from the orchestrator (only a specialist subagent may submit its packet)
   GRD-015  a specialist packet written by anything other than the subagent
+  GRD-016  the orchestrator edits src or tests in place with sed (sed -i, or a redirect into src/test)
+  GRD-017  a command sets CREWLINE_SUBAGENT itself (only the hook marks a subagent's call)
 
 The Cursor / Claude adapter runs this from a platform hook so the model cannot skip
 `crewline manifest` and still commit. Exit 0 PASS, 1 FAIL, 2 NOT_RUN.
@@ -181,10 +183,16 @@ def classify_shell(command: str) -> str:
     return _classify_one(text)
 
 
+# A write to the manifest: open() in a write/append mode, write/dump calls, redirects, tee, sed -i, PowerShell writers.
+# A plain open() or json.load() is a read and is allowed (B74).
+MANIFEST_WRITE = (r"(open\s*\([^)]*['\"][rb]*[wax+][a-z+]*['\"]|\.write\s*\(|write_text\s*\(|write_bytes\s*\("
+                  r"|json\.dump\s*\(|>>|(^|[\s;])>|tee\b|sed\s+-[a-z]*i|set-content|add-content|out-file"
+                  r"|writealltext|writealllines|writeallbytes)")
+
+
 def _classify_one(text: str) -> str:
     raw = text.lower()
-    if "task-manifest.json" in raw and re.search(
-            r"(open\s*\(|>>|(^|[\s;])>|tee\b|sed\s+-[a-z]*i|set-content|add-content|out-file)", raw):
+    if "task-manifest.json" in raw and re.search(MANIFEST_WRITE, raw):
         return "deny_manifest"
     low = _code_only(text).lower()
     if re.search(r"(^|[\s;&|])(python(\.exe)?\s+-m\s+)?crewline(\.py)?\s+(change-scope|test-integrity)\b", low):
@@ -323,12 +331,15 @@ def _check_shell(command: str, manifest_path: str | None = None) -> Result:
         rule, msg = DENY_RULE[action]
         res.add(rule, BLOCK, msg, evidence=command)
         return res.finish()
+    if re.search(r"\bCREWLINE_SUBAGENT\s*=", command) and os.environ.get("CREWLINE_SUBAGENT") != "1":
+        res.add("GRD-017", BLOCK, "only a subagent's own call carries CREWLINE_SUBAGENT; the main session does not set it",
+                evidence=command, remediation="let the specialist subagent run the command; the hook marks its calls")
+        return res.finish()
     if re.search(r"\bpacket\s+submit\b", command) and os.environ.get("CREWLINE_SUBAGENT") != "1":
         res.add("GRD-014", BLOCK, "packet submit is only allowed from a specialist subagent (CREWLINE_SUBAGENT=1)",
                 evidence=command, remediation="the specialist runs `crewline packet submit`; the orchestrator prefetches packets/refs")
         return res.finish()
-    if re.search(r"\bsed\b", command) and re.search(r"(?i)(src/|[/\\]test[/\\]|test/)", command) \
-            and os.environ.get("CREWLINE_SUBAGENT") != "1":
+    if _sed_edits_source(command) and os.environ.get("CREWLINE_SUBAGENT") != "1":
         res.add("GRD-016", BLOCK, "the orchestrator does not edit src or tests with sed; a developer records code_refs "
                 "and a later review covers the diff", evidence=command)
         return res.finish()
@@ -459,6 +470,25 @@ def check_write(path: str, manifest_path: str | None = None, cwd: str | None = N
     return _name_task(_check_write(path, manifest_path, cwd), manifest_path)
 
 
+SOURCE_PATH = r"(?i)(src/|[/\\]test[/\\]|test/)"
+
+
+def _sed_edits_source(command: str) -> bool:
+    """GRD-016: sed that changes a source or test file in place, or writes into one through a redirect.
+
+    A read (`sed -n 10,20p src/...`) or a sed that only reformats piped output is not an edit (B73).
+    """
+    for part in re.split(r"\|\||&&|[;|\n]", command):
+        if not re.search(r"\bsed\b", part):
+            continue
+        in_place = re.search(r"\bsed\b(?:\s+-[^\s]+)*?\s+-[a-zA-Z]*i\b", part) or "--in-place" in part
+        if in_place and re.search(SOURCE_PATH, part):
+            return True
+        if re.search(r">\s*\S*" + SOURCE_PATH.replace("(?i)", ""), part, re.I):
+            return True
+    return False
+
+
 def _specialist_packet(path: str) -> bool:
     text = path.replace("\\", "/")
     if "/packets/refs/" in text or "/packets/decisions/" in text:
@@ -481,6 +511,18 @@ def post_shell(manifest_path: str, cwd: str | None = None) -> Result:
         res.add("GRD-001", BLOCK, f"cannot read task manifest: {e}")
         return res.finish()
     approved = (doc.get("scope") or {}).get("approved_paths") or []
+    grants = [a for a in doc.get("approvals") or [] if a.get("action") == "scope_change"
+              and all(a.get(k) for k in ("approver", "reason", "scope", "timestamp"))]
+
+    def granted(path: str) -> bool:
+        return any(_match(path, g) for a in grants for g in str(a.get("scope", "")).replace(",", " ").split())
+
+    seen_file = Path(manifest_path).with_name(".guard-post-seen")
+    try:
+        seen = set(seen_file.read_text(encoding="utf-8").splitlines())
+    except OSError:
+        seen = set()
+    now: set[str] = set()
     for entry in (doc.get("scope") or {}).get("repositories") or []:
         repo = entry.get("path") or ""
         if not repo or not Path(repo).is_dir():
@@ -491,13 +533,25 @@ def post_shell(manifest_path: str, cwd: str | None = None) -> Result:
         except (OSError, subprocess.TimeoutExpired):
             continue
         for line in out.stdout.splitlines():
-            path = line[3:].split(" -> ")[-1].strip().replace("\\", "/") if len(line) > 3 else ""
+            path = line[3:].split(" -> ")[-1].strip().strip('"').replace("\\", "/") if len(line) > 3 else ""
             if not path:
                 continue
+            if granted(path):                      # a recorded scope_change names it (B80)
+                continue
             if any(_match(path, s) for s in SENSITIVE):
-                res.add("GRD-012", BLOCK, f"shell change touches sensitive path {path}", path=path)
+                rule, msg = "GRD-012", f"shell change touches sensitive path {path}"
             elif approved and not any(_match(path, p) for p in approved):
-                res.add("GRD-011", BLOCK, f"shell change {path} is outside scope.approved_paths", path=path)
+                rule, msg = "GRD-011", f"shell change {path} is outside scope.approved_paths"
+            else:
+                continue
+            key = f"{rule}|{line[:2]}|{path}"
+            now.add(key)
+            if key not in seen:                    # each change is reported once, not after every command (B80)
+                res.add(rule, BLOCK, msg, path=path)
+    try:
+        seen_file.write_text("\n".join(sorted(now)), encoding="utf-8")
+    except OSError:
+        pass
     return res.finish()
 
 

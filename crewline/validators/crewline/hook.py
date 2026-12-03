@@ -8,6 +8,7 @@ Git: print findings to stderr, exit 0 PASS / 1 FAIL.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -62,6 +63,19 @@ def to_claude(cursor_out: dict, event: str) -> dict:
     if perm != "allow":
         out["hookSpecificOutput"]["permissionDecisionReason"] = cursor_out.get("agent_message") or cursor_out.get("user_message") or ""
     return out
+
+
+def _mark_subagent(payload: dict) -> None:
+    """Claude Code puts `agent_id` in a hook's input when the call comes from a subagent (not the main session).
+
+    The specialist rails (GRD-014 packet submit, GRD-015 packet write, readiness reviews) read CREWLINE_SUBAGENT, but
+    nothing set it inside the hook process, so no subagent could ever submit a packet. The hook sets it from the input
+    for this one process and clears it otherwise, so the main session cannot claim it through its environment.
+    """
+    if str(payload.get("agent_id") or "").strip():
+        os.environ["CREWLINE_SUBAGENT"] = "1"
+    else:
+        os.environ.pop("CREWLINE_SUBAGENT", None)
 
 
 def _agent_target(payload: dict) -> str:
@@ -283,6 +297,7 @@ def main(argv: list[str] | None = None) -> int:
     except json.JSONDecodeError:
         payload = {}
     protocol = detect_protocol(payload, flag_claude, flag_cursor)
+    _mark_subagent(payload)
     if mode == "auto":
         mode = detect_mode(payload)
     out = handle_plugin(mode, payload) if plugin else handle(mode, payload)
@@ -298,6 +313,12 @@ def main(argv: list[str] | None = None) -> int:
         out["additional_context"] += (" Cursor: run `python .cursor/crewline.py rule` before the first change and follow it; "
                                      "validators run as `python .cursor/crewline.py <command>`.")
     event = str(payload.get("hook_event_name") or ("SessionStart" if mode == "session" else "PreToolUse"))
+    if protocol == "claude" and event in ("PreCompact", "preCompact"):
+        # Claude Code uses a PreCompact hook's plain stdout as instructions for the compaction summary
+        text = out.get("additional_context") or out.get("user_message") or ""
+        if text:
+            sys.stdout.write(text + "\n")
+        return 0
     if protocol == "claude":
         out = to_claude(out, event)
     sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")

@@ -17,7 +17,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from .result import BLOCK, Result
+from .result import BLOCK, WARN, Result
 
 # A value that is a framework placeholder is not a secret: $TOKEN$, {{hbs}}, ${env}, empty.
 PLACEHOLDER = re.compile(
@@ -43,7 +43,18 @@ def _fp(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()[:10]
 
 
-def _allow_entries(base: Path, allowlist: str | None) -> set[str]:
+FP = re.compile(r"^(?:sha256:)?[0-9a-f]{10}$")
+
+
+def _allow_entries(base: Path, allowlist: str | None, ignored: list[str] | None = None) -> set[str]:
+    """Allow-list entries, one per line, `#` starts a comment. Three forms (B93):
+
+      sha256:<fp>   # reason          the value, wherever it is
+      <path>        # reason          every finding in that file
+      <path> sha256:<fp> [reason]     the value in that file only (the form reviewed lists used before)
+
+    A line that fits none of them is reported back through `ignored` instead of being dropped silently.
+    """
     found: set[str] = set()
     paths = [base / ".crewline" / "secrets-allow.txt"]
     if allowlist:
@@ -53,10 +64,19 @@ def _allow_entries(base: Path, allowlist: str | None) -> set[str]:
             text = p.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        for line in text.splitlines():
+        for n, line in enumerate(text.splitlines(), 1):
             item = line.split("#", 1)[0].strip().replace("\\", "/")
-            if item:
-                found.add(item)
+            if not item:
+                continue
+            tokens = item.split()
+            if len(tokens) == 1:
+                found.add(tokens[0])
+            elif FP.match(tokens[1]):
+                found.add(f"{tokens[0]}|{tokens[1].removeprefix('sha256:')}")
+            elif FP.match(tokens[0]):
+                found.add(tokens[0])                # `sha256:<fp> reason` without the `#`
+            elif ignored is not None:
+                ignored.append(f"{p.name}:{n}")
     return found
 
 
@@ -64,7 +84,14 @@ def _allowed(rel: str, fingerprint: str, allow: set[str]) -> bool:
     rel = rel.replace("\\", "/")
     if rel in allow or fingerprint in allow or f"sha256:{fingerprint}" in allow:
         return True
-    return any(rel == item or rel.endswith("/" + item) for item in allow)
+    for item in allow:
+        if "|" in item:
+            path, fp = item.split("|", 1)
+            if fp == fingerprint and (rel == path or rel.endswith("/" + path)):
+                return True
+        elif rel == item or rel.endswith("/" + item):
+            return True
+    return False
 
 
 def _dummy(base: Path) -> re.Pattern[str] | None:
@@ -124,7 +151,11 @@ def run(paths: list[str], base_dir: str = ".", use_gitleaks: bool = True, allowl
     """`lines`: repo-relative path -> line numbers to score (None: every line)."""
     base = Path(base_dir).resolve()
     res = Result("secrets", inputs={"paths": len(paths), "engine": "builtin", "allowlist": allowlist or ""})
-    allow = _allow_entries(base, allowlist)
+    ignored: list[str] = []
+    allow = _allow_entries(base, allowlist, ignored)
+    for where in ignored:
+        res.add("SEC-009", WARN, f"allow-list line ignored ({where}): use `sha256:<fp>  # reason`, "
+                "`<path>  # reason`, or `<path> sha256:<fp> reason`", path=where.split(":", 1)[0])
     dummy = _dummy(base)
     files = []
     for raw in paths:

@@ -686,7 +686,11 @@ def main(argv: list[str] | None = None) -> int:
             if not path and a.cmd == "status":
                 path, closed = _latest_manifest(), True
             if not path:
-                res = Result.not_run(a.cmd, "no task manifest: pass --id, or activate a task")
+                if a.task_id:
+                    res = Result.not_run(a.cmd, f"task {a.task_id} not found under {task.tasks_root()}: run this from the "
+                                         "repository that holds .crewline-work, or pass --manifest <path>")
+                else:
+                    res = Result.not_run(a.cmd, "no task manifest: pass --id, or activate a task")
             elif a.cmd == "status":
                 res = records.status(path, closed)
             elif a.cmd == "tracker" and a.action == "link":

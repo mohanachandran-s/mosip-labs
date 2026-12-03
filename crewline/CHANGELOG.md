@@ -10,9 +10,10 @@ because Claude Code updates an installed plugin only when that version changes. 
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
 ## 0.11.1
-PATCH: fixes from MOSIP-45850 (partner-management-services) on 0.10.0 and 0.11.0. No rule or gate becomes stricter. A task
+PATCH: fixes from MOSIP-45850 (partner-management-services) on 0.10.0 and 0.11.0. No rule or gate becomes stricter for
+work done the intended way; GRD-017 only closes a way to pose as a subagent. A task
 blocked only by a finished subagent's overrun, by findings already on its base, or by a committed sibling task waiting
-for a push, can continue (`crewline gates refresh`, or `crewline task activate`).
+for a push, can continue (`crewline gates refresh`, or `crewline task activate`). Subagents can submit their packets.
 - **A finished subagent's overrun no longer blocks the task forever (B82).** A subagent from an earlier session went
   over `per_subagent`. USE-011 stayed BLOCK whatever the person decided, because spend already made cannot be undone.
   The USE-014 hook also refused every `Agent`/`SendMessage` while any subagent was over its cap, so "start a fresh
@@ -38,6 +39,28 @@ for a push, can continue (`crewline gates refresh`, or `crewline task activate`)
   changes were MOSIP-45836's own: it could not activate, write its allow-list or commit. Now a dirty path blocks only
   when the other task's plan covers it (`approved_paths` or a `scope_change` grant) and this task's does not; the
   message names the paths. A task with no `approved_paths` still covers every path.
+- **Subagents can submit their packets (B97).** GRD-014 (`packet submit`) and GRD-015 (writing a specialist packet)
+  read `CREWLINE_SUBAGENT`, but nothing set it inside the hook process, so no subagent could ever submit or write its
+  packet and the review states could not be entered. The Claude hook now sets it from the `agent_id` Claude Code puts
+  in a subagent call's input, for that one hook process, and clears it otherwise. A shell command that sets
+  `CREWLINE_SUBAGENT` itself is refused for the main session (GRD-017), so the orchestrator cannot pose as a reviewer.
+- **The PreCompact hook writes plain text (B83 follow-up).** Claude Code reads a PreCompact hook's plain stdout as
+  instructions for the compaction summary and drops a JSON `systemMessage`, so the resume brief is now written as text.
+- **Guard false positives (B73, B74, B80).** GRD-016 fires only on an in-place `sed` (`-i`, `--in-place`) or a redirect
+  into a source or test file, not on `sed -n` reads or sed in a pipe. The manifest write guard no longer refuses a plain
+  `open()`/`json.load()` read; writes (`open(...,'w')`, `.write(`, `json.dump(`, redirects, `tee`, PowerShell writers)
+  are still refused. The after-command scope check (GRD-011/012) honours recorded `scope_change` grants and reports
+  each out-of-scope change once, not again after every command.
+- **Secrets allow-list forms (B93).** `<path> sha256:<fp> reason`, the form reviewed lists used, is honoured again and
+  allows the value in that file only. `sha256:<fp>  # reason` and `<path>  # reason` work as before. A line that
+  fits no form is reported (SEC-009 WARN) instead of being dropped silently.
+- **System-test counts (B89).** The executed-case count reads a TestNG `testng-results.xml` root
+  (total/passed/failed/skipped), the MOSIP `TestRig: total=… passed=… failed=… skipped=…` line, and JUnit folders summed
+  over every file (no longer the largest single class, from the first 20 files). The counts are kept in the run
+  record as `cases` (EVD-017). On Windows, a wrapped `bash` that resolves to WSL is named before the run (EVD-018, B87).
+- **Small fixes.** `--id <task>` run outside the task's repository says where it looked and how to pass `--manifest`
+  (B95). Re-recording a rule approval for the same rule and target (for example to add `--ac`) replaces the row and
+  keeps what it replaced, instead of adding a duplicate (B96).
 
 ## 0.11.0
 MINOR: `crewline skill-surface` checks the instruction files Crewline ships (#177). Tasks in progress are unchanged. The check runs in Crewline's own CI, beside the adapter sync.

@@ -359,6 +359,19 @@ def _repeat_failures(out: str, command: list[str]) -> int:
     return n
 
 
+def _wsl_bash(command: list[str]) -> str:
+    """B87: on Windows `bash` can resolve to System32/WindowsApps (WSL), not Git Bash, and fail before anything runs."""
+    if os.name != "nt" or not command or Path(command[0]).name.lower() not in ("bash", "bash.exe"):
+        return ""
+    import shutil
+    found = shutil.which(command[0]) or ""
+    low = found.lower().replace("/", "\\")
+    if "\\system32\\" in low or "\\windowsapps\\" in low:
+        return (f"`{command[0]}` resolves to {found} (WSL), not Git Bash: "
+                "pass Git Bash's full path, e.g. \"C:\\Program Files\\Git\\bin\\bash.exe\"")
+    return ""
+
+
 def capture(repo: str, out: str, command: list[str], report: str | None = None, cwd: str | None = None,
             env: list[str] | None = None, timeout_min: float | None = None, fail_on: str | None = None,
             stall_min: float | None = None, role: str | None = None, kind: str | None = None,
@@ -369,6 +382,9 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
     if _repeat_failures(out, command) >= 2:
         res.add("EVD-013", BLOCK, "the same command already failed twice: hand back instead of a third identical run")
         return res.finish()
+    wsl = _wsl_bash(command)
+    if wsl:
+        res.add("EVD-018", WARN, wsl)
     command, maven_note = _isolate_maven(command, out)
     command, reactor_note = _use_reactor_cache(command, out)
     if reactor_note:
@@ -457,33 +473,73 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
     elif rec["exit_code"] != 0:
         res.add("EVD-003", INFO, f"baseline exit code {rec['exit_code']} (log {log})")
     if kind == "system":
-        ran = _executed_cases(log, report)
+        counts = case_counts(log, report)
+        ran = counts.get("total") if counts else None
+        if counts:
+            rec["cases"] = counts
+            outp.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
+            res.add("EVD-017", INFO, "cases: " + ", ".join(f"{k}={v}" for k, v in counts.items()))
         if not ran:
             res.add("EVD-012", BLOCK, "system-test record has no parsed report or 0 executed cases",
                     remediation="keep the TestNG or Surefire report; a runner that exits 0 with no cases is not a pass")
     return res.finish()
 
 
-def _executed_cases(log: Path, report: str | None) -> int | None:
-    """How many cases a system-test log or report says ran. None when the text has no count."""
-    chunks = []
-    try:
-        chunks.append(log.read_text(encoding="utf-8", errors="replace"))
-    except OSError:
-        pass
+TESTNG_TOTALS = re.compile(r"<testng-results\b[^>]*>", re.S)
+TESTRIG_LINE = re.compile(r"TestRig:\s*total=(\d+)\s+passed=(\d+)\s+failed=(\d+)\s+skipped=(\d+)")
+
+
+def _attr(tag: str, name: str) -> int | None:
+    m = re.search(rf'\b{name}="(\d+)"', tag)
+    return int(m.group(1)) if m else None
+
+
+def case_counts(log: Path, report: str | None) -> dict[str, int]:
+    """Cases a system-test run executed: total, passed, failed, skipped where the source says. {} when none is found.
+
+    Order of trust (B89): a TestNG `testng-results.xml` root (total/passed/failed/skipped), the MOSIP TestRig summary
+    line `TestRig: total=N passed=… failed=… skipped=…`, JUnit/Surefire XML files summed (`tests`/`failures`/`errors`/
+    `skipped` per file, every file), then the largest Maven `Tests run: N` line.
+    """
+    files: list[Path] = []
     if report:
         path = Path(report)
         try:
-            files = [path] if path.is_file() else list(path.rglob("*.xml"))[:20] if path.is_dir() else []
-            chunks.extend(f.read_text(encoding="utf-8", errors="replace") for f in files)
+            files = [path] if path.is_file() else sorted(path.rglob("*.xml")) if path.is_dir() else []
         except OSError:
-            pass
-    text = "\n".join(chunks)
-    found = [int(n) for n in re.findall(r"Tests run:\s*(\d+)", text)]
-    found += [int(n) for n in re.findall(r"\btests=\"(\d+)\"", text)]
-    if not found:
-        return None
-    return max(found)
+            files = []
+    texts = []
+    for f in files:
+        try:
+            texts.append(f.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+    for text in texts:
+        m = TESTNG_TOTALS.search(text)
+        if m and _attr(m.group(0), "total") is not None:
+            tag = m.group(0)
+            return {k: v for k in ("total", "passed", "failed", "skipped") if (v := _attr(tag, k)) is not None}
+    try:
+        log_text = log.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        log_text = ""
+    lines = TESTRIG_LINE.findall(log_text)
+    if lines:
+        t, p, f, s = (int(x) for x in lines[-1])
+        return {"total": t, "passed": p, "failed": f, "skipped": s}
+    junit = [m.group(0) for text in texts for m in re.finditer(r"<testsuite\b[^>]*>", text)]
+    if junit:
+        total = sum(_attr(t, "tests") or 0 for t in junit)
+        failed = sum((_attr(t, "failures") or 0) + (_attr(t, "errors") or 0) for t in junit)
+        skipped = sum(_attr(t, "skipped") or 0 for t in junit)
+        return {"total": total, "passed": max(total - failed - skipped, 0), "failed": failed, "skipped": skipped}
+    found = [int(n) for n in re.findall(r"Tests run:\s*(\d+)", log_text + "\n".join(texts))]
+    return {"total": max(found)} if found else {}
+
+
+def _executed_cases(log: Path, report: str | None) -> int | None:
+    """How many cases a system-test log or report says ran. None when the text has no count."""
+    return case_counts(log, report).get("total") or None
 
 
 def rerun(record: str, repo: str) -> Result:

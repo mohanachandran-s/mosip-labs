@@ -113,7 +113,16 @@ def add_rule(path: str, rule_id: str, target: str, approver: str, reason: str, a
     row = {"rule_id": rule_id, "target": target, "approver": approver, "reason": reason, "status": "APPROVED"}
     if ac_id:
         row["ac_id"] = ac_id
-    existing.append(row)
+    same = [i for i, r in enumerate(existing) if r.get("rule_id") == rule_id and r.get("target") == target]
+    if same:
+        # the same rule on the same target is re-recorded (e.g. to add --ac): replace it, keep what it said (B96)
+        old = existing[same[-1]]
+        row["replaces"] = {k: old[k] for k in ("approver", "reason", "ac_id") if k in old}
+        existing[same[-1]] = row
+        for i in reversed(same[:-1]):
+            existing.pop(i)
+    else:
+        existing.append(row)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(yaml.safe_dump({"approvals": existing}, sort_keys=False), encoding="utf-8")
     res = Result("approval-rule", inputs={"file": str(p), "rule_id": rule_id, "target": target})
