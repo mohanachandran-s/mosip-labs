@@ -61,6 +61,12 @@ for a push, can continue (`crewline gates refresh`, or `crewline task activate`)
 - **Small fixes.** `--id <task>` run outside the task's repository says where it looked and how to pass `--manifest`
   (B95). Re-recording a rule approval for the same rule and target (for example to add `--ac`) replaces the row and
   keeps what it replaced, instead of adding a duplicate (B96).
+- **Excepted gates in `gates refresh` (B68).** A gate that is not PASS but has an open exception a person recorded
+  is still re-run and recorded as it ran, and is reported as EXCEPTED with its follow-up (GAT-005 INFO) instead of
+  GAT-002 BLOCK. On MOSIP-45836, 8 blocking became 0. Transitions are unchanged: they already read the exceptions.
+- **Packet text is not a manifest write (B99).** The body of a heredoc fed to `cat` or `tee` is data: a packet that
+  mentions `task-manifest.json` is no longer refused (GRD-004). A heredoc into the manifest itself, or fed to python, node
+  or a shell, is still refused.
 
 ## 0.11.0
 MINOR: `crewline skill-surface` checks the instruction files Crewline ships (#177). Tasks in progress are unchanged. The check runs in Crewline's own CI, beside the adapter sync.

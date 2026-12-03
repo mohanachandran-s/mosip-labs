@@ -6,6 +6,7 @@ B73: GRD-016 refused read-only `sed -n` and sed in a pipe. B74: `deny_manifest` 
 B80: the after-command scope check ignored scope_change grants and repeated every finding after every command.
 B87: `bash` resolving to WSL on Windows is named before the run. B89: TestRig counts are read, JUnit is summed.
 B93: the `<path> sha256:<fp> reason` allow-list form is honoured again, and lines that fit no form are reported.
+B99: a `cat > packet <<EOF` whose text names task-manifest.json was refused as a manifest write.
 B95: `--id` outside the task's repository says where it looked. B96: re-recording a rule approval replaces the row.
 """
 import io
@@ -151,3 +152,16 @@ def test_re_recording_a_rule_approval_replaces_the_row(tmp_path, monkeypatch):
     expected_diff.add_rule(f, "ROB-002", "Svc.java:919", "mohan", "decision 1a", ac_id="AC-5")
     rows = yaml.safe_load(open(f, encoding="utf-8"))["approvals"]
     assert len(rows) == 1 and rows[0]["ac_id"] == "AC-5" and rows[0]["replaces"]["reason"] == "decision 1a"
+
+
+# --- B99 ---------------------------------------------------------------------------------------------------------
+
+def test_packet_heredoc_that_names_the_manifest_is_not_a_manifest_write():
+    nl = chr(10)
+    packet = nl.join(["cat > .crewline-work/tasks/T/packets/FRESH_CONTEXT_REVIEW.md <<'EOF'",
+                      "Read task-manifest.json for the approvals; nothing here writes it > anywhere.", "EOF"])
+    assert guard.classify_shell(packet) != "deny_manifest"
+    into = nl.join(["cat > .crewline-work/tasks/T/task-manifest.json <<'EOF'", "{}", "EOF"])
+    assert guard.classify_shell(into) == "deny_manifest"
+    code = nl.join(["python - <<'EOF'", "open('.crewline-work/tasks/T/task-manifest.json','w').write('{}')", "EOF"])
+    assert guard.classify_shell(code) == "deny_manifest"

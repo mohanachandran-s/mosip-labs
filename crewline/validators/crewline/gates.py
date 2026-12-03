@@ -5,6 +5,7 @@ Replaces per-task scripts (PP-PYSDK's repair4_gates.py set gates to PASS by hand
   GAT-002  a gate is not PASS after the refresh                                                            BLOCK
   GAT-003  not refreshed: a review, human or environment-bound gate; says who or what produces it           INFO
   GAT-004  the task has no repository path or base to run against                                           BLOCK
+  GAT-005  a gate is not PASS, but a person recorded an open exception for it (B68): shown as EXCEPTED        INFO
 
 Evidence gates (build, unit_tests, component_tests, dependency_security, system_tests) re-check their `crewline run` records,
 so a record made before the repair is stale. `--rerun` executes the recorded command again first; never for system tests,
@@ -171,6 +172,12 @@ def _open_exception(doc: dict, gate: str) -> bool:
                for e in doc.get("exceptions") or [])
 
 
+def _exception_follow_up(doc: dict, gate: str) -> str:
+    keys = [str(e.get("follow_up")) for e in doc.get("exceptions") or []
+            if e.get("gate") == gate and not e.get("removed_at") and e.get("follow_up")]
+    return ", ".join(dict.fromkeys(keys))
+
+
 def _branch_scope(r: Repo) -> Result:
     remote, target = r.entry.get("upstream_remote") or "upstream", r.entry.get("base_branch")
     if not target:
@@ -333,7 +340,10 @@ def refresh(manifest_path: str, state: str | None = None, every: bool = False, r
             why = f"{one.summary}" + (f" ({', '.join(blocks)})" if blocks else "") + " [crewline gates refresh]"
             commit = _head(items[0][0]) if items[0][0] else _head(runnable[0] if runnable else None)
             fresh[gate] = (one.status, why, [out.relative_to(Path(manifest_path).parent).as_posix()], commit)
-            if one.status != "PASS":
+            if one.status != "PASS" and _open_exception(doc, name):
+                follow = _exception_follow_up(doc, name)
+                res.add("GAT-005", INFO, f"{gate}: EXCEPTED ({one.status}: {why})" + (f"; follow-up {follow}" if follow else ""))
+            elif one.status != "PASS":
                 res.add("GAT-002", BLOCK, f"{gate}: {one.status}: {why}", remediation="fix it, or a human records an exception")
             else:
                 res.add("GAT-001", INFO, f"{gate}: PASS")

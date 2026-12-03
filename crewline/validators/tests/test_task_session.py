@@ -214,6 +214,20 @@ def gate(path, name):
     return next((g for g in json.loads(Path(path).read_text(encoding="utf-8"))["gates"] if g["gate"] == name), None)
 
 
+def test_gates_refresh_shows_an_excepted_gate_as_excepted(tmp_path, repo):
+    """B68: a gate a person excepted is still re-run and recorded, but no longer listed as blocking."""
+    m = wired(tmp_path, repo)
+    d = json.loads(m.read_text(encoding="utf-8"))
+    d["exceptions"] = [{"action": "gate_exception", "gate": "build", "approver": "mohan", "reason": "evidence later",
+                        "timestamp": "2026-12-03T08:44:39Z", "follow_up": "MOSIP-45835"}]
+    m.write_text(json.dumps(d), encoding="utf-8")
+    res = gates.refresh(str(m))
+    assert gate(m, "build")["status"] == "NOT_RUN"                          # still recorded as it ran
+    found = {(f.rule_id, f.message.split(":")[0]) for f in res.findings}
+    assert ("GAT-005", "build") in found and ("GAT-002", "build") not in found
+    assert any("MOSIP-45835" in f.message for f in res.findings if f.rule_id == "GAT-005")
+
+
 def test_gates_refresh_records_what_the_validators_return(tmp_path, repo):
     m = wired(tmp_path, repo)
     res = gates.refresh(str(m))

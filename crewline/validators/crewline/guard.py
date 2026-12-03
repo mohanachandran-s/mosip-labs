@@ -173,7 +173,7 @@ def classify_shell(command: str) -> str:
     text = (command or "").strip()
     if not text:
         return "other"
-    parts = _segments(text)
+    parts = _segments(_drop_data_heredocs(text))      # a `;` in packet text must not split it from its `cat` (B99)
     if len(parts) > 1:
         rank = ("deny_hooks", "deny_force", "deny_destructive", "deny_delete", "deny_stash", "deny_merge",
                 "deny_prod", "deny_os", "deny_rm", "deny_exclude", "deny_manifest", "deny_dump", "deny_raw_suite",
@@ -190,8 +190,34 @@ MANIFEST_WRITE = (r"(open\s*\([^)]*['\"][rb]*[wax+][a-z+]*['\"]|\.write\s*\(|wri
                   r"|writealltext|writealllines|writeallbytes)")
 
 
+HEREDOC_OPEN = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+
+
+def _drop_data_heredocs(text: str) -> str:
+    """The body of a heredoc fed to `cat` or `tee` is text being written, not a command (B99): a packet that mentions
+    task-manifest.json is not a manifest write. The line that opens it stays, so its own redirect target is still read.
+    A heredoc fed to python, node, a shell or anything else is code and is kept."""
+    lines, out, i = text.splitlines(), [], 0
+    while i < len(lines):
+        line = lines[i]
+        out.append(line)
+        m = HEREDOC_OPEN.search(line)
+        head = line[:m.start()].strip().lower() if m else ""
+        if m and re.match(r"^(\S*/)?(cat|tee)\b", head) and "task-manifest.json" not in line.lower():
+            end = m.group(2)
+            j = i + 1
+            while j < len(lines) and lines[j].strip() != end:
+                j += 1
+            if j < len(lines):
+                out.append(lines[j])
+            i = j + 1
+            continue
+        i += 1
+    return "\n".join(out)
+
+
 def _classify_one(text: str) -> str:
-    raw = text.lower()
+    raw = _drop_data_heredocs(text).lower()
     if "task-manifest.json" in raw and re.search(MANIFEST_WRITE, raw):
         return "deny_manifest"
     low = _code_only(text).lower()
