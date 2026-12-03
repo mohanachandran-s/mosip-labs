@@ -1294,7 +1294,7 @@ def test_usage_by_stage_and_step(tmp_path):
 def test_ci_spec_has_rails_jobs():
     spec = Path(__file__).resolve().parents[2] / "ci" / "crewline.yml"
     text = spec.read_text(encoding="utf-8")
-    for needle in ("python -m pytest", "evals --pack frozen", "adapter", "cold-start"):
+    for needle in ("python -m pytest", "evals --pack frozen", "adapter", "cold-start", "skill-surface"):
         assert needle in text, needle
     live = spec.parents[2] / ".github" / "workflows" / "crewline.yml"
     if live.is_file():

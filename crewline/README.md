@@ -924,6 +924,7 @@ flowchart TB
 | `branch-env` | BEV-001..005 | branch-build env named; released host refused (Q8) unless an attributed `branch_environment` exception; `local-test-rig` only for a test-rig-only change |
 | `defect-reports` | DEF-001..003 | secret-scanned defect attachments |
 | `adapter-check` | ADP-001 | installed adapter matches `adapters/` (`--sync` re-renders) |
+| `skill-surface` | HRN-001..004, OVL-001..002, SCN-001..002, LFT-001..005 | Claude skill and Cursor rule load (description cap 1024, body estimate 5000 tokens); operating-prompt rule ids are in both copies; invisible Unicode and role-tags in `skills/`, `agents/`, `knowledge/`; skill lift is recorded and does not fail the merge (`evals/skill-lift.md`) |
 | `evals` | EVAL-001..005 | frozen `automated_by` nodeids; `--pack frozen` needs `expected-outcomes/` |
 | `cold-start` | CS-001..005 | new-machine kit (frozen pack, adapters, synthetic `--apply`, CI spec jobs) |
 | `task` | TSK-001..013 | `new --repo`, `--tracker-url`, `--from-jira`, `--no-ticket <reason>`, `--inherit`. `worktree` cuts a branch; `checkout_mode: in_place` or approval `worktree_exception` stays in the clone and close does not remove it. `export`/`import`; `start` is a conductor |

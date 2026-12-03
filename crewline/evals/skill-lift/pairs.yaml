@@ -1,0 +1,8 @@
+# Paired set for evals/skill-lift.md. Stories come from evals/frozen-pack.yaml.
+# gated stays false until several hand-reviewed stories stay stable.
+gated: false
+facts:
+  - manifest_apply
+  - tests_before_code
+  - no_self_approval
+  - not_run_honest

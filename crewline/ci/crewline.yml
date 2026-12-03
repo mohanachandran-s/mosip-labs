@@ -36,6 +36,9 @@ jobs:
           python adapters/install.py --platform cursor --target "$RUNNER_TEMP/ws" --sync --check
           python adapters/install.py --platform claude --target "$RUNNER_TEMP/ws" --sync --check
           python adapters/install.py --platform generic --target "$RUNNER_TEMP/ws" --sync --check
+      - name: skill surface
+        working-directory: crewline/validators
+        run: python -m crewline skill-surface
       - name: cold-start kit
         working-directory: crewline/validators
         run: python -m crewline cold-start

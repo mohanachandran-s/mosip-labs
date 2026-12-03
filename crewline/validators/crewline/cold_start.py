@@ -26,7 +26,7 @@ CORE = Path(__file__).resolve().parents[2]
 INSTALL = CORE / "adapters" / "install.py"
 PLAYBOOK = CORE / "evals" / "cold-start.md"
 CI_SPEC = CORE / "ci" / "crewline.yml"
-CI_NEEDLES = ("python -m pytest", "evals --pack frozen", "adapter", "cold-start")
+CI_NEEDLES = ("python -m pytest", "evals --pack frozen", "adapter", "cold-start", "skill-surface")
 
 
 def _write(dir_path: Path, doc: dict, name: str = "task-manifest.json") -> str:

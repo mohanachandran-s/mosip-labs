@@ -24,6 +24,7 @@ Development (any repository)
   python -m crewline adapter-check     --platform cursor|claude|generic --target <workspace> [--sync]
   python -m crewline evals             [--run] [--pack frozen]
   python -m crewline cold-start        # new-machine kit (frozen pack, adapters, synthetic --apply)
+  python -m crewline skill-surface     # harness load, rule-id overlap, instruction scan, skill lift (lift does not gate)
   python -m crewline manifest      <m> --next                   # every legal move, each precondition with its state
   python -m crewline status        [<id>]                       # state, repair attempts left, legal moves, open approvals
   python -m crewline review record --review <name> --result <PASS|FINDINGS|WAIVED> --reviewer <ctx> [--id <id>]
@@ -64,7 +65,7 @@ import sys
 
 from . import workspace
 from . import (adapter_check, branch, branch_env, change_scope, clip, coding_standards, cold_start, coverage, dco, defect_reports, diff_coverage, discover, evals_run, evidence, expected_diff, guard, integration, manifest, migration, pack, regression, requirement_clarity, requirement_fit, robustness, scope,
-               secrets_scan, task, test_integrity, testcase, tools, traceability, usage)
+               secrets_scan, skill_surface, task, test_integrity, testcase, tools, traceability, usage)
 from .apitestrig import Module, load_profile
 from .result import BLOCK, EXIT, Result
 
@@ -303,6 +304,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--run", dest="run_evals", action="store_true")
     p.add_argument("--pack", dest="eval_pack", choices=["frozen"], help="official 8-story pack + expected-outcomes/")
     sub.add_parser("cold-start")
+    sub.add_parser("skill-surface", help="harness load, instruction overlap, instruction scan, skill lift")
     p = sub.add_parser("start", help="conductor: next --to for a task (not the crew)")
     p.add_argument("--id", dest="task_id", required=True)
     p.add_argument("--type", dest="task_type")
@@ -667,6 +669,8 @@ def main(argv: list[str] | None = None) -> int:
             res = evals_run.run(a.run_evals, a.eval_pack)
         elif a.cmd == "cold-start":
             res = cold_start.run()
+        elif a.cmd == "skill-surface":
+            res = skill_surface.run()
         elif a.cmd == "start":
             res = task.run("start", a.task_id, a.task_type)
         elif a.cmd == "task":
