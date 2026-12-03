@@ -10,8 +10,8 @@ because Claude Code updates an installed plugin only when that version changes. 
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
 ## 0.11.1
-PATCH: fixes from MOSIP-45850 (partner-management-services) on 0.10.0. No rule or gate becomes stricter. A task blocked
-only by a finished subagent's overrun can continue after `crewline gates refresh`.
+PATCH: fixes from MOSIP-45850 (partner-management-services) on 0.10.0 and 0.11.0. No rule or gate becomes stricter. A task
+blocked only by a finished subagent's overrun, or by findings already on its base, can continue after `crewline gates refresh`.
 - **A finished subagent's overrun no longer blocks the task forever (B82).** A subagent from an earlier session went
   over `per_subagent`. USE-011 stayed BLOCK whatever the person decided, because spend already made cannot be undone.
   The USE-014 hook also refused every `Agent`/`SendMessage` while any subagent was over its cap, so "start a fresh
@@ -23,6 +23,14 @@ only by a finished subagent's overrun can continue after `crewline gates refresh
   `hookSpecificOutput.hookEventName: "PreCompact"`, which Claude Code rejects ("Hook JSON output validation failed"),
   so every `/compact` reported a hook error and the resume brief never reached the model. Events that do not take
   `hookSpecificOutput.additionalContext` now get the text as `systemMessage`.
+- **COMMIT_PR blocks only on what the task introduced (B91).** The `practice` and `http_contract` scans ran over the
+  whole repository at COMMIT_PR, and every BLOCK became a transition BLOCK with no approval route. A 2-file fix was held
+  by about 30 findings already on its base (actuator exposure, info logging of request bodies, test-config role keys).
+  Both scans now also run on the repository's `baseline_commit` (or the task `base`), read with `git archive` into a
+  temp cache, so the working tree is not touched. A finding the base already has is WARN ("already on base …: not
+  introduced by this task"), to raise as a follow-up. A new finding still blocks. ROLE-001 compares role keys and
+  keeps only the new ones. ROLE-002 already compares recorded runs and is unchanged. Without a known base, every BLOCK
+  still blocks.
 
 ## 0.11.0
 MINOR: `crewline skill-surface` checks the instruction files Crewline ships (#177). Tasks in progress are unchanged. The check runs in Crewline's own CI, beside the adapter sync.

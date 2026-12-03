@@ -855,7 +855,7 @@ def transition(manifest_path: str, to_state: str) -> Result:
         _http_contract(manifest_path, doc, res)
         _consolidation(doc, res)
         _helm_rendered(manifest_path, doc, res)
-        _practice(doc, res)
+        _practice(doc, res, manifest_path)
     if to_state == "IMPLEMENTATION":
         _as_built(manifest_path, doc, res)
     if src == "INTAKE":
@@ -1026,7 +1026,86 @@ def _approval_targets(doc: dict, res: Result) -> None:
                 remediation="ask the user again; a new finding needs a new approval")
 
 
-def _practice(doc: dict, res: Result) -> None:
+SCANNED_SUFFIXES = {".java", ".kt", ".yaml", ".yml", ".properties", ".xml"}
+
+
+def _repo_base(doc: dict, entry: dict) -> str:
+    """The commit the task started from for this repository: its baseline_commit, else the task base."""
+    return str(entry.get("baseline_commit") or doc.get("base") or "").strip()
+
+
+def _base_tree(repo: str, base: str) -> Path | None:
+    """The scanned file types of `repo` at `base`, extracted once into a temp cache. None when git cannot give it.
+
+    The working tree is never touched: the files come from `git archive`, keyed by the resolved commit.
+    """
+    import hashlib
+    import io
+    import tarfile
+    import tempfile
+    from .gitio import git
+    try:
+        sha = git(repo, "rev-parse", "--verify", f"{base}^{{commit}}").strip()
+    except (RuntimeError, OSError):
+        return None
+    key = hashlib.sha256(f"{Path(repo).resolve()}|{sha}".encode("utf-8")).hexdigest()[:16]
+    dest = Path(tempfile.gettempdir()) / "crewline-base" / key
+    done = dest / ".complete"
+    if done.is_file():
+        return dest
+    import subprocess
+    try:
+        out = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", sha], capture_output=True, check=True)
+    except (subprocess.CalledProcessError, OSError):
+        return None
+    dest.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(fileobj=io.BytesIO(out.stdout)) as tar:
+        for member in tar.getmembers():
+            name = member.name
+            if not member.isfile() or Path(name).suffix.lower() not in SCANNED_SUFFIXES:
+                continue
+            if name.startswith(("/", "\\")) or ".." in Path(name).parts:
+                continue
+            target = dest / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            src = tar.extractfile(member)
+            if src is not None:
+                target.write_bytes(src.read())
+    done.write_text(sha, encoding="utf-8")
+    return dest
+
+
+def _keys(message: str) -> set[str]:
+    return {k.strip() for k in message.split(":", 1)[-1].split(",") if k.strip()}
+
+
+def _only_new(findings: list, base_findings: list, base: str) -> list:
+    """BLOCK findings this task introduced; ones already present at `base` become WARN (history, a follow-up).
+
+    A finding is pre-existing when the base scan reports the same rule and message. ROLE-001 lists keys, so only the
+    keys missing on the branch but present on the base are compared, and the finding keeps just the new keys.
+    """
+    seen = {(f.rule_id, f.message) for f in base_findings if f.severity == BLOCK}
+    base_roles = set().union(*[_keys(f.message) for f in base_findings if f.rule_id == "ROLE-001"] or [set()])
+    out = []
+    for f in findings:
+        if f.severity != BLOCK:
+            continue
+        if f.rule_id == "ROLE-001":
+            new = sorted(_keys(f.message) - base_roles)
+            if new:
+                f.message = "authorizedRoles keys with no test-config value (new in this task): " + ", ".join(new)
+            else:
+                f.severity = WARN
+                f.message += f" (already on base {base[:12]}: not introduced by this task)"
+        elif (f.rule_id, f.message) in seen:
+            f.severity = WARN
+            f.message += f" (already on base {base[:12]}: not introduced by this task)"
+        out.append(f)
+    return out
+
+
+def _practice(doc: dict, res: Result, manifest_path: str = "") -> None:
     from .practice import run
     decisions = [str(row.get("key")) for row in doc.get("decisions") or [] if isinstance(row, dict)]
     for entry in (doc.get("scope") or {}).get("repositories") or []:
@@ -1034,6 +1113,11 @@ def _practice(doc: dict, res: Result) -> None:
         if not path or not Path(path).is_dir():
             continue
         probe = run(path, decisions)
+        base = _repo_base(doc, entry)
+        tree = _base_tree(path, base) if base else None
+        if tree is not None:
+            res.findings.extend(_only_new(probe.findings, run(str(tree), decisions).findings, base))
+            continue
         for finding in probe.findings:
             if finding.severity == BLOCK:
                 res.findings.append(finding)
@@ -1066,6 +1150,13 @@ def _http_contract(manifest_path: str, doc: dict, res: Result) -> None:
         if not path or not Path(path).is_dir():
             continue
         probe = http_contract.run(path, evidence=evidence)
+        base = _repo_base(doc, entry)
+        tree = _base_tree(path, base) if base else None
+        if tree is not None:
+            # ROLE-002 compares recorded runs (already a base-vs-branch check), so it is never downgraded here
+            base_findings = [f for f in http_contract.run(str(tree), evidence=evidence).findings if f.rule_id != "ROLE-002"]
+            res.findings.extend(_only_new(probe.findings, base_findings, base))
+            continue
         for finding in probe.findings:
             if finding.severity == BLOCK:
                 res.findings.append(finding)
