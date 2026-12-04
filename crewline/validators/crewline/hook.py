@@ -223,6 +223,10 @@ def handle(mode: str, payload: dict, cwd: str | None = None) -> dict:
         if tool == "Task":
             tool = "Agent"
         event = str(payload.get("hook_event_name") or "")
+        if event in ("SubagentStop", "subagentStop"):
+            # B108: stopping is the remedy for a subagent over its budget. Refusing the stop made it take another
+            # turn per refusal (1.27M -> 1.30M weighted in seconds on MOSIP-45835) and it could never end.
+            return {"permission": "allow"}
         return _permission(usage.hook_check(manifest, tool, event, _agent_target(payload)))
     if mode == "post":
         if not manifest:

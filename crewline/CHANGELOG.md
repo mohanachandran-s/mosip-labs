@@ -9,6 +9,14 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.15.1
+
+- **B108: a subagent over its budget is allowed to stop.** USE-014 on SubagentStop refused the stop of a builder over
+  `per_subagent` and told it to hand back a progress packet. It had already handed back, so every refusal forced one
+  more turn: 1.27M to 1.38M weighted in about 25 seconds on MOSIP-45835, with no way to end. Stopping is the remedy for
+  the overrun, so the stop hook now always allows it. Continuing that subagent with SendMessage is still refused
+  (USE-014), and the orchestrator starts a fresh one. PATCH: the hook refuses less.
+
 ## 0.15.0
 
 - **B105: `task new --inherit` carries only the person's base-branch and worktree choice.** It copied every exception,
