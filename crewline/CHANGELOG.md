@@ -9,6 +9,14 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.18.3
+
+- **B117: EVD-013 counts only failures on the current sources.** On MOSIP-45835 `crewline testcase` failed twice
+  (NAME-004) with the YAML edited in between: two different worktree digests. EVD-013 counted both and would have
+  refused the retry after the fix, unless some other command happened to succeed in between. A failure recorded on a
+  different worktree digest ran on different sources and no longer counts; records without a digest still count, and
+  two failures on the same sources still block. PATCH.
+
 ## 0.18.2
 
 - **I62: GAT-004 names the repository and the command.** On MOSIP-45835 every deterministic gate was NOT_RUN because

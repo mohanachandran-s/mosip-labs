@@ -387,20 +387,31 @@ def _evidence_records(folder: Path) -> list[dict]:
     return rows
 
 
-def _repeat_failures(out: str, command: list[str]) -> int:
-    """Failures of this exact command since anything else last succeeded here.
+def _repeat_failures(out: str, command: list[str], digest: str = "") -> int:
+    """Failures of this exact command, on the current worktree state, since anything else last succeeded here.
 
     B109: a rebuilt jar or a restarted stack between the failures and the retry is a change the digest cannot see (the
     artifact is git-ignored), so the third run was refused although its inputs differed. A different command that
     succeeded after the failures (the build, the stack start) starts the count again; an identical retry with nothing
-    done in between is still refused."""
+    done in between is still refused.
+
+    B117: a failure recorded on a different worktree digest ran on different sources (a fixed YAML, an edited class),
+    so it does not count against the retry either. Records without a digest still count."""
     folder = Path(out).parent
     sig = " ".join(command)
     if not folder.is_dir():
         return 0
     rows = _evidence_records(folder)
     reset = max((r["_when"] for r in rows if r.get("command") != sig and r.get("exit_code") == 0), default="")
-    return sum(1 for r in rows if r.get("command") == sig and r.get("exit_code") not in (0, None) and r["_when"] > reset)
+    return sum(1 for r in rows if r.get("command") == sig and r.get("exit_code") not in (0, None) and r["_when"] > reset
+               and not (digest and r.get("worktree_digest") and r.get("worktree_digest") != digest))
+
+
+def _digest_or_empty(repo: str) -> str:
+    try:
+        return worktree_digest(repo)
+    except Exception:
+        return ""
 
 
 def _wsl_bash(command: list[str]) -> str:
@@ -470,7 +481,7 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
     res = Result("run", inputs={"repo": repo, "command": " ".join(command)})
     if not command:
         return Result.not_run("run", "no command given (put it after --)")
-    if _repeat_failures(out, command) >= 2:
+    if _repeat_failures(out, command) >= 2 and _repeat_failures(out, command, _digest_or_empty(repo)) >= 2:
         res.add("EVD-013", BLOCK, "the same command already failed twice with nothing changed since: hand back instead of a third "
                 "identical run",
                 remediation="fix the cause first; a different command that succeeds afterwards (a rebuild, a stack "
