@@ -33,7 +33,9 @@ FIELDS = ("approver", "reason", "scope", "timestamp")
 
 
 def _exception(doc: dict, gate: str) -> dict | None:
-    return next((e for e in doc.get("exceptions") or [] if e.get("gate") == gate and all(e.get(k) for k in FIELDS)), None)
+    from .manifest import foreign
+    return next((e for e in doc.get("exceptions") or [] if e.get("gate") == gate and all(e.get(k) for k in FIELDS)
+                 and not e.get("removed_at") and not foreign(e)), None)
 
 
 def run(manifest_path: str) -> Result:

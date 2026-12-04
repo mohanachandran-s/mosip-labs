@@ -63,7 +63,8 @@ def run(manifest_path: str) -> Result:
     root = Path(repo)
     workflows = [p.read_text(encoding="utf-8", errors="replace") for p in sorted((root / ".github" / "workflows").glob("*.y*ml"))]
     accepted = next((e.get("approver") for e in doc.get("exceptions") or []
-                     if e.get("gate") == "ci_coverage" and all(e.get(k) for k in manifest.APPROVAL_FIELDS)), None)
+                     if e.get("gate") == "ci_coverage" and all(e.get(k) for k in manifest.APPROVAL_FIELDS)
+                     and not e.get("removed_at") and not manifest.foreign(e)), None)
     seen: set[tuple[str, str]] = set()
     records = sorted((Path(manifest_path).parent / "evidence").glob("*.json"), key=lambda r: (r.name.startswith("system-tests"), r.name))
     for p in records:                     # a suite run as both unit and system tests counts as unit: that is the stricter rule

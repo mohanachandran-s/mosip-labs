@@ -167,14 +167,14 @@ def _full_regression(r: Repo) -> Result:
 
 
 def _open_exception(doc: dict, gate: str) -> bool:
-    return any(e.get("gate") == gate and not e.get("removed_at") and not e.get("test_ids")
+    return any(e.get("gate") == gate and not e.get("removed_at") and not e.get("test_ids") and not manifest.foreign(e)
                and e.get("approver") and e.get("reason") and e.get("timestamp")
                for e in doc.get("exceptions") or [])
 
 
 def _exception_follow_up(doc: dict, gate: str) -> str:
     keys = [str(e.get("follow_up")) for e in doc.get("exceptions") or []
-            if e.get("gate") == gate and not e.get("removed_at") and e.get("follow_up")]
+            if e.get("gate") == gate and not e.get("removed_at") and e.get("follow_up") and not manifest.foreign(e)]
     return ", ".join(dict.fromkeys(keys))
 
 

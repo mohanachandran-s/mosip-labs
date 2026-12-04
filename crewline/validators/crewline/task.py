@@ -518,12 +518,13 @@ def run(action: str, task_id: str | None = None, task_type: str | None = None,
             if src is None:
                 res.add("TSK-001", BLOCK, err)
                 return res.finish()
-            keep = {"create_tracker_item", "create_tracker_subtasks", "base_branch", "gate_exception", "worktree_exception"}
+            # B105: only the person's base-branch and worktree choice carry over. Gate and budget exceptions,
+            # tracker approvals and the tracker record were decided for the other task's work.
+            from .manifest import INHERITABLE_APPROVALS, INHERITABLE_GATES
             doc["approvals"] = [{**a, "inherited_from": inherit} for a in src.get("approvals") or []
-                                if a.get("action") in keep]
-            doc["exceptions"] = [{**e, "inherited_from": inherit} for e in src.get("exceptions") or []]
-            if src.get("tracker"):
-                doc["tracker"] = dict(src["tracker"])
+                                if a.get("action") in INHERITABLE_APPROVALS and not a.get("consumed_by")]
+            doc["exceptions"] = [{**e, "inherited_from": inherit} for e in src.get("exceptions") or []
+                                 if e.get("gate") in INHERITABLE_GATES and not e.get("removed_at")]
         if from_jira and no_ticket:
             res.add("TSK-002", BLOCK, "pass either --from-jira or --no-ticket, not both")
             return res.finish()

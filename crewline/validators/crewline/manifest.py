@@ -61,6 +61,19 @@ APPROVAL_FIELDS = ("approver", "reason", "scope", "timestamp")
 TIERS = ["L0", "L1", "L2", "L3"]
 DEFAULT_TYPE = "test-automation"     # manifests from the SDET assistant era carry no task_type
 NEVER_WAIVABLE = {"secrets", "requirement_clarity", "requirement_fit"}
+# B105: what `task new --inherit` may carry from another task. A person's base-branch and worktree choice hold for a
+# task in the same checkout; a gate, budget or tracker decision was made for the other task's work and does not.
+INHERITABLE_APPROVALS = {"base_branch", "worktree_exception"}
+INHERITABLE_GATES = {"worktree"}
+
+
+def foreign(rec: dict) -> bool:
+    """A record copied from another task that does not carry over (B105): honoured nowhere in this task."""
+    if not rec.get("inherited_from"):
+        return False
+    if rec.get("gate"):
+        return rec.get("gate") not in INHERITABLE_GATES
+    return rec.get("action") not in INHERITABLE_APPROVALS
 GUARD_WAIVABLE = {"full_regression", "deterministic_validation"}   # an entry guard accepts an attributed whole-gate exception
 WAIVER_NEEDS_PASS = {"deterministic_validation": "secrets"}   # ...only while this gate PASSes (secrets is never waivable)
 TRACKER_KEY = {
@@ -180,7 +193,7 @@ class Ctx:
                 and gate not in NEVER_WAIVABLE:
             return True, ""                  # the template states why this type has nothing for the gate to measure
         if "gate" in guard and gate in GUARD_WAIVABLE and any(
-                e.get("gate") == gate and not e.get("test_ids") and not e.get("removed_at")
+                e.get("gate") == gate and not e.get("test_ids") and not e.get("removed_at") and not foreign(e)
                 and all(e.get(k) for k in APPROVAL_FIELDS)
                 and (gate == "full_regression" or e.get("follow_up") or e.get("no_follow_up"))
                 for e in self.doc.get("exceptions") or []):
@@ -304,6 +317,7 @@ def _semantic(doc: dict, res: Result) -> None:
     _check_linked(doc, res)
     _tracker(doc, res, agents)
     _version_drift(doc, res)
+    _foreign_records(doc, res)
 
 
 def _tracker(doc: dict, res: Result, agents: set[str]) -> None:
@@ -416,7 +430,7 @@ def pr_body_problem(doc: dict, body: str | None) -> str:
 def _waived_suite_gates(doc: dict) -> list[str]:
     names = []
     for rec in (doc.get("exceptions") or []) + [a for a in doc.get("approvals") or [] if a.get("action") == "gate_exception"]:
-        if rec.get("removed_at"):
+        if rec.get("removed_at") or foreign(rec):
             continue
         gate = rec.get("gate")
         if gate in ("system_tests", "full_regression") and gate not in names:
@@ -431,7 +445,7 @@ def waivers_without_follow_up(doc: dict) -> list[str]:
     """token_budget is a decision to keep spending, not a finding that ships: nothing to follow up."""
     out = [k.get("id", "?") for k in doc.get("known_limitations") or [] if not (k.get("follow_up") or k.get("no_follow_up"))]
     for rec in (doc.get("exceptions") or []) + [a for a in doc.get("approvals", []) if a.get("action") == "gate_exception"]:
-        if rec.get("removed_at"):
+        if rec.get("removed_at") or foreign(rec):
             continue
         if rec.get("gate") != "token_budget" and not (rec.get("follow_up") or rec.get("no_follow_up")):
             out.append(f"exception on {rec.get('gate') or rec.get('action', '?')}")
@@ -584,6 +598,17 @@ def _compact_first(ctx: "Ctx", manifest_path: str, doc: dict, src: str | None, t
                             "transition; records and packets carry the task across the compaction")
 
 
+def _foreign_records(doc: dict, res: Result) -> None:
+    """INH-001: name the records copied from another task that this task ignores (B105)."""
+    rows = [f"{e.get('gate')} (from {e.get('inherited_from')})" for e in doc.get("exceptions") or []
+            if foreign(e) and not e.get("removed_at")]
+    rows += [f"approval {a.get('action')} (from {a.get('inherited_from')})" for a in doc.get("approvals") or []
+             if foreign(a) and not a.get("consumed_by")]
+    if rows:
+        res.add("INH-001", WARN, "ignored here, decided for another task: " + ", ".join(rows),
+                remediation="a gate this task needs runs here, or the person records a new exception for this task")
+
+
 def _version_drift(doc: dict, res: Result) -> None:
     from . import version
     started, now = doc.get("crewline_version"), version.current()
@@ -619,7 +644,8 @@ def standing_gates(doc: dict) -> set[str]:
 
 def _required_gates(ctx: Ctx, res: Result, rule: str = "MAN-012") -> None:
     excepted = {e.get("gate") for e in ctx.doc.get("exceptions", [])
-                if all(e.get(k) for k in APPROVAL_FIELDS) and not e.get("test_ids") and not e.get("removed_at")}
+                if all(e.get(k) for k in APPROVAL_FIELDS) and not e.get("test_ids") and not e.get("removed_at")
+                and not foreign(e)}
     excepted |= standing_gates(ctx.doc)
     strict = set(ctx.tpl.get("no_silent_na", []))
     for name in ctx.tpl.get("required_gates", []):
@@ -745,6 +771,8 @@ def _guard_object(doc: dict, guard: dict) -> str:
 
 def _approval_live(doc: dict, rec: dict, action: str, obj: str | None = None) -> bool:
     if rec.get("action") != action or rec.get("consumed_by") or not all(rec.get(k) for k in APPROVAL_FIELDS):
+        return False
+    if foreign(rec):
         return False
     if rec.get("for_later"):
         covered = obj if obj is not None else _guard_object(doc, {"approval": action})
@@ -1081,7 +1109,8 @@ def _deferred_here(manifest_path: str, doc: dict, res: Result) -> None:
     """DEF-001: a gate another task deferred to this one must PASS here. Excepting it again would drop the check."""
     for owner, gate in deferred_to(manifest_path, str(doc.get("task_id") or "")):
         status = _gate(doc, gate)
-        again = any(e.get("gate") == gate and not e.get("removed_at") for e in doc.get("exceptions") or [])
+        again = any(e.get("gate") == gate and not e.get("removed_at") and not foreign(e)
+                    for e in doc.get("exceptions") or [])
         if status != "PASS" or again:
             res.add("DEF-001", BLOCK, f"{owner} deferred {gate} to this task: it must PASS here"
                     + (" (it is excepted again here)" if again else f" (it is {status or 'not recorded'})"),

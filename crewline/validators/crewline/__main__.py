@@ -325,7 +325,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--tracker-url", dest="tracker_url", help="for new: link this ticket URL on the new manifest")
     p.add_argument("--from-jira", dest="from_jira", help="for new: Jira issue URL")
     p.add_argument("--no-ticket", dest="no_ticket", help="for new: reason there is no ticket")
-    p.add_argument("--inherit", dest="inherit_from", help="for new: copy tracker, base-branch and worktree approvals from this task id")
+    p.add_argument("--inherit", dest="inherit_from", help="for new: copy the base-branch and worktree approvals from this task id (nothing else)")
     p = sub.add_parser("status", help="state, repair attempts left, legal moves, open approvals")
     p.add_argument("task_id", nargs="?", help="default: the active task")
     p = sub.add_parser("review", help="review record: write a review result without hand-editing the manifest")

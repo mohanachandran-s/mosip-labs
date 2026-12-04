@@ -51,8 +51,9 @@ def run(manifest_path: str) -> Result:
             borrowed = {}
         borrowed_for[str(ac.get("id", "?"))] = {str(key).lower(): value for key, value in borrowed.items()}
         res.add("TRC-010", INFO, f"{ac.get('id', '?')}: test results also read from task {dep['task']}")
+    from .manifest import foreign
     deferred_ok = any(e.get("gate") == "system_tests" and all(e.get(k) for k in ("approver", "reason", "scope", "timestamp"))
-                      for e in doc.get("exceptions", []))
+                      and not e.get("removed_at") and not foreign(e) for e in doc.get("exceptions", []))
     system_na = deferred_ok or any(g.get("gate") == "system_tests" and g.get("status") == "NOT_APPLICABLE"
                                    for g in doc.get("gates", []))
     if not acs:

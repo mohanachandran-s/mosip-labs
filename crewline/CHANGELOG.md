@@ -9,6 +9,18 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.15.0
+
+- **B105: `task new --inherit` carries only the person's base-branch and worktree choice.** It copied every exception,
+  the tracker approvals and the tracker record of the other task. On the PMS run, T2 (MOSIP-45835) got all 15 of T3's
+  exceptions, including build, unit_tests, component_tests, system_tests, full_regression, dependency_security and
+  token_budget, so the gates T2 was meant to run at the end would have shown as EXCEPTED, and T2's budget ran on a
+  "continue" given for T3. T2 also got T3's tracker record and create_tracker_item approval.
+  - New tasks copy only `base_branch` approvals and the `worktree` exception.
+  - **Stricter (MINOR):** a record already copied from another task (`inherited_from`) that is not one of those two is
+    ignored everywhere a gate, guard, budget or deferral reads exceptions or approvals. INH-001 (WARN) names each one.
+    **Tasks in progress:** such a task now needs its own gate runs, or the person records a new exception for it.
+
 ## 0.14.2
 
 - **B107: `crewline test-plan set` writes where system tests run.** No command wrote `test_plan.environment` or

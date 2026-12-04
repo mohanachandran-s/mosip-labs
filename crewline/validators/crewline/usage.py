@@ -488,6 +488,7 @@ def budget_exception(doc: dict) -> dict | None:
     """
     rows = [(i, e) for i, e in enumerate(doc.get("exceptions") or []) if isinstance(e, dict)
             and e.get("gate") == "token_budget" and not e.get("removed_at") and not e.get("test_ids")
+            and not e.get("inherited_from")
             and e.get("approver") and e.get("reason") and e.get("timestamp")]
     if rows:
         i, e = rows[-1]
