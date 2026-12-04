@@ -9,6 +9,14 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.17.2
+
+- **B114: `crewline run` works with hundreds of changed files.** On MOSIP-45835, after licence headers were added to
+  about 560 Java files, every `crewline run` failed with WinError 206 ("filename or extension is too long"):
+  `gitio.worktree_digest` passed all dirty paths to one `git diff --binary HEAD -- <paths>`. The paths now go in chunks
+  that stay well under the Windows command-line limit. The order is kept, so the digest is the same as before and
+  existing evidence stays valid. PATCH.
+
 ## 0.17.1
 
 - **B113: re-recording a run clears old reports with long paths.** On MOSIP-45835 the kept copies under
