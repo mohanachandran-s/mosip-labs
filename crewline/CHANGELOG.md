@@ -9,6 +9,15 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.14.1
+
+- **B106: a reviewer subagent can record its readiness review.** The hook knew a call came from a subagent but set
+  `CREWLINE_SUBAGENT` only in its own process, so `crewline review record --review design_readiness` (REC-003) and the
+  other checks inside a command never saw it, and no Claude Code session could record a design, plan or testcase
+  readiness review. For an allowed Bash or PowerShell call from a subagent that runs crewline, the hook now rewrites the
+  command to set the variable first (`updatedInput`). The main session is never marked, and GRD-017 still refuses a
+  main-session command that sets it. PATCH: nothing becomes stricter.
+
 ## 0.14.0
 
 - **I60: a person approves a decision with one click on the exact command, not by retyping it.** `decide --apply`,

@@ -81,6 +81,8 @@ def to_claude(cursor_out: dict, event: str) -> dict:
         "hookEventName": event or "PreToolUse",
         "permissionDecision": perm,
     }}
+    if isinstance(cursor_out.get("updated_input"), dict):
+        out["hookSpecificOutput"]["updatedInput"] = cursor_out["updated_input"]
     if perm != "allow":
         out["hookSpecificOutput"]["permissionDecisionReason"] = cursor_out.get("agent_message") or cursor_out.get("user_message") or ""
     return out
@@ -97,6 +99,26 @@ def _mark_subagent(payload: dict) -> None:
         os.environ["CREWLINE_SUBAGENT"] = "1"
     else:
         os.environ.pop("CREWLINE_SUBAGENT", None)
+
+
+def mark_subagent_command(payload: dict, out: dict) -> dict:
+    """B106: carry the subagent mark into the crewline command a subagent runs.
+
+    `_mark_subagent` sets CREWLINE_SUBAGENT only inside the hook process. The checks inside the command itself (REC-003
+    readiness reviews, APR-003 in approval add and decide) read the command's own environment, which never had it, so
+    a reviewer subagent could not record its review. For an allowed Bash or PowerShell call from a subagent that runs
+    crewline, the hook rewrites the command to set the variable first (Claude Code `updatedInput`). The main session
+    never gets it, and GRD-017 still refuses a main-session command that sets it.
+    """
+    if not str(payload.get("agent_id") or "").strip() or out.get("permission", "allow") != "allow":
+        return out
+    tool = str(payload.get("tool_name") or "")
+    inp = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else None
+    command = str((inp or {}).get("command") or "")
+    if tool not in ("Bash", "PowerShell") or "crewline" not in command.lower() or "CREWLINE_SUBAGENT" in command:
+        return out
+    prefix = "$env:CREWLINE_SUBAGENT='1'; " if tool == "PowerShell" else "export CREWLINE_SUBAGENT=1; "
+    return {**out, "permission": "allow", "updated_input": {**inp, "command": prefix + command}}
 
 
 def _agent_target(payload: dict) -> str:
@@ -328,6 +350,8 @@ def main(argv: list[str] | None = None) -> int:
     if mode == "auto":
         mode = detect_mode(payload)
     out = handle_plugin(mode, payload) if plugin else handle(mode, payload)
+    if protocol == "claude" and mode == "shell":
+        out = mark_subagent_command(payload, out)
     if out.get("additional_context") == "":
         return 0                                   # nothing to say: print nothing
     if protocol == "cursor" and plugin and out.get("additional_context") and "ACTIVE" in out["additional_context"]:

@@ -91,7 +91,8 @@ def review_record(path: str, review: str, result: str, reviewer: str | None = No
         return res.finish()
     if review in ("design_readiness", "plan_readiness", "testcase_readiness") and os.environ.get("CREWLINE_SUBAGENT") != "1":
         res.add("REC-003", BLOCK, f"{review} is recorded only from the reviewer subagent",
-                remediation="the reviewer runs this command with CREWLINE_SUBAGENT=1")
+                remediation="the reviewer subagent runs this command itself; the hook marks a subagent's crewline "
+                            "commands (Claude Code). The main session cannot record it")
         return res.finish()
     if result != "NOT_APPLICABLE" and not reviewer:
         res.add("REC-001", BLOCK, "pass --reviewer <context id of the reviewer>")
