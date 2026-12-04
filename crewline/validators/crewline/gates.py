@@ -306,8 +306,15 @@ def refresh(manifest_path: str, state: str | None = None, every: bool = False, r
         repos = [Repo(manifest_path, doc, {})]
     runnable = [r for r in repos if r.path and r.base and Path(r.path).is_dir()]
     if len(runnable) < len(repos) and any(n in REPO_RUNNERS or n in RECORDS or n == "deterministic_validation" for n in names):
+        missing = [r for r in repos if not (r.path and r.base and Path(r.path).is_dir())]
+        why = "; ".join(f"{getattr(r, 'name', '') or r.path or '?'}: "
+                        + ("no base commit" if r.path and Path(r.path).is_dir() else f"no checkout at {r.path or '(no path)'}")
+                        for r in missing)
+        # I62: name the command; MOSIP-45835 had a path but no base, and nothing said how to record one
         res.add("GAT-004", BLOCK, "scope.repositories[] needs path and baseline_commit (or base_ref) of an existing checkout; "
-                                  "repository gates are recorded NOT_RUN")
+                                  f"repository gates are recorded NOT_RUN ({why})",
+                remediation=f"crewline paths base --id {doc.get('task_id') or '<id>'} --commit <the commit the task "
+                            "branched from>")
 
     recorded = {g.get("gate"): g for g in doc.get("gates", [])}
     fresh: dict[str, tuple[str, str, list[str], str]] = {}

@@ -9,6 +9,13 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.18.2
+
+- **I62: GAT-004 names the repository and the command.** On MOSIP-45835 every deterministic gate was NOT_RUN because
+  the repository entry had a path but no base commit. GAT-004 said only what was missing, and the session searched the
+  crewline source to find `crewline paths base`. It now says which repository lacks what (`svc: no base commit` or
+  `no checkout at <path>`) and gives `crewline paths base --id <id> --commit <sha>` as the remediation. PATCH.
+
 ## 0.18.1
 
 - **I61: the task list shows the approved token ceiling.** With a person's `token_budget` exception of 26M in force,
