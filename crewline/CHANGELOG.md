@@ -9,6 +9,15 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.16.0
+
+- **B109: EVD-013 counts failures since the last change.** On MOSIP-45835 the audit case failed twice on a stale jar.
+  The jar was rebuilt and the stack restarted, both successfully, and EVD-013 still refused the one approved re-run: it
+  counted failures by command alone, and the rebuilt jar is git-ignored, so the worktree digest did not change either.
+  A different command that succeeds after the failures (a rebuild, a stack restart) now starts the count again. A third
+  identical retry with nothing in between is still refused, and the block names what to do. MINOR: records written
+  without a `.json` suffix (`--out step1-x`) were invisible to the count and now count.
+
 ## 0.15.1
 
 - **B108: a subagent over its budget is allowed to stop.** USE-014 on SubagentStop refused the stop of a builder over

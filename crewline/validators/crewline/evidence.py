@@ -347,20 +347,37 @@ def _isolate_maven(command: list[str], out: str) -> tuple[list[str], str]:
     return [command[0], f"-Dmaven.repo.local={local}", *command[1:]], f"mvn install uses {local}"
 
 
+def _evidence_records(folder: Path) -> list[dict]:
+    """Every run record in an evidence folder, with or without a .json suffix (B109: `--out step1-x` wrote one)."""
+    rows = []
+    for path in folder.iterdir():
+        if not path.is_file() or path.suffix.lower() in (".log", ".md", ".txt", ".xml", ".html"):
+            continue
+        try:
+            rec = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeDecodeError):
+            continue
+        if isinstance(rec, dict) and "command" in rec:
+            when = str(rec.get("started_at") or "") or datetime.fromtimestamp(
+                path.stat().st_mtime, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            rows.append({**rec, "_when": when})
+    return rows
+
+
 def _repeat_failures(out: str, command: list[str]) -> int:
+    """Failures of this exact command since anything else last succeeded here.
+
+    B109: a rebuilt jar or a restarted stack between the failures and the retry is a change the digest cannot see (the
+    artifact is git-ignored), so the third run was refused although its inputs differed. A different command that
+    succeeded after the failures (the build, the stack start) starts the count again; an identical retry with nothing
+    done in between is still refused."""
     folder = Path(out).parent
     sig = " ".join(command)
     if not folder.is_dir():
         return 0
-    n = 0
-    for path in folder.glob("*.json"):
-        try:
-            rec = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if isinstance(rec, dict) and rec.get("command") == sig and rec.get("exit_code") not in (0, None):
-            n += 1
-    return n
+    rows = _evidence_records(folder)
+    reset = max((r["_when"] for r in rows if r.get("command") != sig and r.get("exit_code") == 0), default="")
+    return sum(1 for r in rows if r.get("command") == sig and r.get("exit_code") not in (0, None) and r["_when"] > reset)
 
 
 def _wsl_bash(command: list[str]) -> str:
@@ -431,7 +448,10 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
     if not command:
         return Result.not_run("run", "no command given (put it after --)")
     if _repeat_failures(out, command) >= 2:
-        res.add("EVD-013", BLOCK, "the same command already failed twice: hand back instead of a third identical run")
+        res.add("EVD-013", BLOCK, "the same command already failed twice with nothing changed since: hand back instead of a third "
+                "identical run",
+                remediation="fix the cause first; a different command that succeeds afterwards (a rebuild, a stack "
+                            "restart) is recorded as the change and allows the retry")
         return res.finish()
     wsl = _wsl_bash(command)
     if wsl:
