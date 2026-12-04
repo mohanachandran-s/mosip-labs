@@ -9,6 +9,19 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.19.0
+
+- **B118: DEP-003, ids in `testCaseInterDependency.json` must exist.** On MOSIP-45835 the audit case's
+  uniqueIdentifier was renamed from `TC_PMS_addContact_02` to `TC_PMS_addContact_06`, but its entry in
+  `config/testCaseInterDependency.json` (run after `TC_PMS_CreateOIDCClient_01`) kept the old id. The audit case lost its
+  ordering, and nothing said so; the builder reported "nothing else uses that id". `crewline testcase` now checks every
+  key and value in that file (path configurable with `interdependency_file` in the QA profile) against the cases'
+  uniqueIdentifiers, matched exactly: the stale key differed only in case from another case's id
+  (`TC_PMS_AddContact_02`), which is not the case it named, and the message says so. BLOCK when this change removed or
+  renamed the id or edited the file, WARN for an entry that was already stale on the base.
+
+MINOR: a new blocking rule. Tasks in progress: re-run `crewline testcase`; fix any DEP-003 it names.
+
 ## 0.18.3
 
 - **B117: EVD-013 counts only failures on the current sources.** On MOSIP-45835 `crewline testcase` failed twice
