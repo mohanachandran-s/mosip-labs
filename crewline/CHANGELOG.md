@@ -9,6 +9,13 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.18.1
+
+- **I61: the task list shows the approved token ceiling.** With a person's `token_budget` exception of 26M in force,
+  `crewline task list` on MOSIP-45835 printed `tokens weighted 14,764,518/4,000,000 (3.7x)`, which reads as an overrun.
+  It now prints `14,764,518/26,000,000 approved (default 4,000,000)`, and the `(Nx)` only when the approved ceiling is
+  passed. An inherited exception does not count (B105). Display only. PATCH.
+
 ## 0.18.0
 
 - **B115: a scratch folder named by a variable set earlier in the command is recognised.** The guard checks a command

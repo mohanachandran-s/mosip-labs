@@ -129,7 +129,16 @@ def _budget_note(doc: dict) -> str:
             cap, metric = budget.get("per_task"), budget.get("metric") or "weighted"
             spent = overall.get("budgeted", overall.get(metric, 0)) or 0
             note = f"tokens {metric} {int(spent):,}/{int(cap):,}" if cap else f"tokens {metric} {int(spent):,}"
-            if cap and spent > cap:
+            # I61: with a person's token_budget exception in force, the figure that matters is its ceiling, not the
+            # default per_task ("14,764,518/4,000,000 (3.7x)" read as an overrun while 26M was approved).
+            from . import usage as _usage
+            exc = _usage.budget_exception(doc) if cap else None
+            limit = _usage.exception_ceiling(exc, cap)[0] if exc else None
+            if limit:
+                note = f"tokens {metric} {int(spent):,}/{int(limit):,} approved (default {int(cap):,})"
+                if spent > limit:
+                    note += f" ({spent / limit:.1f}x)"
+            elif cap and spent > cap:
                 note += f" ({spent / cap:.1f}x)"
             return note
         except (OSError, ValueError, TypeError):
