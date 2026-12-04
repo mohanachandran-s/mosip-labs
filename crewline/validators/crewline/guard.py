@@ -56,7 +56,7 @@ DENY_RULE = {
     "deny_dump": ("GRD-007", "do not cat/type a log or report: use `crewline clip --file <log>`"),
     "deny_raw_suite": ("GRD-007", "run builds/tests through `crewline run --repo <dir> --out <record> -- <command>`"),
     "deny_os": ("GRD-002", "OS-level changes (subst, setx, mklink, net use, ExecutionPolicy Bypass) need the user to run them"),
-    "deny_rm": ("GRD-002", "rm -rf of a tracked tree is refused: use git rm -r and show git clean -n to the user"),
+    "deny_rm": ("GRD-002", "rm -rf outside a temp or scratch folder is refused: use git rm -r for tracked files and show git clean -n to the user"),
     "deny_exclude": ("GRD-004", "editing .gitignore, .git/info/exclude or .git/config changes what evidence and scans see"),
     "deny_manifest": ("GRD-004", "task-manifest.json is written only by crewline commands, not by a shell redirect or script"),
 }
@@ -222,6 +222,38 @@ def _drop_data_heredocs(text: str) -> str:
     return "\n".join(out)
 
 
+SCRATCH_DIR = re.compile(r"(^|[/\\])(tmp|temp|scratchpad)([/\\]|$)", re.I)
+
+
+def _rm_only_scratch(text: str) -> bool:
+    """B111: `rm -rf` / `Remove-Item -Recurse -Force` whose every target is under a temp or scratch folder is allowed.
+
+    Simple `NAME=value` / `$NAME = value` assignments in the same command are expanded first, so
+    `S="$TMP/x"; rm -rf "$S/run"` is judged by where it points. Anything unresolved, relative, wildcarded or outside a
+    temp folder stays refused."""
+    env = {k.upper(): v for k, v in os.environ.items() if k.upper() in ("TMP", "TEMP", "TMPDIR")}
+    for name, val in re.findall(r"(?:^|[\s;&|])\$?([A-Za-z_]\w*)\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s;&|]+)", text):
+        env[name.upper()] = val.strip("\"'")
+
+    def expand(v: str) -> str:
+        return re.sub(r"\$\{?(?:env:)?([A-Za-z_]\w*)\}?", lambda m: env.get(m.group(1).upper(), m.group(0)), v)
+
+    targets = []
+    for seg in re.split(r"&&|\|\||;|\|", text):
+        words = re.findall(r"\"[^\"]*\"|'[^']*'|\S+", seg)
+        if words and words[0].lower() in ("rm", "rm.exe", "remove-item"):
+            targets += [w.strip("\"'") for w in words[1:] if not w.startswith("-")]
+    if not targets:
+        return False
+    for t in targets:
+        t = expand(expand(t)).replace("\\", "/")
+        if "$" in t or "*" in t or ".." in t or not SCRATCH_DIR.search(t):
+            return False
+        if not (t.startswith("/") or re.match(r"^[A-Za-z]:/", t)):
+            return False
+    return True
+
+
 def _classify_one(text: str) -> str:
     raw = _drop_data_heredocs(text).lower()
     if "task-manifest.json" in raw and re.search(MANIFEST_WRITE, raw):
@@ -253,8 +285,8 @@ def _classify_one(text: str) -> str:
             return "deny_raw_suite"
     if OS_CMD.search(low) or ("executionpolicy" in low and "bypass" in low):
         return "deny_os"
-    if (re.search(r"(^|[\s;&|])rm(\.exe)?\s+", low) and re.search(r"-[a-z]*r", low) and re.search(r"-[a-z]*f|--force\b", low)) \
-            or (re.search(r"\bremove-item\b", low) and "recurse" in low and "force" in low):
+    if ((re.search(r"(^|[\s;&|])rm(\.exe)?\s+", low) and re.search(r"-[a-z]*r", low) and re.search(r"-[a-z]*f|--force\b", low))
+            or (re.search(r"\bremove-item\b", low) and "recurse" in low and "force" in low)) and not _rm_only_scratch(text):
         return "deny_rm"
     if re.search(r"(\.git/info/exclude|\.git/config|(^|[\s/])\.gitignore)\b", low) and re.search(
             r"(>>|>|tee\b|sed\s+-[a-z]*i|set-content|add-content|out-file)", low):

@@ -9,6 +9,21 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.16.1
+
+- **B110: a fresh-install DDL may change when an upgrade script comes with it.** MIG-002 ("released scripts are
+  immutable") blocked the edit to `db_scripts/mosip_pms/ddl/pms-partner_batch_job_sequence.sql` on MOSIP-45835, although
+  `db_scripts/<db>/ddl` and `dml` are the fresh-install schema and are rewritten every release. MIG-002 now covers
+  migration scripts only (upgrade/rollback, release/revoke, Flyway). A changed `db_scripts/` file gets MIG-005: INFO when
+  the same change adds an upgrade script, BLOCK when it does not, because existing databases would not get the change.
+  Found and drafted by the PMS session.
+- **B111: `rm -rf` of a temp or scratch folder is allowed.** GRD-002 refused every `rm -rf`, whatever it pointed at,
+  with a message about a "tracked tree", so clearing a scratch copy outside the repo was refused. A command whose every
+  target resolves under a `tmp`, `temp` or `scratchpad` folder (variables set in the same command are expanded) is now
+  allowed. A relative, wildcarded, `..` or unresolved target, or any target elsewhere, is still refused.
+
+PATCH: both refuse less; nothing that passed before is refused now.
+
 ## 0.16.0
 
 - **B109: EVD-013 counts failures since the last change.** On MOSIP-45835 the audit case failed twice on a stale jar.
