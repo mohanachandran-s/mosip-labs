@@ -52,3 +52,20 @@ def test_a_released_upgrade_script_is_still_immutable(svc):
     _commit(svc, "mig")
     (sql / "1.1_to_1.2_upgrade.sql").write_text("SELECT 2;\n")
     assert "MIG-002" in ids(migration.run(str(svc), "HEAD"))
+
+
+def test_scratch_variable_set_in_an_earlier_part_is_expanded():
+    """B115: classify_shell checks each `;`/`&&` part alone, so `S=...; rm -rf $S/base2` lost the assignment."""
+    cmd = ('cd "D:/x y" && S=C:/Users/me/AppData/Local/Temp/claude/9b/scratchpad; rm -rf $S/base2; '
+           "mkdir -p $S/base2\nexport JAVA_HOME=\"C:/Program Files/Java/jdk-21\"")
+    assert guard.classify_shell(cmd) != "deny_rm"
+    assert guard.classify_shell('S=/d/repo/src; rm -rf $S') == "deny_rm"
+    assert guard.classify_shell('cd /d/repo && rm -rf $S/base2') == "deny_rm"
+
+
+def test_a_script_written_by_cat_after_other_commands_is_data():
+    """B116: `cd x && S=y; cat > f <<'E'` - the heredoc goes to cat, so its body is text, not commands."""
+    cmd = ("cd \"D:/x y\" && S=C:/Temp/s; cat > $S/t.sh <<'E'\n#!/bin/bash\nT=\"$2\"\nrm -rf \"$T/r\"\nE\n"
+           "bash $S/t.sh . $S")
+    assert guard.classify_shell(cmd) != "deny_rm"
+    assert guard.classify_shell("cd x && bash <<'E'\nrm -rf src\nE\n") == "deny_rm"

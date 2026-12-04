@@ -124,7 +124,9 @@ def _crewline_wrapped(low: str) -> bool:
     return bool(re.search(r"crewline(\.py)?(\s+\S+){0,8}\s+(run|clip)\b", low))
 
 
-NESTED_SHELL = re.compile(r"(^|[\s;&|])(bash|sh|zsh|pwsh|powershell|cmd)(\.exe)?\s+(-\w*c|/c|-command)\b|\beval\b", re.I)
+NESTED_SHELL = re.compile(r"(^|[\s;&|])(bash|sh|zsh|pwsh|powershell|cmd)(\.exe)?\s+(-\w*c|/c|-command)\b|\beval\b"
+                          # B116: a heredoc fed to a shell is code (`bash <<'E'` ... `rm -rf src` ... `E`)
+                          r"|(^|[\s;&|(])(bash|sh|zsh)(\.exe)?(\s+-\w+)*\s*<<", re.I)
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?\n\s*\2\b", re.S)
 QUOTED = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*\"""")
 
@@ -184,7 +186,7 @@ def classify_shell(command: str) -> str:
         rank = ("deny_hooks", "deny_force", "deny_destructive", "deny_delete", "deny_stash", "deny_merge",
                 "deny_prod", "deny_os", "deny_rm", "deny_exclude", "deny_manifest", "deny_dump", "deny_raw_suite",
                 "commit", "push", "pr", "pr_edit", "other")
-        found = {_classify_one(part) for part in parts}
+        found = {_classify_one(part, text) for part in parts}
         return next(name for name in rank if name in found)
     return _classify_one(text)
 
@@ -208,7 +210,8 @@ def _drop_data_heredocs(text: str) -> str:
         line = lines[i]
         out.append(line)
         m = HEREDOC_OPEN.search(line)
-        head = line[:m.start()].strip().lower() if m else ""
+        # B116: the command that takes the heredoc is the last one on its line (`cd x && S=y; cat > f <<'E'`)
+        head = re.split(r"&&|\|\||;|\|", line[:m.start()])[-1].strip().lower() if m else ""
         if m and re.match(r"^(\S*/)?(cat|tee)\b", head) and "task-manifest.json" not in line.lower():
             end = m.group(2)
             j = i + 1
@@ -225,14 +228,16 @@ def _drop_data_heredocs(text: str) -> str:
 SCRATCH_DIR = re.compile(r"(^|[/\\])(tmp|temp|scratchpad)([/\\]|$)", re.I)
 
 
-def _rm_only_scratch(text: str) -> bool:
+def _rm_only_scratch(text: str, context: str = "") -> bool:
     """B111: `rm -rf` / `Remove-Item -Recurse -Force` whose every target is under a temp or scratch folder is allowed.
 
     Simple `NAME=value` / `$NAME = value` assignments in the same command are expanded first, so
     `S="$TMP/x"; rm -rf "$S/run"` is judged by where it points. Anything unresolved, relative, wildcarded or outside a
     temp folder stays refused."""
     env = {k.upper(): v for k, v in os.environ.items() if k.upper() in ("TMP", "TEMP", "TMPDIR")}
-    for name, val in re.findall(r"(?:^|[\s;&|])\$?([A-Za-z_]\w*)\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s;&|]+)", text):
+    # the whole command: classify_shell checks `S=...; rm -rf "$S/x"` part by part (B111 follow-up)
+    for name, val in re.findall(r"(?:^|[\s;&|])\$?([A-Za-z_]\w*)\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s;&|]+)",
+                                (context or "") + "\n" + text):
         env[name.upper()] = val.strip("\"'")
 
     def expand(v: str) -> str:
@@ -254,7 +259,7 @@ def _rm_only_scratch(text: str) -> bool:
     return True
 
 
-def _classify_one(text: str) -> str:
+def _classify_one(text: str, context: str = "") -> str:
     raw = _drop_data_heredocs(text).lower()
     if "task-manifest.json" in raw and re.search(MANIFEST_WRITE, raw):
         return "deny_manifest"
@@ -286,7 +291,7 @@ def _classify_one(text: str) -> str:
     if OS_CMD.search(low) or ("executionpolicy" in low and "bypass" in low):
         return "deny_os"
     if ((re.search(r"(^|[\s;&|])rm(\.exe)?\s+", low) and re.search(r"-[a-z]*r", low) and re.search(r"-[a-z]*f|--force\b", low))
-            or (re.search(r"\bremove-item\b", low) and "recurse" in low and "force" in low)) and not _rm_only_scratch(text):
+            or (re.search(r"\bremove-item\b", low) and "recurse" in low and "force" in low)) and not _rm_only_scratch(text, context):
         return "deny_rm"
     if re.search(r"(\.git/info/exclude|\.git/config|(^|[\s/])\.gitignore)\b", low) and re.search(
             r"(>>|>|tee\b|sed\s+-[a-z]*i|set-content|add-content|out-file)", low):

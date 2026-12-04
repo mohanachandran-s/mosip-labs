@@ -9,6 +9,19 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.18.0
+
+- **B115: a scratch folder named by a variable set earlier in the command is recognised.** The guard checks a command
+  part by part (`;`, `&&`), so in `S=<temp>/scratchpad; rm -rf $S/base2` the `rm` part no longer saw where `$S`
+  pointed, and the 0.16.1 scratch rule (B111) still refused it on MOSIP-45835 step 7. Assignments anywhere in the
+  command are now expanded. An unset variable or a target outside a temp folder is still refused.
+- **B116: a heredoc's body is judged by the command that takes it.** `cd x && S=y; cat > $S/t.sh <<'E'` wrote a helper
+  script, but only a line that starts with `cat`/`tee` counted as writing text, so the script's `rm -rf` was checked as
+  if it ran now. The command just before `<<` now decides. The other way round, a heredoc fed to a shell
+  (`bash <<'E'` ... `E`) was dropped as text, so `rm -rf src` inside it was not refused; it is now checked as code.
+
+MINOR: a shell heredoc is now checked (stricter); the other two refuse less.
+
 ## 0.17.2
 
 - **B114: `crewline run` works with hundreds of changed files.** On MOSIP-45835, after licence headers were added to
