@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 from . import session, version, workspace
-from .guard import check_read, check_shell, check_write, find_active_manifest, hard_stop
+from .guard import check_read, check_shell, check_write, find_active_manifest, hard_stop, person_decision
 from .result import BLOCK
 
 SESSION_CONTEXT = (
@@ -34,6 +34,27 @@ def _permission(res, *, ask_on_fail: bool = False) -> dict:
     if ask_on_fail:
         return {"permission": "ask", "user_message": msg, "agent_message": msg}
     return {"permission": "deny", "user_message": msg, "agent_message": msg}
+
+
+# I60: modes where Claude Code shows the person a permission prompt for a hook's "ask". bypassPermissions and dontAsk
+# may not; plan mode does not run commands. An absent mode (Cursor, older Claude Code) still supports "ask".
+PROMPT_MODES = {"", "default", "acceptEdits", "auto"}
+
+
+def _decision_prompt(payload: dict, command: str, decision: str) -> dict:
+    """APR-003 by the person's own click: the exact command is shown to them and runs only if they allow it."""
+    if str(payload.get("agent_id") or "").strip() or os.environ.get("CREWLINE_SUBAGENT") == "1":
+        msg = (f"Crewline guard: APR-003: a subagent cannot record a person's decision ({decision}). Hand back; the "
+               "main session runs it so the person can allow it.")
+        return {"permission": "deny", "user_message": msg, "agent_message": msg}
+    mode = str(payload.get("permission_mode") or "")
+    if mode not in PROMPT_MODES:
+        msg = (f"Crewline guard: APR-003: permission prompts are off in this session ({mode}), so the person runs "
+               f"this {decision} themselves. Give them the exact command to type with `!` in front.")
+        return {"permission": "deny", "user_message": msg, "agent_message": msg}
+    msg = (f"Crewline APR-003: this command records a decision in your name ({decision}). Allow it only if you "
+           "made this decision; Deny and tell the agent what to change otherwise.")
+    return {"permission": "ask", "user_message": msg, "agent_message": msg}
 
 
 def to_claude(cursor_out: dict, event: str) -> dict:
@@ -201,7 +222,13 @@ def handle(mode: str, payload: dict, cwd: str | None = None) -> dict:
         msg = ("Crewline resume written before compact. " + brief).strip()
         return {"user_message": msg, "additional_context": msg}
     if mode == "shell":
-        return _permission(check_shell(_command_from(payload), manifest))
+        command = _command_from(payload)
+        out = _permission(check_shell(command, manifest))
+        if out.get("permission") == "allow":
+            decision = person_decision(command)
+            if decision:
+                return _decision_prompt(payload, command, decision)
+        return out
     if mode == "write":
         return _permission(check_write(_path_from(payload), manifest, _cwd_from(payload)))
     if mode == "read":

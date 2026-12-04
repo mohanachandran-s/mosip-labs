@@ -333,6 +333,50 @@ def _need_task(res: Result, manifest_path: str | None, action: str) -> dict | No
         return None
 
 
+# I60: commands that record a decision in a person's name. The main session may run them only through a permission
+# prompt the person answers (Claude Code / Cursor "ask"); a subagent never; with prompts off, the person types them.
+PERSON_DECISION = re.compile(
+    r"(?:^|[\s;&|('\"])(?:\S*[/\\])?crewline(?:\.cmd|\.exe)?['\"]?\s+"
+    r"|(?:^|[\s;&|('\"])python3?(?:\.exe)?\s+-m\s+crewline\s+")
+_DECISION_VERBS = (
+    (re.compile(r"^decide\b(?=.*\s--apply\b)", re.S), "decide --apply"),
+    (re.compile(r"^approval\s+add\b"), "approval add"),
+    (re.compile(r"^tracker\s+(?:link|waive)\b"), "tracker link/waive"),
+    (re.compile(r"^limitation\s+add\b"), "limitation add"),
+    (re.compile(r"^regression-decision\b"), "regression-decision"),
+)
+
+
+_ANY_VERB = re.compile(r"(?:^|[\s'\"])(decide\s[^\n;|&]*--apply\b|approval\s+add\b|tracker\s+(?:link|waive)\b"
+                       r"|limitation\s+add\b|regression-decision\b)")
+
+
+def person_decision(command: str) -> str:
+    """The decision command this shell line runs (e.g. "decide --apply"), or "" when it records nothing for a person.
+
+    A named launcher (`crewline`, `crewline.cmd`, `python -m crewline`) is matched first. A line that mentions crewline
+    and runs the verb through a variable (PowerShell `& $c decide ... --apply`) counts as well: asking once too often
+    costs the person a click, missing one records a decision nobody made.
+    """
+    text = _drop_data_heredocs(command or "")
+    if re.search(r"(?i)(^|[\s;&|'\"(|])git(\.exe)?\s", text) and re.search(r"(?i)\bcommit\b", text):
+        text = _COMMIT_MSG.sub(r"\1''", text)             # a commit message is text, not a command
+    for m in PERSON_DECISION.finditer(text):
+        rest = text[m.end():].split("\n", 1)[0]
+        rest = re.split(r"\s(?:&&|\|\||;|\|)\s", rest, maxsplit=1)[0]
+        for rx, label in _DECISION_VERBS:
+            if rx.search(rest):
+                return label
+    if "crewline" in text.lower():
+        m = _ANY_VERB.search(text)
+        if m:
+            verb = m.group(1)
+            for rx, label in _DECISION_VERBS:
+                if rx.search(verb):
+                    return label
+    return ""
+
+
 def hard_stop(command: str) -> Result | None:
     """A hard stop, or None when the command is an ordinary edit the session switch may allow."""
     action = classify_shell(command)

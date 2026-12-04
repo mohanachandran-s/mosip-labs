@@ -9,6 +9,21 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.14.0
+
+- **I60: a person approves a decision with one click on the exact command, not by retyping it.** `decide --apply`,
+  `approval add`, `tracker link` / `waive`, `limitation add` and `regression-decision` run from the main session after
+  the person said yes in chat. The PreToolUse hook answers "ask", so Claude Code (or Cursor) shows them the command with
+  Allow / Deny, and their Allow is the approval. Before, the agent gave the command and the person typed it with `!`
+  (7 times in one PMS session).
+  - **Stricter (MINOR):** a subagent running one of these commands is refused by the hook (APR-003), not only by
+    `CREWLINE_SUBAGENT` inside the command.
+  - With permission prompts off (`bypassPermissions`, `dontAsk`, plan mode) the hook refuses, and the person types the
+    command with `!` as before.
+  - A preview (`decide` without `--apply`) and every other command are untouched. A commit message or heredoc text that
+    mentions these commands is not a decision.
+  - Operating prompt APR-003 and the skill now say: ask in chat, then run it and let the person Allow it.
+
 ## 0.13.1
 
 - **B103: GRD-002 no longer reads `.net` in a URL as the Windows `net` command.** `crewline task new --from-jira
