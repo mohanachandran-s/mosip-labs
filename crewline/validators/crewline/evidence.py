@@ -138,10 +138,15 @@ def keep_reports(out: Path, cwd: Path, since: float, report: str | None,
                 sources.append((f, Path(f.name)))
     if not sources:
         return [], [], note
-    if dest.exists():
-        shutil.rmtree(dest)
     kept: list[str] = []
     skipped: list[str] = []
+    if dest.exists():
+        # B113: surefire report names push the kept copy past MAX_PATH (262-265 chars on MOSIP-45835); a plain rmtree
+        # removed the short ones, failed on the rest with WinError 145 and the whole run ended NOT_RUN.
+        try:
+            shutil.rmtree(_win_long(dest))
+        except OSError as e:
+            skipped.append(f"old reports in {dest} not cleared ({e}); new copies overwrite them")
     for src, rel in sources:
         target = dest / rel
         if str(target) in kept:

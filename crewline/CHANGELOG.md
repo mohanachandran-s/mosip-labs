@@ -9,6 +9,14 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.17.1
+
+- **B113: re-recording a run clears old reports with long paths.** On MOSIP-45835 the kept copies under
+  `evidence/reports/unit/.../surefire-reports/` were 262-265 characters long, past Windows MAX_PATH. Clearing them before
+  the new copy removed the short ones, failed on the rest with WinError 145, and `crewline run` ended NOT_RUN, so the
+  clean unit run (1065 tests, 0 failures) could not be recorded. The clear now uses the extended-length path the copy
+  already used, and a clear that still fails is reported as a skipped item instead of ending the run. PATCH.
+
 ## 0.17.0
 
 - **B112: a test run that ignores failures cannot pass the test gate (EVD-021).** On MOSIP-45835 a builder recorded a
