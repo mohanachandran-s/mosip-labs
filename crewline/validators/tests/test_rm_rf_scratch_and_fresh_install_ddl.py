@@ -69,3 +69,13 @@ def test_a_script_written_by_cat_after_other_commands_is_data():
            "bash $S/t.sh . $S")
     assert guard.classify_shell(cmd) != "deny_rm"
     assert guard.classify_shell("cd x && bash <<'E'\nrm -rf src\nE\n") == "deny_rm"
+
+
+def test_read_only_stash_commands_are_allowed():
+    """B120: a reviewer's `git stash list` was refused as if it stashed someone's work."""
+    assert guard.classify_shell("git stash list") != "deny_stash"
+    assert guard.classify_shell("cd x && git stash list >/dev/null; git show HEAD:a > b") != "deny_stash"
+    assert guard.classify_shell("git stash show -p stash@{0}") != "deny_stash"
+    for cmd in ("git stash", "git stash push -m x", "git stash pop", "git stash apply", "git stash drop",
+                "git stash clear", "git stash -u", "git stash list; git stash pop"):
+        assert guard.classify_shell(cmd) == "deny_stash", cmd

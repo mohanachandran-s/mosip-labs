@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -117,7 +118,13 @@ def mark_subagent_command(payload: dict, out: dict) -> dict:
     command = str((inp or {}).get("command") or "")
     if tool not in ("Bash", "PowerShell") or "crewline" not in command.lower() or "CREWLINE_SUBAGENT" in command:
         return out
-    prefix = "$env:CREWLINE_SUBAGENT='1'; " if tool == "PowerShell" else "export CREWLINE_SUBAGENT=1; "
+    # B121: REC-005 takes an implementation / fresh-context reviewer's id from CREWLINE_REVIEWER, and nothing set it,
+    # so no reviewer subagent could record its review. The id is the subagent's own agent_id, never a typed value.
+    agent = re.sub(r"[^A-Za-z0-9_.-]", "", str(payload.get("agent_id") or ""))[:80]
+    if tool == "PowerShell":
+        prefix = f"$env:CREWLINE_SUBAGENT='1'; $env:CREWLINE_REVIEWER='{agent}'; "
+    else:
+        prefix = f"export CREWLINE_SUBAGENT=1 CREWLINE_REVIEWER={agent}; "
     return {**out, "permission": "allow", "updated_input": {**inp, "command": prefix + command}}
 
 

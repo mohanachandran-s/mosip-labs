@@ -17,7 +17,7 @@
   GRD-014  packet submit from the orchestrator (only a specialist subagent may submit its packet)
   GRD-015  a specialist packet written by anything other than the subagent
   GRD-016  the orchestrator edits src or tests in place with sed (sed -i, or a redirect into src/test)
-  GRD-017  a command sets CREWLINE_SUBAGENT itself (only the hook marks a subagent's call)
+  GRD-017  a command sets CREWLINE_SUBAGENT or CREWLINE_REVIEWER itself (only the hook marks a subagent's call)
 
 The Cursor / Claude adapter runs this from a platform hook so the model cannot skip
 `crewline manifest` and still commit. Exit 0 PASS, 1 FAIL, 2 NOT_RUN.
@@ -275,7 +275,9 @@ def _classify_one(text: str, context: str = "") -> str:
         return "deny_destructive"
     if git and re.search(r"\bclean\b", low) and re.search(r"(^|\s)-[a-z]*f", low):
         return "deny_destructive"
-    if git and re.search(r"\bstash\b", low):
+    # B120: `git stash list` / `git stash show` only read; every other stash form (bare, push, save, pop, apply, drop,
+    # clear, branch, create, store) changes someone's work and stays refused.
+    if git and re.search(r"\bstash\b", low) and not re.search(r"\bstash\s+(list|show)\b", low):
         return "deny_stash"
     if git and re.search(r"\bbranch\b", low) and re.search(r"(^|\s)-[dD]\b", low):
         return "deny_delete"
@@ -444,7 +446,7 @@ def _check_shell(command: str, manifest_path: str | None = None) -> Result:
         rule, msg = DENY_RULE[action]
         res.add(rule, BLOCK, msg, evidence=command)
         return res.finish()
-    if re.search(r"\bCREWLINE_SUBAGENT\s*=", command) and os.environ.get("CREWLINE_SUBAGENT") != "1":
+    if re.search(r"\bCREWLINE_(SUBAGENT|REVIEWER)\s*=", command) and os.environ.get("CREWLINE_SUBAGENT") != "1":
         res.add("GRD-017", BLOCK, "only a subagent's own call carries CREWLINE_SUBAGENT; the main session does not set it",
                 evidence=command, remediation="let the specialist subagent run the command; the hook marks its calls")
         return res.finish()

@@ -94,15 +94,19 @@ def review_record(path: str, review: str, result: str, reviewer: str | None = No
                 remediation="the reviewer subagent runs this command itself; the hook marks a subagent's crewline "
                             "commands (Claude Code). The main session cannot record it")
         return res.finish()
+    if review in ("implementation_review", "fresh_context_review") and os.environ.get("CREWLINE_SUBAGENT") == "1":
+        expected = os.environ.get("CREWLINE_REVIEWER") or ""
+        if not expected:
+            res.add("REC-005", BLOCK, "the reviewer id comes from the subagent context (CREWLINE_REVIEWER), not a typed argument",
+                    remediation="run it from the reviewer subagent's own Bash/PowerShell call; the hook sets "
+                                "CREWLINE_REVIEWER to that subagent's id")
+            return res.finish()
+        if reviewer and reviewer != expected:                  # B121: a subagent cannot know its id; record the real one
+            res.add("REC-005", INFO, f"--reviewer {reviewer!r} ignored: recorded as this subagent's id {expected!r}")
+        reviewer = expected
     if result != "NOT_APPLICABLE" and not reviewer:
         res.add("REC-001", BLOCK, "pass --reviewer <context id of the reviewer>")
         return res.finish()
-    if review in ("implementation_review", "fresh_context_review") and os.environ.get("CREWLINE_SUBAGENT") == "1":
-        expected = os.environ.get("CREWLINE_REVIEWER") or ""
-        if not expected or reviewer != expected:
-            res.add("REC-005", BLOCK, "the reviewer id comes from the subagent context (CREWLINE_REVIEWER), not a typed argument",
-                    remediation="the specialist process sets CREWLINE_REVIEWER to its own context id")
-            return res.finish()
     if result == "PASS_WITH_LIMITATIONS":
         problem = _accepted_findings_problem(doc, review)
         if problem:

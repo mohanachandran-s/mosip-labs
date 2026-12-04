@@ -9,6 +9,20 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.20.0
+
+- **B121: a reviewer subagent can record its implementation or fresh-context review.** REC-005 takes the reviewer's
+  id from `CREWLINE_REVIEWER`, and nothing set it, so the MOSIP-45835 Opus reviewer's `crewline review record` was
+  refused (same family as B106). The hook now sets `CREWLINE_REVIEWER` to the subagent's own `agent_id` along with
+  `CREWLINE_SUBAGENT` on its crewline commands. The recorded reviewer is that id; a typed `--reviewer` that differs is
+  ignored with an INFO, because a subagent cannot know its id and a typed value is not trusted. Without the hook's mark
+  it is still refused, and GRD-017 now also refuses a main-session command that sets `CREWLINE_REVIEWER`.
+- **B120: `git stash list` and `git stash show` are allowed.** The same reviewer's read-only `git stash list` was
+  refused by GRD-002 because any `stash` in a git command was refused. Every form that changes work (bare `git stash`,
+  push, save, pop, apply, drop, clear, branch, create, store) is still refused.
+
+MINOR: GRD-017 is stricter (CREWLINE_REVIEWER); the rest refuses less.
+
 ## 0.19.1
 
 - **B119: the newest record decides a re-runnable evidence gate.** On MOSIP-45835 the clean `unit-final.json` (exit 0,
