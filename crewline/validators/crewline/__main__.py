@@ -383,6 +383,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("action", choices=["set", "base"]); task_arg(p)
     p.add_argument("--path", dest="scope_path", action="append", default=[])
     p.add_argument("--commit", dest="base_commit")
+    p = sub.add_parser("test-plan", help="test-plan set: where system tests run (test_plan.environment / kind)")
+    p.add_argument("action", choices=["set"]); task_arg(p)
+    p.add_argument("--kind", dest="tp_kind", choices=["branch-deployed-env", "local-stack", "post-merge-deferred",
+                                                       "local-test-rig"])
+    p.add_argument("--environment", dest="tp_env")
+    p.add_argument("--suite", dest="tp_suites", action="append", default=[])
+    p.add_argument("--case", dest="tp_cases", action="append", default=[])
     p = sub.add_parser("decision", help="decision add or reopen: a user decision that must survive compaction")
     p.add_argument("action", choices=["add", "reopen"]); task_arg(p)
     p.add_argument("--key", dest="decision_key", required=True); p.add_argument("--value", dest="decision_value", required=True)
@@ -688,7 +695,7 @@ def main(argv: list[str] | None = None) -> int:
                            getattr(a, "inherit_from", None), getattr(a, "from_jira", None), getattr(a, "no_ticket", None))
         elif a.cmd in ("status", "review", "approval", "limitation", "tracker", "ac", "scope", "decision", "decide", "packet", "refs",
                        "fresh-review", "as-built",
-                       "results", "impl", "input-readiness", "quality-gate", "paths", "batch"):
+                       "results", "impl", "input-readiness", "quality-gate", "paths", "batch", "test-plan"):
             from . import records
             path = _task_manifest(getattr(a, "manifest", None), a.task_id)
             closed = False
@@ -728,6 +735,8 @@ def main(argv: list[str] | None = None) -> int:
                 res = records.quality_gate(path)
             elif a.cmd == "paths":
                 res = records.scope_set(path, a.scope_path, a.base_commit)
+            elif a.cmd == "test-plan":
+                res = records.test_plan_set(path, a.tp_kind, a.tp_env, a.tp_suites, a.tp_cases)
             elif a.cmd == "decision":
                 res = records.decision_add(path, a.decision_key, a.decision_value, a.decision_by, a.decision_source,
                                            a.action == "reopen")

@@ -9,6 +9,18 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.14.2
+
+- **B107: `crewline test-plan set` writes where system tests run.** No command wrote `test_plan.environment` or
+  `environment_kind`, so the agent asked the person to edit the manifest by hand, which MAN-023 then reports as
+  tampering. `crewline test-plan set --id <task> --kind local-stack --environment "<how the branch build runs>"
+  [--suite <name>] [--case <id>]` records it; BEV-001 and BEV-003 now name the command. The agent runs it; it is a plan
+  fact, not a person's decision.
+- **B104: the design agents can submit their own packet.** `solution-architect` and `api-contract-designer` had only
+  Read, Grep and Glob, so after every design the orchestrator started a second (Opus) agent just to save and submit
+  DESIGN.md. Both now have Bash: they write the packet with a heredoc and run `crewline packet submit`, which the hook
+  marks as a subagent call (0.14.1). PATCH: nothing becomes stricter.
+
 ## 0.14.1
 
 - **B106: a reviewer subagent can record its readiness review.** The hook knew a call came from a subagent but set

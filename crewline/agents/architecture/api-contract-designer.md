@@ -1,7 +1,7 @@
 ---
 name: api-contract-designer
 description: "Review and propose API contract changes: request/response schema, error codes, authorization, versioning, and the impact on every consumer."
-tools: Read, Grep, Glob
+tools: Read, Grep, Glob, Bash
 permission_profile: "read-only"
 workflow_states: "DESIGN, IMPLEMENTATION_REVIEW"
 skeleton: 2

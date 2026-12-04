@@ -678,6 +678,33 @@ def scope_set(path: str, paths: list[str], base_commit: str | None = None) -> Re
     return _save(path, doc, res, "scope updated")
 
 
+TEST_PLAN_KINDS = ("branch-deployed-env", "local-stack", "post-merge-deferred", "local-test-rig")
+
+
+def test_plan_set(path: str, kind: str | None = None, environment: str | None = None,
+                  suites: list[str] | None = None, cases: list[str] | None = None) -> Result:
+    """B107: write test_plan through crewline. Before, no command wrote it, so the person was asked to hand-edit the
+    manifest, which MAN-023 then reports as tampering."""
+    res = Result("test-plan-set", inputs={"manifest": path})
+    if not (kind or environment or suites or cases):
+        res.add("REC-001", BLOCK, "pass --kind, --environment, --suite or --case")
+        return res.finish()
+    if kind and kind not in TEST_PLAN_KINDS:
+        res.add("REC-001", BLOCK, f"--kind {kind!r}: one of {', '.join(TEST_PLAN_KINDS)}")
+        return res.finish()
+    doc = _load(path)
+    plan = doc.setdefault("test_plan", {})
+    if kind:
+        plan["environment_kind"] = kind
+    if environment:
+        plan["environment"] = environment
+    for key, items in (("regression_suites", suites), ("new_cases", cases)):
+        if items:
+            rows = plan.setdefault(key, [])
+            rows.extend(i for i in items if i not in rows)
+    return _save(path, doc, res, f"test_plan updated ({plan.get('environment_kind') or 'no kind'})")
+
+
 def decision_add(path: str, key: str, value: str, by: str, source: str, reopen: bool = False) -> Result:
     res = Result("decision-add", inputs={"manifest": path, "key": key})
     if _is_agent(by):
