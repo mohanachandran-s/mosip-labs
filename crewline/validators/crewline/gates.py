@@ -229,7 +229,10 @@ def _records(gate: str, r: Repo, rerun: bool) -> Result:
     if not found:
         return Result.not_run(gate, f"no {folder.name}/{RECORDS[gate]}: record it with crewline run --repo {r.path} --out "
                                     f"<task>/evidence/{RECORDS[gate].replace('*', '')} -- <command>")
+    found, superseded = _newest_per_repo(found) if gate in RERUN else (found, [])
     res = Result(gate, inputs={"records": [str(p) for p in found]})
+    for old, new in superseded:
+        res.add("EVD-022", INFO, f"{old.name} superseded by the newer {new.name}", path=str(old))
     for p in found:
         one = _rerun(p, r) if rerun and gate in RERUN else None
         if one is None or one.status == "PASS":
@@ -248,6 +251,33 @@ def _records(gate: str, r: Repo, rerun: bool) -> Result:
             res.status = "NOT_RUN"
             res.summary = one.summary
     return res.finish()
+
+
+def _newest_per_repo(paths: list[Path]) -> tuple[list[Path], list[tuple[Path, Path]]]:
+    """B119: the newest record per repository decides a re-runnable gate (build, unit, component, dependency scan).
+
+    On MOSIP-45835 a clean `unit-final.json` (exit 0, current sources) could not pass unit_tests because the failed
+    `unit.json` and a stale `step6-unit-clean.json` from before later edits were still in the evidence folder. Those are
+    earlier attempts, not separate results; they are listed as superseded (EVD-022)."""
+    from datetime import datetime, timezone
+    rows = []
+    for p in paths:
+        try:
+            rec = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            rec = {}
+        rec = rec if isinstance(rec, dict) else {}
+        repo = str(Path(rec.get("repo") or "").resolve()).lower() if rec.get("repo") else ""
+        when = str(rec.get("started_at") or "") or datetime.fromtimestamp(
+            p.stat().st_mtime, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        rows.append((repo, when, p))
+    newest: dict[str, tuple[str, Path]] = {}
+    for repo, when, p in rows:
+        if repo not in newest or when > newest[repo][0]:
+            newest[repo] = (when, p)
+    keep = {p for _, p in newest.values()}
+    superseded = [(p, newest[repo][1]) for repo, _, p in rows if p not in keep]
+    return [p for p in paths if p in keep], superseded
 
 
 def _rerun(record: Path, r: Repo) -> Result:

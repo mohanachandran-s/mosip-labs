@@ -9,6 +9,14 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.19.1
+
+- **B119: the newest record decides a re-runnable evidence gate.** On MOSIP-45835 the clean `unit-final.json` (exit 0,
+  current sources) could not pass `unit_tests`: the gate also judged the earlier failed `unit.json` and a
+  `step6-unit-clean.json` recorded before later edits (EVD-002, EVD-003). For build, unit_tests, component_tests and
+  dependency_security, the newest record per repository now decides, and earlier ones are listed as superseded
+  (EVD-022 INFO). A newer failing run still fails the gate. system_tests still judges every record. PATCH.
+
 ## 0.19.0
 
 - **B118: DEP-003, ids in `testCaseInterDependency.json` must exist.** On MOSIP-45835 the audit case's
