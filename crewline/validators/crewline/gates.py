@@ -235,6 +235,15 @@ def _records(gate: str, r: Repo, rerun: bool) -> Result:
         if one is None or one.status == "PASS":
             one = evidence.run(str(p), r.path)
         res.findings += one.findings
+        if gate in ("unit_tests", "component_tests"):
+            try:
+                cmd = str((json.loads(p.read_text(encoding="utf-8")) or {}).get("command") or "")
+            except (OSError, ValueError, AttributeError):
+                cmd = ""
+            ignored = evidence.ignores_tests(cmd)
+            if ignored:
+                res.add("EVD-021", BLOCK, f"{p.name} ran with `{ignored}`: failing tests exit 0, so it proves nothing",
+                        path=str(p), remediation="re-record the run without it")
         if one.status == "NOT_RUN":
             res.status = "NOT_RUN"
             res.summary = one.summary

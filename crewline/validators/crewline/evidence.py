@@ -31,6 +31,8 @@ needs no guess of the total run time. The record says `stopped` and why.
   EVD-009  a rerun would use a different JDK, so the passing record was kept      BLOCK
   EVD-019  still valid: only inert files (docs, task notes) changed since the run  INFO
   EVD-020  pre-flight: a system run that the system_tests gate would refuse       BLOCK (before the stack starts)
+  EVD-021  a test run that ignores test failures or skips tests                   WARN when recorded, BLOCK in the
+           unit_tests / component_tests gate (B112)
 Inert files: `*.md`, `*.adoc`, `docs/**`, LICENSE, NOTICE, `.crewline-work/**`, plus `evidence.inert` in module.yaml. A record
 made before 0.11.1 has no `dirty_paths`, so for it any change is stale, as before.
 """
@@ -347,6 +349,22 @@ def _isolate_maven(command: list[str], out: str) -> tuple[list[str], str]:
     return [command[0], f"-Dmaven.repo.local={local}", *command[1:]], f"mvn install uses {local}"
 
 
+IGNORES_TESTS = re.compile(
+    r"-D(maven\.test\.failure\.ignore|testFailureIgnore|surefire\.testFailureIgnore|failsafe\.testFailureIgnore)"
+    r"(=true)?(\s|$|['\"])"
+    r"|-D(skipTests|maven\.test\.skip|skipITs|skipUTs)(=true)?(\s|$|['\"])"
+    r"|(^|\s)-x\s+test\b|--exclude-task\s+test\b"
+    r"|\|\|\s*(true|exit\s+0|:)(\s|$|['\";)])"
+    r"|(^|\s)--continue-on-collection-errors\b",
+    re.I)
+
+
+def ignores_tests(command: str) -> str:
+    """B112: the part of a command that makes a red test run exit 0 (or not run tests at all), else ''."""
+    m = IGNORES_TESTS.search(" " + (command or "") + " ")
+    return m.group(0).strip() if m else ""
+
+
 def _evidence_records(folder: Path) -> list[dict]:
     """Every run record in an evidence folder, with or without a .json suffix (B109: `--out step1-x` wrote one)."""
     rows = []
@@ -498,6 +516,12 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
                 "system": "system_tests", "dependency-security": "dependency_security"}.get(kind)
         if gate:
             res.add("EVD-015", INFO, f"this record could satisfy gate {gate}")
+    ignored = ignores_tests(" ".join(command)) if (kind in ("unit", "component") or
+                                                   re.match(r"(unit|component)", Path(out).name)) else ""
+    if ignored:
+        rec["tests_ignored"] = ignored
+        res.add("EVD-021", WARN, f"`{ignored}` lets failing tests exit 0: this record cannot pass the test gate",
+                remediation="run without it; report the failures instead")
     if env:
         rec["env"] = sorted(p.partition("=")[0] for p in env)       # names only: values may be secrets
     if child.get("JAVA_HOME"):

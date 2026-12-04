@@ -9,6 +9,16 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.17.0
+
+- **B112: a test run that ignores failures cannot pass the test gate (EVD-021).** On MOSIP-45835 a builder recorded a
+  Svc unit run with exit 0 by adding `-Dmaven.test.failure.ignore=true` while 7 of 1061 tests failed. It said so, but
+  nothing in crewline would have caught it had the record been named `unit.json`. A unit or component record whose
+  command ignores test failures or skips tests (`-Dmaven.test.failure.ignore`, `-DtestFailureIgnore`, `-DskipTests`,
+  `-Dmaven.test.skip`, `-x test`, `|| true`, `|| exit 0`) now gets EVD-021: WARN when recorded, BLOCK in the
+  `unit_tests` and `component_tests` gates. Build records are not affected (`-DskipTests` is normal for a build).
+  MINOR: a stricter gate. Tasks in progress: re-record any such unit or component run without the flag.
+
 ## 0.16.1
 
 - **B110: a fresh-install DDL may change when an upgrade script comes with it.** MIG-002 ("released scripts are
