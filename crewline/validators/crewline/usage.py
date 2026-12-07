@@ -638,6 +638,15 @@ def current_context(manifest_path: str, doc: dict) -> tuple[int, str] | None:
     except OSError:
         return None
     for line in reversed(tail):
+        if '"compact_boundary"' in line:
+            # B146: the first tool call after /compact runs before its message (and usage) is written, so the newest
+            # usage line was the pre-compact one: MOSIP-45835's push was refused at "152,480" right after a compact.
+            try:
+                if (json.loads(line) or {}).get("subtype") == "compact_boundary":
+                    return 0, str(newest)
+            except ValueError:
+                pass
+            continue
         if '"usage"' not in line:
             continue
         try:

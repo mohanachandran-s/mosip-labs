@@ -9,6 +9,43 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.28.0
+
+- **B138: a second `crewline fresh-review` keeps the first round.** After MOSIP-45835's repairs, the re-run
+  overwrote `packets/FRESH_CONTEXT_REVIEW.md`, and with it the first round's F-1..F-5 and the reviewer's notes. The
+  previous packet is now kept under `packets/history/FRESH_CONTEXT_REVIEW-<time>.md`. The new packet still starts
+  clean, without earlier conclusions, so the new reviewer's context stays fresh.
+- **B140: COMMIT_PR checks compare with the task's base.** `_repo_base` read only `baseline_commit` or a top-level
+  `base`, but tasks record `scope.base_commit`. On MOSIP-45835 no base was found, so the move to COMMIT_PR blocked
+  on every finding already present at the base: ROLE-001 with about 120 keys, AUTH-002, and TST-001 on 7 untouched
+  tests. With the base found, those become WARN "already on base". Only findings the task introduces block.
+- **B141: FIX-001 asks for a red-then-green proof only for code-review fixes.** Before, it counted the design and
+  plan readiness findings (DR-1..DR-12, PR-1..PR-10), which are fixed in packets and have no pre-fix failing run, and
+  their `open` MINOR rows. It now reads implementation_review, fresh_context_review and security_review.
+- **B142: REG-008 accepts the regression of a kept suite report.** `crewline regression` reads the copy a suite run
+  keeps under `<task>/evidence/reports/<run>/`. REG-008 counted only a candidate inside the suite folder (`api-test/`),
+  so MOSIP-45835's PASS regression of its `./run-local.sh test` api-test run blocked COMMIT_PR. A kept copy now counts
+  when `evidence/<run>.json` kept it and that run ran the module's suite (`ran_in`, B127). The commit must still match.
+- **B144: staging a reported change does not report it again.** The guard remembers each reported change, but it
+  used git's raw status code. `git add` turns ` M` into `M ` and `??` into `A `, so staging MOSIP-45835's commit
+  B re-raised GRD-012 on two files that had been reported and reviewed long before. A change is now remembered by
+  its kind: added, modified, deleted or renamed. Rows saved in the old format are still read.
+- **B145: a foreign commit on the task branch needs the person's approval.** `crewline branch --allow <sha>` was a
+  plain argument any agent could pass, and it was never kept, so the next `gates refresh` failed BR-002 again.
+  With `--manifest`, a commit outside the task's keys now counts only when `approval add --for foreign_commit
+  --scope <sha>` names it. `gates refresh` reads the same approvals. An unapproved `--allow` is ignored (BR-006
+  INFO). The BR-002 fix line names the approval. Without a manifest, `--allow` works as before.
+- **B146: the first command after `/compact` is judged on the compacted context.** The guard runs before the
+  command's own message is written, so the newest usage line in the transcript was still the one from before the
+  compact. MOSIP-45835's push was refused at "152,480 tokens" right after the person compacted to about 64k. A
+  compact boundary newer than the last usage now counts as a fresh context.
+- **B147: the branch check says when the base is not on the upstream branch (BR-007 WARN).** MOSIP-45835's base
+  `8b1fd913` was a local commit that `mosip:microservice-merge` never had. Every check passed, and the PR turned
+  out to carry 7 commits and 748 files: other tasks and the Crewline onboarding. BR-007 lists the commits below the
+  base that a PR would also carry, before the push and the PR.
+
+MINOR: B145 (BR-002 can no longer be cleared by an agent's argument). B138, B140-B142 and B144 refuse less.
+
 ## 0.27.3
 
 - **B137: `crewline branch --upstream` records the base branch.** No command wrote `scope.repositories[].base_branch`,

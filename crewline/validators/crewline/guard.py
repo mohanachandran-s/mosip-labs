@@ -652,6 +652,25 @@ def _specialist_packet(path: str) -> bool:
     return "/packets/" in text and name.endswith(".md") and name[:-3].replace("-", "_").isupper()
 
 
+def _change_kind(code: str) -> str:
+    """B144: the kind of change, not which porcelain column holds it. `git add` turns ` M` into `M ` and `??` into
+    `A `; keyed on the raw code, staging commit B re-reported (GRD-012) two files already reported and reviewed."""
+    c = code.replace(" ", "")
+    if "D" in c:
+        return "D"
+    if "R" in c or "C" in c:
+        return "R"
+    if "?" in c or "A" in c:
+        return "A"
+    return "M"
+
+
+def _seen_key(key: str) -> str:
+    """A `.guard-post-seen` row in either form (raw porcelain code before B144, change kind after)."""
+    parts = key.split("|", 2)
+    return f"{parts[0]}|{_change_kind(parts[1])}|{parts[2]}" if len(parts) == 3 else key
+
+
 def post_shell(manifest_path: str, cwd: str | None = None) -> Result:
     """After a shell call, new git changes must still sit inside scope, and the manifest checksum must hold."""
     from .change_scope import SENSITIVE, _match
@@ -674,7 +693,7 @@ def post_shell(manifest_path: str, cwd: str | None = None) -> Result:
 
     seen_file = Path(manifest_path).with_name(".guard-post-seen")
     try:
-        seen = set(seen_file.read_text(encoding="utf-8").splitlines())
+        seen = {_seen_key(k) for k in seen_file.read_text(encoding="utf-8").splitlines()}
     except OSError:
         seen = set()
     now: set[str] = set()
@@ -699,7 +718,7 @@ def post_shell(manifest_path: str, cwd: str | None = None) -> Result:
                 rule, msg = "GRD-011", f"shell change {path} is outside scope.approved_paths"
             else:
                 continue
-            key = f"{rule}|{line[:2]}|{path}"
+            key = f"{rule}|{_change_kind(line[:2])}|{path}"
             now.add(key)
             if key not in seen:                    # each change is reported once, not after every command (B80)
                 res.add(rule, BLOCK, msg, path=path)

@@ -353,6 +353,27 @@ def enforce(manifest_path: str, to_state: str, doc: dict, res: Result) -> None:
             res.add("PKT-003", BLOCK, "fresh-context reviewer context_id matches review 1 (MAN-011 / new chat)")
 
 
+def _keep_round(dest: Path, new_text: str) -> str:
+    """B138: a second `crewline fresh-review` (after a repair) overwrote the first round's packet, findings F-1..F-5
+    and the reviewer's notes with it. Keep the old one under packets/history/ (out of the new reviewer's packet)."""
+    if not dest.is_file():
+        return ""
+    old = dest.read_text(encoding="utf-8", errors="replace")
+    if old == new_text:
+        return ""
+    from datetime import datetime, timezone
+    stamp = datetime.fromtimestamp(dest.stat().st_mtime, timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    hist = dest.parent / "history"
+    hist.mkdir(exist_ok=True)
+    target = hist / f"{dest.stem}-{stamp}{dest.suffix}"
+    n = 1
+    while target.exists():
+        n += 1
+        target = hist / f"{dest.stem}-{stamp}-{n}{dest.suffix}"
+    target.write_text(old, encoding="utf-8")
+    return f"packets/history/{target.name}"
+
+
 def build_fresh(manifest_path: str) -> Result:
     """Write the fresh-review packet from the finding ids and a diff stat, without resolution prose."""
     res = Result("fresh-review", inputs={"manifest": manifest_path})
@@ -379,8 +400,11 @@ def build_fresh(manifest_path: str) -> Result:
             lines.append(str(e))
     dest = packet_path(manifest_path, "FRESH_CONTEXT_REVIEW")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    res.add("PKT-008", INFO, f"wrote {dest.name} without resolution prose")
+    text = "\n".join(lines) + "\n"
+    kept = _keep_round(dest, text)
+    dest.write_text(text, encoding="utf-8")
+    res.add("PKT-008", INFO, f"wrote {dest.name} without resolution prose"
+            + (f"; the previous round is kept as {kept}" if kept else ""))
     return res.finish()
 
 

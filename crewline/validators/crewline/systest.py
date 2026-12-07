@@ -96,13 +96,34 @@ def ran_in(rec: dict, root: str, project: str) -> bool:
         bool(runner_for(str(rec.get("command") or ""), cwd, project))
 
 
+def _kept_from(candidate: str, root: str, project: str) -> bool:
+    """B142: the candidate is a report a suite run kept (`<task>/evidence/reports/<run>/...`, the copy regression is
+    told to read), and the run record `<task>/evidence/<run>.json` that kept it ran `project` (`ran_in`).
+    MOSIP-45835: `./run-local.sh test` kept testrig/ under evidence/reports/system-tests/, so REG-008 found no
+    regression "inside api-test" although that run was the api-test suite."""
+    p = Path(candidate)
+    parts = [x.lower() for x in p.parts]
+    for i in range(len(parts) - 2, 0, -1):
+        if parts[i] == "reports" and parts[i - 1] == "evidence" and i + 1 < len(parts):
+            evidence = Path(*p.parts[:i])
+            run = p.parts[i + 1]
+            try:
+                rec = json.loads((evidence / f"{run}.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return False
+            kept = {_abs(r) for r in rec.get("reports") or [] if isinstance(r, str)}
+            return _abs(candidate) in kept and ran_in(rec, root, project)
+    return False
+
+
 def compared(rec: dict, root: str, project: str) -> bool:
     """The candidate report is inside `project`, and the suite run record names this checkout's HEAD.
 
     A report copied into the worktree from another checkout has no `tested_commit` for this HEAD.
     """
     inputs = rec.get("inputs") or {}
-    if not _under(str(inputs.get("candidate") or ""), root, project):
+    cand = str(inputs.get("candidate") or "")
+    if not _under(cand, root, project) and not _kept_from(cand, root, project):
         return False
     tested = str(inputs.get("tested_commit") or "")
     current = repo_head(root)

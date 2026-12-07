@@ -1138,8 +1138,14 @@ def _deferred_here(manifest_path: str, doc: dict, res: Result) -> None:
 
 
 def _repo_base(doc: dict, entry: dict) -> str:
-    """The commit the task started from for this repository: its baseline_commit, else the task base."""
-    return str(entry.get("baseline_commit") or doc.get("base") or "").strip()
+    """The commit the task started from for this repository: its baseline_commit, else the task base.
+
+    B140: the task base is `scope.base_commit` (what `crewline task`, gates and branch read). Reading only a top-level
+    `base` found none on MOSIP-45835, so COMMIT_PR blocked on every finding that was already on the base (ROLE-001
+    listed ~120 keys, AUTH-002 and TST-001 on untouched files) instead of only the ones the task introduced."""
+    scope = doc.get("scope") or {}
+    return str(entry.get("baseline_commit") or entry.get("base_commit") or scope.get("base_commit")
+               or doc.get("base") or "").strip()
 
 
 def _base_tree(repo: str, base: str) -> Path | None:
@@ -1295,11 +1301,18 @@ def _http_contract(manifest_path: str, doc: dict, res: Result) -> None:
         res.findings.extend(_rule_approved(manifest_path, found))
 
 
+FIX_PROOF_REVIEWS = ("implementation_review", "fresh_context_review", "security_review")
+
+
 def _fix_proof(manifest_path: str, doc: dict, res: Result) -> None:
     findings = (doc.get("reviews") or {}).get("findings") or {}
     rows = []
     if isinstance(findings, dict):
-        for value in findings.values():
+        for review, value in findings.items():
+            # B141: red-then-green proves a code fix. design_readiness / plan_readiness / testcase_readiness findings
+            # are fixed in packets (MOSIP-45835: DR-1..DR-12, PR-1..PR-10 asked for a pre-fix failing run of a document).
+            if review not in FIX_PROOF_REVIEWS:
+                continue
             if isinstance(value, list):
                 rows.extend(row for row in value if isinstance(row, dict))
     # A finding accepted as a known limitation was not fixed, so there is nothing to prove red-then-green (B101).

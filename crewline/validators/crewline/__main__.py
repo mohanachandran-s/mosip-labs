@@ -522,7 +522,16 @@ def main(argv: list[str] | None = None) -> int:
                 res = Result.not_run("branch-scope", "pass --repo, --upstream and --base, or a --manifest that records them")
             else:
                 keys = a.story + (branch.manifest_keys(a.manifest) if a.manifest else [])
-                res = branch.run(repo, upstream, base, keys, a.allow, a.pr_repo, a.pr_base, a.upstream_repo)
+                allow = a.allow
+                if a.manifest:
+                    approved = branch.approved_commits(a.manifest)
+                    allow = [x for x in a.allow if any(x.lower().startswith(p) or p.startswith(x.lower())
+                                                       for p in approved)] + approved
+                    skipped = [x for x in a.allow if x not in allow]
+                res = branch.run(repo, upstream, base, keys, allow, a.pr_repo, a.pr_base, a.upstream_repo)
+                if a.manifest and skipped:
+                    res.add("BR-006", "INFO", f"--allow {', '.join(skipped)} ignored: no foreign_commit approval names "
+                            "it (B145)")
                 if a.manifest and res.status in ("PASS", "FAIL"):
                     from . import records
                     if a.upstream:

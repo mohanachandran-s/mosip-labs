@@ -184,7 +184,8 @@ def _branch_scope(r: Repo) -> Result:
         return Result.not_run("branch-scope", "scope.repositories[].base_branch is not recorded; record it once with "
                               f"`crewline branch --manifest <task-manifest.json> --repo {r.path} --upstream "
                               f"{remote}/<base branch>` (the branch the PR targets)")
-    return branch.run(r.path, f"{remote}/{target}", r.base, branch.manifest_keys(r.manifest), r.entry.get("allow_commits") or [])
+    return branch.run(r.path, f"{remote}/{target}", r.base, branch.manifest_keys(r.manifest),
+                      list(r.entry.get("allow_commits") or []) + branch.approved_commits(r.manifest))
 
 
 REPO_RUNNERS = {
