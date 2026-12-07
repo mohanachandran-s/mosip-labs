@@ -23,7 +23,20 @@ import yaml
 from .result import BLOCK, INFO, Result
 
 CORE = Path(__file__).resolve().parents[2]
-SKIP = {"target", "node_modules", ".git", "build"}
+SKIP = {"target", "node_modules", ".git", "build", ".crewline-work"}
+
+
+def walk(root: Path, suffixes: tuple[str, ...] | None = None, keep_target: bool = False):
+    """Files of the repository at `root`, pruned while walking (B101): build output, the task workspace
+    (`.crewline-work`, which holds other tasks' worktrees and evidence), and any checkout nested inside the repository
+    (a directory with its own `.git`) are not part of this repository's code."""
+    import os
+    skip = SKIP - ({"target"} if keep_target else set())
+    for here, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in skip and not (Path(here, d, ".git").exists())]
+        for name in files:
+            if suffixes is None or name.lower().endswith(suffixes):
+                yield Path(here, name)
 URL_PATH = re.compile(r"(?:new File|Paths\.get|Path\.of|FileInputStream)\s*\([^)]*(?:getPath\s*\(|https?:)")
 EXIT_OK = re.compile(r"catch\s*\([^)]*\)\s*\{[^}]*System\.exit\s*\(\s*0\s*\)", re.S)
 HANDLER = re.compile(r"@ExceptionHandler\s*\(([^)]*)\)")
@@ -57,11 +70,7 @@ def run(repo: str, decisions: list[str] | None = None, policy: str | None = None
 
 def _files(root: Path) -> list[tuple[str, str]]:
     out = []
-    for path in root.rglob("*"):
-        if not path.is_file() or SKIP & set(path.relative_to(root).parts):
-            continue
-        if path.suffix.lower() not in {".java", ".kt", ".yaml", ".yml", ".properties", ".xml"}:
-            continue
+    for path in walk(root, (".java", ".kt", ".yaml", ".yml", ".properties", ".xml")):
         try:
             out.append((path.relative_to(root).as_posix(), path.read_text(encoding="utf-8", errors="replace")))
         except OSError:
@@ -111,8 +120,8 @@ def _dependencies(root: Path, texts: list[tuple[str, str]], decisions: set[str],
         res.add("API-001", BLOCK, f"cannot read dependency policy {policy_path}")
         return
     poms = []
-    for path in root.rglob("pom.xml"):
-        if SKIP & set(path.relative_to(root).parts):
+    for path in walk(root, ("pom.xml",)):
+        if path.name != "pom.xml":
             continue
         poms.append(path.read_text(encoding="utf-8", errors="replace"))
     java = "\n".join(text for name, text in texts if name.endswith(".java"))

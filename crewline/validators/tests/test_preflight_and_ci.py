@@ -112,7 +112,7 @@ def test_next_lists_every_precondition_without_a_rejected_attempt(tmp_path):
     assert res.status == "PASS"                                              # a report, not a refusal
     text = res.to_text()
     assert "IMPLEMENTATION_REVIEW -> FRESH_CONTEXT_REVIEW: not ready" in text
-    assert "NOT reviews.implementation_review eq 'PASS'" in text             # WAIVED is not accepted: said up front
+    assert "NOT reviews.implementation_review in ['PASS', 'PASS_WITH_LIMITATIONS']" in text   # WAIVED is not accepted: said up front
     assert "NOT gate deterministic_validation eq 'PASS'" in text
     assert "NOT packets/FRESH_CONTEXT_REVIEW.md" in text
     assert "IMPLEMENTATION_REVIEW -> IMPLEMENTATION: READY" in text and res.inputs["ready"] == ["IMPLEMENTATION"]

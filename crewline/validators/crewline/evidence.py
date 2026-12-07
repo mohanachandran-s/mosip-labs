@@ -29,6 +29,12 @@ needs no guess of the total run time. The record says `stopped` and why.
   EVD-007  a report path could not be copied                                     WARN
   EVD-008  `-f` pom is missing, or reports were also collected from its directory INFO/WARN
   EVD-009  a rerun would use a different JDK, so the passing record was kept      BLOCK
+  EVD-019  still valid: only inert files (docs, task notes) changed since the run  INFO
+  EVD-020  pre-flight: a system run that the system_tests gate would refuse       BLOCK (before the stack starts)
+  EVD-021  a test run that ignores test failures or skips tests                   WARN when recorded, BLOCK in the
+           unit_tests / component_tests gate (B112)
+Inert files: `*.md`, `*.adoc`, `docs/**`, LICENSE, NOTICE, `.crewline-work/**`, plus `evidence.inert` in module.yaml. A record
+made before 0.12.0 has no `dirty_paths`, so for it any change is stale, as before.
 """
 from __future__ import annotations
 
@@ -42,7 +48,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import clip
-from .gitio import head, worktree_digest
+from .gitio import changed_files, dirty_paths, head, path_ignored, worktree_digest
 from .result import BLOCK, INFO, WARN, Result
 
 REQUIRED = ("command", "exit_code", "started_at", "commit", "worktree_digest", "log")
@@ -132,10 +138,15 @@ def keep_reports(out: Path, cwd: Path, since: float, report: str | None,
                 sources.append((f, Path(f.name)))
     if not sources:
         return [], [], note
-    if dest.exists():
-        shutil.rmtree(dest)
     kept: list[str] = []
     skipped: list[str] = []
+    if dest.exists():
+        # B113: surefire report names push the kept copy past MAX_PATH (262-265 chars on MOSIP-45835); a plain rmtree
+        # removed the short ones, failed on the rest with WinError 145 and the whole run ended NOT_RUN.
+        try:
+            shutil.rmtree(_win_long(dest))
+        except OSError as e:
+            skipped.append(f"old reports in {dest} not cleared ({e}); new copies overwrite them")
     for src, rel in sources:
         target = dest / rel
         if str(target) in kept:
@@ -172,6 +183,51 @@ def _fail_on_hit(pattern: re.Pattern[str], text: str) -> str:
             return ""
 
 
+class _Tree:
+    """B129: every process the run starts, so a stop takes all of them. On Windows a Job Object (Git Bash children lose
+    their Windows parent link, so `taskkill /T` missed `bash -> run-local.sh -> docker compose` and the orphaned
+    `docker compose down` blocked the next run); elsewhere a process group. The job is not kill-on-close: a stack the
+    command starts on purpose (run-local.sh start) outlives a normal exit."""
+
+    def __init__(self) -> None:
+        self.job = None
+
+    def popen_kwargs(self) -> dict:
+        if os.name == "nt":
+            return {"creationflags": 0x00000004}            # CREATE_SUSPENDED: no child starts before it is in the job
+        return {"start_new_session": True}
+
+    def adopt(self, proc: subprocess.Popen) -> None:
+        if os.name != "nt":
+            return
+        import ctypes
+        k32, nt = ctypes.windll.kernel32, ctypes.windll.ntdll
+        handle = int(getattr(proc, "_handle", 0))
+        try:
+            job = k32.CreateJobObjectW(None, None)
+            if job and k32.AssignProcessToJobObject(job, handle):
+                self.job = job
+        finally:
+            nt.NtResumeProcess(handle)                       # always resume, in a job or not
+
+    def kill(self, proc: subprocess.Popen) -> None:
+        if self.job is not None:
+            import ctypes
+            ctypes.windll.kernel32.TerminateJobObject(self.job, 1)
+        if os.name != "nt":
+            try:
+                os.killpg(proc.pid, 9)
+            except OSError:
+                pass
+        _kill(proc)
+
+    def close(self) -> None:
+        if self.job is not None:
+            import ctypes
+            ctypes.windll.kernel32.CloseHandle(self.job)
+            self.job = None
+
+
 def _watch(argv: list[str], cwd: str, env: dict, log: Path, timeout_min: float | None,
            fail_on: str | None, stall_min: float | None = None, tick: float = 1.0) -> tuple[int, str]:
     """Run with the log on disk; stop on timeout, on a log idle for `stall_min`, or when the log matches `fail_on`.
@@ -179,9 +235,13 @@ def _watch(argv: list[str], cwd: str, env: dict, log: Path, timeout_min: float |
     pattern = re.compile(fail_on) if fail_on else None
     deadline = time.monotonic() + timeout_min * 60 if timeout_min else None
     with log.open("w", encoding="utf-8", errors="replace") as fh:
-        proc = subprocess.Popen(argv, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT, shell=False, env=env)
         if not pattern and not deadline and not stall_min:
+            proc = subprocess.Popen(argv, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT, shell=False, env=env)
             return proc.wait(), ""
+        tree = _Tree()
+        proc = subprocess.Popen(argv, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT, shell=False, env=env,
+                                **tree.popen_kwargs())
+        tree.adopt(proc)
         pos, why = 0, ""
         size, grew = -1, time.monotonic()
         while proc.poll() is None:
@@ -204,10 +264,11 @@ def _watch(argv: list[str], cwd: str, env: dict, log: Path, timeout_min: float |
             if not why and deadline and time.monotonic() > deadline:
                 why = f"--timeout {timeout_min:g} min"
             if why:
-                _kill(proc)
+                tree.kill(proc)
                 break
         fh.flush()
         code = proc.wait()
+        tree.close()
         if pattern and not why:
             try:
                 why = _fail_on_hit(pattern, log.read_text(encoding="utf-8", errors="replace"))
@@ -343,20 +404,126 @@ def _isolate_maven(command: list[str], out: str) -> tuple[list[str], str]:
     return [command[0], f"-Dmaven.repo.local={local}", *command[1:]], f"mvn install uses {local}"
 
 
-def _repeat_failures(out: str, command: list[str]) -> int:
+IGNORES_TESTS = re.compile(
+    r"-D(maven\.test\.failure\.ignore|testFailureIgnore|surefire\.testFailureIgnore|failsafe\.testFailureIgnore)"
+    r"(=true)?(\s|$|['\"])"
+    r"|-D(skipTests|maven\.test\.skip|skipITs|skipUTs)(=true)?(\s|$|['\"])"
+    r"|(^|\s)-x\s+test\b|--exclude-task\s+test\b"
+    r"|\|\|\s*(true|exit\s+0|:)(\s|$|['\";)])"
+    r"|(^|\s)--continue-on-collection-errors\b",
+    re.I)
+
+
+def ignores_tests(command: str) -> str:
+    """B112: the part of a command that makes a red test run exit 0 (or not run tests at all), else ''."""
+    m = IGNORES_TESTS.search(" " + (command or "") + " ")
+    return m.group(0).strip() if m else ""
+
+
+def _evidence_records(folder: Path) -> list[dict]:
+    """Every run record in an evidence folder, with or without a .json suffix (B109: `--out step1-x` wrote one)."""
+    rows = []
+    for path in folder.iterdir():
+        if not path.is_file() or path.suffix.lower() in (".log", ".md", ".txt", ".xml", ".html"):
+            continue
+        try:
+            rec = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeDecodeError):
+            continue
+        if isinstance(rec, dict) and "command" in rec:
+            when = str(rec.get("started_at") or "") or datetime.fromtimestamp(
+                path.stat().st_mtime, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            rows.append({**rec, "_when": when})
+    return rows
+
+
+def _repeat_failures(out: str, command: list[str], digest: str = "") -> int:
+    """Failures of this exact command, on the current worktree state, since anything else last succeeded here.
+
+    B109: a rebuilt jar or a restarted stack between the failures and the retry is a change the digest cannot see (the
+    artifact is git-ignored), so the third run was refused although its inputs differed. A different command that
+    succeeded after the failures (the build, the stack start) starts the count again; an identical retry with nothing
+    done in between is still refused.
+
+    B117: a failure recorded on a different worktree digest ran on different sources (a fixed YAML, an edited class),
+    so it does not count against the retry either. Records without a digest still count."""
     folder = Path(out).parent
     sig = " ".join(command)
     if not folder.is_dir():
         return 0
-    n = 0
-    for path in folder.glob("*.json"):
-        try:
-            rec = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if isinstance(rec, dict) and rec.get("command") == sig and rec.get("exit_code") not in (0, None):
-            n += 1
-    return n
+    rows = _evidence_records(folder)
+    reset = max((r["_when"] for r in rows if r.get("command") != sig and r.get("exit_code") == 0), default="")
+    return sum(1 for r in rows if r.get("command") == sig and r.get("exit_code") not in (0, None) and r["_when"] > reset
+               and not (digest and r.get("worktree_digest") and r.get("worktree_digest") != digest))
+
+
+def _digest_or_empty(repo: str) -> str:
+    try:
+        return worktree_digest(repo)
+    except Exception:
+        return ""
+
+
+def _wsl_bash(command: list[str]) -> str:
+    """B87: on Windows `bash` can resolve to System32/WindowsApps (WSL), not Git Bash, and fail before anything runs."""
+    if os.name != "nt" or not command or Path(command[0]).name.lower() not in ("bash", "bash.exe"):
+        return ""
+    import shutil
+    found = shutil.which(command[0]) or ""
+    low = found.lower().replace("/", "\\")
+    if "\\system32\\" in low or "\\windowsapps\\" in low:
+        return (f"`{command[0]}` resolves to {found} (WSL), not Git Bash: "
+                "pass Git Bash's full path, e.g. \"C:\\Program Files\\Git\\bin\\bash.exe\"")
+    return ""
+
+
+INERT = ["*.md", "*.adoc", "docs/**", "LICENSE", "NOTICE", ".crewline-work/**"]
+
+
+def _inert_patterns(repo: str) -> list[str]:
+    try:
+        from .workspace import module_config
+        extra = (module_config(repo).get("evidence") or {}).get("inert") or []
+    except Exception:
+        extra = []
+    return INERT + ([extra] if isinstance(extra, str) else list(extra))
+
+
+def _only_inert_changes(rec: dict, repo: str) -> list[str]:
+    """Paths that changed since the run, when every one is inert (docs, task notes); [] when any input changed or the
+    record cannot tell (no `dirty_paths`: then the tested uncommitted state is unknown, so it stays stale)."""
+    if "dirty_paths" not in rec or not rec.get("commit"):
+        return []
+    try:
+        paths = set(changed_files(repo, rec["commit"])) | set(rec.get("dirty_paths") or [])
+    except RuntimeError:
+        return []
+    pats = _inert_patterns(repo)
+    if not paths or not all(path_ignored(p, pats) for p in paths):
+        return []
+    return sorted(paths)
+
+
+def _system_preflight(out: str, cwd: str, command: str = "") -> str:
+    """What the system_tests gate (SYS-001/002) would refuse, checked before a long stack run (I55)."""
+    outp = Path(out).resolve()
+    manifest_path = outp.parent.parent / "task-manifest.json"
+    if not manifest_path.is_file():
+        return ""
+    if outp.parent.name == "evidence" and not outp.name.startswith("system-tests"):
+        return f"the record must be named evidence/system-tests[-<suite>].json for the gate to find it (not {outp.name})"
+    try:
+        doc = json.loads(manifest_path.read_text(encoding="utf-8"))
+        from . import systest
+        stack = systest.module_stack(doc)
+    except Exception:
+        return ""
+    here = str(Path(cwd).resolve())
+    if stack["system"] and not any(systest.ran_in({"cwd": here}, root, p) or systest.runner_for(command, here, p)
+                                   for root, p in stack["system"]):
+        names = ", ".join(sorted({p for _, p in stack["system"]}))
+        return f"--cwd {cwd} is not inside a system-test suite of the task's repositories ({names}) (SYS-002)"
+    return ""
 
 
 def capture(repo: str, out: str, command: list[str], report: str | None = None, cwd: str | None = None,
@@ -366,9 +533,15 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
     res = Result("run", inputs={"repo": repo, "command": " ".join(command)})
     if not command:
         return Result.not_run("run", "no command given (put it after --)")
-    if _repeat_failures(out, command) >= 2:
-        res.add("EVD-013", BLOCK, "the same command already failed twice: hand back instead of a third identical run")
+    if _repeat_failures(out, command) >= 2 and _repeat_failures(out, command, _digest_or_empty(repo)) >= 2:
+        res.add("EVD-013", BLOCK, "the same command already failed twice with nothing changed since: hand back instead of a third "
+                "identical run",
+                remediation="fix the cause first; a different command that succeeds afterwards (a rebuild, a stack "
+                            "restart) is recorded as the change and allows the retry")
         return res.finish()
+    wsl = _wsl_bash(command)
+    if wsl:
+        res.add("EVD-018", WARN, wsl)
     command, maven_note = _isolate_maven(command, out)
     command, reactor_note = _use_reactor_cache(command, out)
     if reactor_note:
@@ -381,6 +554,11 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
         hosts = stack.check(cwd or repo)
         res.findings += hosts.findings
         if hosts.status == "FAIL":
+            return res.finish()
+    if kind == "system":
+        why = _system_preflight(out, cwd or repo, " ".join(command))
+        if why:
+            res.add("EVD-020", BLOCK, f"not started: {why}", remediation="fix this first; the run would be refused after it ran")
             return res.finish()
     env = _with_module_env(repo, env)
     try:
@@ -396,7 +574,7 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
     rec = {"command": " ".join(command), "argv": command, "cwd": str(Path(cwd or repo).resolve()),
            "repo": str(Path(repo).resolve()),
            "started_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-           "commit": head(repo), "worktree_digest": worktree_digest(repo),
+           "commit": head(repo), "worktree_digest": worktree_digest(repo), "dirty_paths": dirty_paths(repo),
            "exclude_digest": _exclude_digest(repo), "log": str(log.resolve())}
     if role:
         rec["role"] = role
@@ -406,6 +584,12 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
                 "system": "system_tests", "dependency-security": "dependency_security"}.get(kind)
         if gate:
             res.add("EVD-015", INFO, f"this record could satisfy gate {gate}")
+    ignored = ignores_tests(" ".join(command)) if (kind in ("unit", "component") or
+                                                   re.match(r"(unit|component)", Path(out).name)) else ""
+    if ignored:
+        rec["tests_ignored"] = ignored
+        res.add("EVD-021", WARN, f"`{ignored}` lets failing tests exit 0: this record cannot pass the test gate",
+                remediation="run without it; report the failures instead")
     if env:
         rec["env"] = sorted(p.partition("=")[0] for p in env)       # names only: values may be secrets
     if child.get("JAVA_HOME"):
@@ -457,33 +641,74 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
     elif rec["exit_code"] != 0:
         res.add("EVD-003", INFO, f"baseline exit code {rec['exit_code']} (log {log})")
     if kind == "system":
-        ran = _executed_cases(log, report)
+        found = report or next((k for k in kept or [] if Path(k).name == "testng-results.xml"), None)
+        counts = case_counts(log, found)
+        ran = counts.get("total") if counts else None
+        if counts:
+            rec["cases"] = counts
+            outp.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
+            res.add("EVD-017", INFO, "cases: " + ", ".join(f"{k}={v}" for k, v in counts.items()))
         if not ran:
             res.add("EVD-012", BLOCK, "system-test record has no parsed report or 0 executed cases",
                     remediation="keep the TestNG or Surefire report; a runner that exits 0 with no cases is not a pass")
     return res.finish()
 
 
-def _executed_cases(log: Path, report: str | None) -> int | None:
-    """How many cases a system-test log or report says ran. None when the text has no count."""
-    chunks = []
-    try:
-        chunks.append(log.read_text(encoding="utf-8", errors="replace"))
-    except OSError:
-        pass
+TESTNG_TOTALS = re.compile(r"<testng-results\b[^>]*>", re.S)
+TESTRIG_LINE = re.compile(r"TestRig:\s*total=(\d+)\s+passed=(\d+)\s+failed=(\d+)\s+skipped=(\d+)")
+
+
+def _attr(tag: str, name: str) -> int | None:
+    m = re.search(rf'\b{name}="(\d+)"', tag)
+    return int(m.group(1)) if m else None
+
+
+def case_counts(log: Path, report: str | None) -> dict[str, int]:
+    """Cases a system-test run executed: total, passed, failed, skipped where the source says. {} when none is found.
+
+    Order of trust (B89): a TestNG `testng-results.xml` root (total/passed/failed/skipped), the MOSIP TestRig summary
+    line `TestRig: total=N passed=… failed=… skipped=…`, JUnit/Surefire XML files summed (`tests`/`failures`/`errors`/
+    `skipped` per file, every file), then the largest Maven `Tests run: N` line.
+    """
+    files: list[Path] = []
     if report:
         path = Path(report)
         try:
-            files = [path] if path.is_file() else list(path.rglob("*.xml"))[:20] if path.is_dir() else []
-            chunks.extend(f.read_text(encoding="utf-8", errors="replace") for f in files)
+            files = [path] if path.is_file() else sorted(path.rglob("*.xml")) if path.is_dir() else []
         except OSError:
-            pass
-    text = "\n".join(chunks)
-    found = [int(n) for n in re.findall(r"Tests run:\s*(\d+)", text)]
-    found += [int(n) for n in re.findall(r"\btests=\"(\d+)\"", text)]
-    if not found:
-        return None
-    return max(found)
+            files = []
+    texts = []
+    for f in files:
+        try:
+            texts.append(f.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+    for text in texts:
+        m = TESTNG_TOTALS.search(text)
+        if m and _attr(m.group(0), "total") is not None:
+            tag = m.group(0)
+            return {k: v for k in ("total", "passed", "failed", "skipped") if (v := _attr(tag, k)) is not None}
+    try:
+        log_text = log.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        log_text = ""
+    lines = TESTRIG_LINE.findall(log_text)
+    if lines:
+        t, p, f, s = (int(x) for x in lines[-1])
+        return {"total": t, "passed": p, "failed": f, "skipped": s}
+    junit = [m.group(0) for text in texts for m in re.finditer(r"<testsuite\b[^>]*>", text)]
+    if junit:
+        total = sum(_attr(t, "tests") or 0 for t in junit)
+        failed = sum((_attr(t, "failures") or 0) + (_attr(t, "errors") or 0) for t in junit)
+        skipped = sum(_attr(t, "skipped") or 0 for t in junit)
+        return {"total": total, "passed": max(total - failed - skipped, 0), "failed": failed, "skipped": skipped}
+    found = [int(n) for n in re.findall(r"Tests run:\s*(\d+)", log_text + "\n".join(texts))]
+    return {"total": max(found)} if found else {}
+
+
+def _executed_cases(log: Path, report: str | None) -> int | None:
+    """How many cases a system-test log or report says ran. None when the text has no count."""
+    return case_counts(log, report).get("total") or None
 
 
 def rerun(record: str, repo: str) -> Result:
@@ -550,10 +775,18 @@ def run(record: str, repo: str) -> Result:
     if missing:
         res.add("EVD-001", BLOCK, f"record misses {', '.join(missing)} (produce it with `crewline run`)")
     try:
+        stale = ""
         if rec.get("commit") and rec["commit"] != head(repo):
-            res.add("EVD-002", BLOCK, f"recorded at {rec['commit'][:10]}, HEAD is {head(repo)[:10]}: re-run on HEAD")
+            stale = f"recorded at {rec['commit'][:10]}, HEAD is {head(repo)[:10]}: re-run on HEAD"
         elif rec.get("worktree_digest") and rec["worktree_digest"] != worktree_digest(repo):
-            res.add("EVD-002", BLOCK, "uncommitted changes differ from what was tested: re-run")
+            stale = "uncommitted changes differ from what was tested: re-run"
+        if stale:
+            inert = _only_inert_changes(rec, repo)
+            if inert:
+                res.add("EVD-019", INFO, f"still valid: only inert files changed since the run ({', '.join(inert[:5])}"
+                                         f"{', …' if len(inert) > 5 else ''})")
+            else:
+                res.add("EVD-002", BLOCK, stale)
         if rec.get("exclude_digest") and rec["exclude_digest"] != _exclude_digest(repo):
             res.add("EVD-010", WARN, "exclude rules changed after the run (.gitignore, .git/info/exclude, or .git/config)")
     except RuntimeError as e:

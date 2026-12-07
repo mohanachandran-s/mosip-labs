@@ -9,6 +9,409 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.12.0
+
+MINOR. Everything since 0.11.0, from the partner-management-services runs (MOSIP-45850, MOSIP-45836, MOSIP-45835, T3).
+These fixes ran on the fork as pre-release builds numbered 0.11.1 to 0.28.1; a task that recorded one of those as
+`crewline_version` reads this whole entry.
+
+### Tasks in progress
+
+Tasks continue. Read this entry, and tell the user what changes for their task. These can refuse a move that 0.11.0
+allowed:
+
+- A third return to the same state needs the person's decision (LOOP-002). A review with accepted findings is
+  PASS_WITH_LIMITATIONS. DEF-001, REC-006 and EVD-020 are new.
+- The token budget and the compact limit are enforced (USE-019: compact past 150k before PR_CLOSEOUT).
+- A shell heredoc is checked like any other write. A stack started through a wrapper script is checked too.
+- DEP-003 blocks: re-run `crewline testcase` and fix what it names.
+- GRD-017 is stricter (CREWLINE_REVIEWER). GRD-018 and GRD-019 are new: a task evidence record is written only by
+  `crewline run`.
+- SYS-006 and TRI-001 / TRI-002 are new. Repair attempts count against the cap. EXP-012 is new (WARN).
+- MAN-025 is stricter: both code reviews must be of the current tree. `approval add --rule` refuses an agent's name as
+  approver (MAN-010).
+- BR-002 is cleared only by a person's `approval add --for foreign_commit`. `--allow` alone no longer clears it.
+- A unit or component run that ignores or skips test failures blocks its gate (EVD-021): re-record it without the
+  flag. EVD-013 now also counts records written without a `.json` suffix.
+- An exception or approval copied from another task (`inherited_from`), other than `base_branch` approvals and the
+  `worktree` exception, is ignored (INH-001 WARN): the task needs its own gate runs or a new exception.
+- A subagent running a person's decision command (`decide --apply`, `approval add`, `tracker link`, `limitation add`)
+  is refused by the hook (APR-003).
+
+Most other changes refuse less. A task blocked only by a finished subagent's overrun, by findings already on its base,
+or by a committed sibling task waiting for a push can continue (`crewline gates refresh`, or `crewline task activate`).
+
+### Changes
+
+- **B143: `gates refresh` keeps a task's PASS when the checkout holds work that is not the task's (GAT-006 WARN).**
+  `gates refresh --all` on T3 (PR_CLOSEOUT, committed) and MOSIP-45850 (COMMIT_PR) read the shared checkout that held
+  MOSIP-45835's work, and overwrote their PASS records with 587 change_scope BLOCKs. A recorded PASS is now kept, with
+  GAT-006 naming why, when the task is past COMMIT_PR and the checkout has uncommitted files, or when commits after the
+  recorded PASS carry none of the task's keys (or HEAD left the recorded commit). On the task's own tree a regression
+  is still recorded.
+- **B148: `crewline tracker link --title "<ticket title>"` records `tracker.title`.** MOSIP-45835 kept T3's title
+  copied from its manifest and no command wrote it. A re-link with only `--title` keeps the key and URL. Linking a
+  different key drops the old title.
+- **B139: the operating prompt says a long run starts from the main session as a background command.** A subagent
+  does not get the completion notification, so a 20-minute suite run from a subagent was polled or given up.
+- **B138: a second `crewline fresh-review` keeps the first round.** After MOSIP-45835's repairs, the re-run
+  overwrote `packets/FRESH_CONTEXT_REVIEW.md`, and with it the first round's F-1..F-5 and the reviewer's notes. The
+  previous packet is now kept under `packets/history/FRESH_CONTEXT_REVIEW-<time>.md`. The new packet still starts
+  clean, without earlier conclusions, so the new reviewer's context stays fresh.
+- **B140: COMMIT_PR checks compare with the task's base.** `_repo_base` read only `baseline_commit` or a top-level
+  `base`, but tasks record `scope.base_commit`. On MOSIP-45835 no base was found, so the move to COMMIT_PR blocked
+  on every finding already present at the base: ROLE-001 with about 120 keys, AUTH-002, and TST-001 on 7 untouched
+  tests. With the base found, those become WARN "already on base". Only findings the task introduces block.
+- **B141: FIX-001 asks for a red-then-green proof only for code-review fixes.** Before, it counted the design and
+  plan readiness findings (DR-1..DR-12, PR-1..PR-10), which are fixed in packets and have no pre-fix failing run, and
+  their `open` MINOR rows. It now reads implementation_review, fresh_context_review and security_review.
+- **B142: REG-008 accepts the regression of a kept suite report.** `crewline regression` reads the copy a suite run
+  keeps under `<task>/evidence/reports/<run>/`. REG-008 counted only a candidate inside the suite folder (`api-test/`),
+  so MOSIP-45835's PASS regression of its `./run-local.sh test` api-test run blocked COMMIT_PR. A kept copy now counts
+  when `evidence/<run>.json` kept it and that run ran the module's suite (`ran_in`, B127). The commit must still match.
+- **B144: staging a reported change does not report it again.** The guard remembers each reported change, but it
+  used git's raw status code. `git add` turns ` M` into `M ` and `??` into `A `, so staging MOSIP-45835's commit
+  B re-raised GRD-012 on two files that had been reported and reviewed long before. A change is now remembered by
+  its kind: added, modified, deleted or renamed. Rows saved in the old format are still read.
+- **B145: a foreign commit on the task branch needs the person's approval.** `crewline branch --allow <sha>` was a
+  plain argument any agent could pass, and it was never kept, so the next `gates refresh` failed BR-002 again.
+  With `--manifest`, a commit outside the task's keys now counts only when `approval add --for foreign_commit
+  --scope <sha>` names it. `gates refresh` reads the same approvals. An unapproved `--allow` is ignored (BR-006
+  INFO). The BR-002 fix line names the approval. Without a manifest, `--allow` works as before.
+- **B146: the first command after `/compact` is judged on the compacted context.** The guard runs before the
+  command's own message is written, so the newest usage line in the transcript was still the one from before the
+  compact. MOSIP-45835's push was refused at "152,480 tokens" right after the person compacted to about 64k. A
+  compact boundary newer than the last usage now counts as a fresh context.
+- **B147: the branch check says when the base is not on the upstream branch (BR-007 WARN).** MOSIP-45835's base
+  `8b1fd913` was a local commit that `mosip:microservice-merge` never had. Every check passed, and the PR turned
+  out to carry 7 commits and 748 files: other tasks and the Crewline onboarding. BR-007 lists the commits below the
+  base that a PR would also carry, before the push and the PR.
+- **B137: `crewline branch --upstream` records the base branch.** No command wrote `scope.repositories[].base_branch`,
+  so `branch_scope` was NOT_RUN on every `gates refresh`, and the MOSIP-45835 session asked the person to hand-edit
+  the manifest. `crewline branch --manifest <m> --upstream <remote>/<branch>` now keeps `base_branch` and
+  `upstream_remote` on the repository entry when they are not set. A different value already recorded stays
+  (REC-007 WARN): a new base is a decision, not a side effect of a check. The NOT_RUN message names the command.
+- **B136: a decide file's `rules: - rule: TIN-009` records the test_change approval it means.** An approvals.yaml
+  rule never clears TIN-009, so MOSIP-45835 applied two such rules, saw `decide: PASS`, and test_integrity still
+  blocked. The file is the person's decision either way. Other rules are unchanged.
+- **B135: a blocking gate says what blocks it.** On MOSIP-45835, `gates refresh` printed `test_integrity: FAIL ...
+  (TIN-009)` with the fix line "fix it, or a human records an exception", so the session re-ran the 80 s refresh
+  twice to find the files. GAT-002 now lists up to three open blocking findings (rule, path, message), carries their
+  own fix lines, and names the saved gate record. TIN-009 now has a fix line of its own: `crewline approval add --for
+  test_change --target <path> --reason "<why>" --approver <person>`.
+- **B129: a `crewline run` stop takes every process the run started.** A `--stall` stop on MOSIP-45835 killed only
+  the top process. Git Bash children lose their Windows parent link, so `taskkill /T` missed `bash -> run-local.sh
+  -> docker compose down -v`, and the orphan held compose until the next run's `stop --purge` hung. A watched run now
+  starts suspended inside a Windows Job Object (a process group elsewhere), and a stall, timeout or `--fail-on` stop
+  ends the whole job. The job does not kill on close, so services a command starts on purpose (`run-local.sh start`)
+  still outlive a normal exit.
+- **B131: a fresh-context review of older code does not carry the task on (MAN-025).** MOSIP-45835 went back to
+  IMPLEMENTATION twice for repairs. Each time implementation_review was recorded again, but the walk passed through
+  FRESH_CONTEXT_REVIEW in one second on the fresh-context verdict and packet from before both repairs. MAN-025 checked
+  only implementation_review, and only at COMMIT_PR. It now checks both code reviews against the commit and worktree
+  digest they were recorded on, when leaving FRESH_CONTEXT_REVIEW and at COMMIT_PR. Fix: `crewline fresh-review`,
+  then a new-context reviewer records `fresh_context_review` again.
+- **B132: `crewline regression` reads a run record.** `--baseline evidence/system-tests-base.json --candidate
+  evidence/system-tests.json` gave "empty run: baseline 0 / candidate 0". A crewline run record (a JSON object
+  with `argv`) is now read through the newest full report that run kept. A cucumber.json is still read as a report.
+- **B133: GRD-004 reads where a redirect writes.** `crewline regression --manifest <task-manifest.json> ... >
+  scratch/reg.out` was refused as a manifest write. A redirect, `tee`, `Set-Content`, `Add-Content` or `Out-File`
+  now counts only when its target is the manifest or a variable. Code writers (`open(..., 'w')`, `json.dump`,
+  `sed -i`, `WriteAllText`) are refused as before.
+- **B134: a kept `testrig/` folder is read from `testng-report/*full-report*.html`.** Before, regression walked the
+  junitreports XMLs and stopped on a path over Windows MAX_PATH (Errno 2). Long junit paths are now opened in their
+  extended-length form.
+- **B130: a task evidence record cannot be written by hand (GRD-019).** In MOSIP-45835 repair 2 the builder wrote
+  `evidence/repair2b-live.json` and `repair2b-smoke.json` with a shell redirect, so the records carried no command,
+  commit or exit code that crewline had seen. The guard now refuses the Write/Edit tool on
+  `.crewline-work/tasks/<id>/evidence/*.json`, and a redirect, `tee`, `Out-File`, `Set-Content` or `Add-Content` into
+  one unless crewline itself is what writes it (`crewline gates refresh --json > evidence/gates.json` still passes).
+  Kept reports under `evidence/reports/` are not records and stay writable. Fix: `crewline run --repo <repo> --out
+  <task>/evidence/<name>.json -- <the probe command>`.
+- **B126: the git checks read only the git invocation.** The MOSIP-45835 repair builder's multi-line command had
+  `git diff -- run-local.sh` on one line and `crewline run ... -- mvn -B -f partner/pom.xml clean install` on a later
+  one; GRD-002 refused it as `git clean -f`, because the force-push, hard-reset, clean, stash and branch-delete checks
+  read the whole segment (segments split on `;` and `&&`, not on newlines). Each check now reads each git invocation
+  (from `git` to the end of its line or the next `;`, `&`, `|`). Every real `git clean -f`, `reset --hard`, `push -f`,
+  `stash` and `branch -D` is still refused, on any line.
+- **B127: the module's own suite runner counts as a system-test run.** The MOSIP-45835 suite run
+  `crewline run --kind system -- bash -c "./run-local.sh init && ... && ./run-local.sh test smokeAndRegression"` was
+  refused before it started (EVD-020 / SYS-002): `run-local.sh test` drives the api-test TestRig from the repository
+  root, and only a cwd inside api-test counted. A record now also counts when it ran a repository script whose text
+  names the suite folder and it kept a TestNG report (`testng-results.xml` or `testng-report/`); the preflight accepts
+  such a script. A unit run, or a wrapper without a TestNG report, still does not count.
+- **B128: removing the hook's subagent mark is refused (GRD-018).** The MOSIP-45835 system-test subagent saw
+  `CREWLINE_SUBAGENT` / `CREWLINE_REVIEWER` in its shell, took them for an anomaly, and ran crewline with
+  `env -u CREWLINE_SUBAGENT -u CREWLINE_REVIEWER`, so its calls passed as the main session's. GRD-018 refuses
+  `env -u`, `unset`, `Remove-Item env:`, `$env:... = $null` on those two, and `env -i` before crewline. Principle 27
+  now says the hook's prefix is expected in a subagent.
+- **B125: `crewline triage` records the failure's class, and the repair loop counts its attempts.** On MOSIP-45835 the
+  session reached FAILURE_TRIAGE and could not leave: FAILURE_TRIAGE -> IMPLEMENTATION needs
+  `repair.classification` (AUTOMATION or CODE_UNDER_CHANGE), and no command set it; the only way was a hand edit of the
+  manifest, which is forbidden. The repair counters were never incremented either, so the three-attempt cap and its
+  forced escalation could not trigger.
+  - New `crewline triage --class <class> --hypothesis "..." --evidence <record> [--fingerprint ...]`, only in
+    FAILURE_TRIAGE (TRI-001); a hypothesis and evidence that exists are required (TRI-002).
+  - Entering IMPLEMENTATION from FAILURE_TRIAGE as AUTOMATION / CODE_UNDER_CHANGE counts one attempt on that track and
+    records it in `repair.attempt_history` (outcome IN_PROGRESS). The next FAILURE_TRIAGE marks it STILL_FAILING;
+    reaching QUALITY_GATE or COMMIT_PR marks it FIXED. The cap of 3 per track now holds.
+  - TRN-002 on a classification guard names the triage command.
+- **Text output prints the remediation of a blocking finding** (`fix: ...` under it). It was only in `--json`, so a
+  refused session read crewline source to find the next command (also seen with GAT-004 and STK-001).
+- **B124: a stack that fails before the suite runs can go to FAILURE_TRIAGE.** On MOSIP-45835 `./run-local.sh init`
+  failed its own build after the Boot 4 upgrade (surefire 3.5.6 needs `-Dsurefire.failIfNoSpecifiedTests=false`), so no
+  API suite could run. The person chose to fix it, but SYSTEM_TEST_EXECUTION -> FAILURE_TRIAGE was refused by SYS-002
+  (no record inside the suite): the only repair route was closed by the failure it was meant to repair.
+  - Going to FAILURE_TRIAGE needs a failed system-tests record (the failure to triage), not one inside the suite.
+  - New SYS-006 (BLOCK): going to FAILURE_TRIAGE when every system-tests record passed; there is nothing to triage.
+  - Leaving for QUALITY_GATE is unchanged: SYS-002 / SYS-003 still need the suite itself.
+- **B123: an expected-diff approval written from the repository root covers its finding.** On MOSIP-45835 the
+  person's EXP-006 approval named `api-test/src/main/resources/pms/AuditLog/AuditLogOidcClient.yml`, while
+  expected-diff reports the path from the resources root (`pms/AuditLog/AuditLogOidcClient.yml`). The approval never
+  matched, the approved id rename still failed, and nothing said why (the fresh-context reviewer found it, F-2).
+  - A target covers a finding when it equals the finding's `<yml>::<case>` or path, or is a longer path that ends with
+    it at a folder boundary.
+  - New EXP-012 (WARN): an EXP approval in force that covers no finding is reported, with the targets this diff
+    actually reports for that rule.
+- **B122: STK-001 checks what a command can start, and only the stack's own config.** On MOSIP-45835 a builder's
+  `crewline run` of `docker compose ... config -q` (it only renders the compose model) was refused by STK-001, which
+  listed hosts from other tasks' worktrees under `.crewline-work/` and from `src/test/resources`. An earlier record
+  had been made through a wrapper script, which STK-001 did not look into.
+  - Read-only compose subcommands (config, ps, ls, images, version, port, top, logs) start nothing and are not checked.
+  - A command that runs a script file (.sh, .bash, .ps1, .cmd, .bat, .py) is checked by what the script runs, so a
+    wrapper no longer hides a `docker compose up` (stricter).
+  - The scan skips `.crewline-work/`, `.git` and `src/test/` (paths relative to the run's root, so a run inside a task
+    worktree still checks that worktree), and comment lines. A one-label host that is a service of a compose file in
+    the repository is the internal compose network. The finding names the file's relative path.
+- **B121: a reviewer subagent can record its implementation or fresh-context review.** REC-005 takes the reviewer's
+  id from `CREWLINE_REVIEWER`, and nothing set it, so the MOSIP-45835 Opus reviewer's `crewline review record` was
+  refused (same family as B106). The hook now sets `CREWLINE_REVIEWER` to the subagent's own `agent_id` along with
+  `CREWLINE_SUBAGENT` on its crewline commands. The recorded reviewer is that id; a typed `--reviewer` that differs is
+  ignored with an INFO, because a subagent cannot know its id and a typed value is not trusted. Without the hook's mark
+  it is still refused, and GRD-017 now also refuses a main-session command that sets `CREWLINE_REVIEWER`.
+- **B120: `git stash list` and `git stash show` are allowed.** The same reviewer's read-only `git stash list` was
+  refused by GRD-002 because any `stash` in a git command was refused. Every form that changes work (bare `git stash`,
+  push, save, pop, apply, drop, clear, branch, create, store) is still refused.
+- **B119: the newest record decides a re-runnable evidence gate.** On MOSIP-45835 the clean `unit-final.json` (exit 0,
+  current sources) could not pass `unit_tests`: the gate also judged the earlier failed `unit.json` and a
+  `step6-unit-clean.json` recorded before later edits (EVD-002, EVD-003). For build, unit_tests, component_tests and
+  dependency_security, the newest record per repository now decides, and earlier ones are listed as superseded
+  (EVD-022 INFO). A newer failing run still fails the gate. system_tests still judges every record. PATCH.
+- **B118: DEP-003, ids in `testCaseInterDependency.json` must exist.** On MOSIP-45835 the audit case's
+  uniqueIdentifier was renamed from `TC_PMS_addContact_02` to `TC_PMS_addContact_06`, but its entry in
+  `config/testCaseInterDependency.json` (run after `TC_PMS_CreateOIDCClient_01`) kept the old id. The audit case lost its
+  ordering, and nothing said so; the builder reported "nothing else uses that id". `crewline testcase` now checks every
+  key and value in that file (path configurable with `interdependency_file` in the QA profile) against the cases'
+  uniqueIdentifiers, matched exactly: the stale key differed only in case from another case's id
+  (`TC_PMS_AddContact_02`), which is not the case it named, and the message says so. BLOCK when this change removed or
+  renamed the id or edited the file, WARN for an entry that was already stale on the base.
+- **B117: EVD-013 counts only failures on the current sources.** On MOSIP-45835 `crewline testcase` failed twice
+  (NAME-004) with the YAML edited in between: two different worktree digests. EVD-013 counted both and would have
+  refused the retry after the fix, unless some other command happened to succeed in between. A failure recorded on a
+  different worktree digest ran on different sources and no longer counts; records without a digest still count, and
+  two failures on the same sources still block. PATCH.
+- **I62: GAT-004 names the repository and the command.** On MOSIP-45835 every deterministic gate was NOT_RUN because
+  the repository entry had a path but no base commit. GAT-004 said only what was missing, and the session searched the
+  crewline source to find `crewline paths base`. It now says which repository lacks what (`svc: no base commit` or
+  `no checkout at <path>`) and gives `crewline paths base --id <id> --commit <sha>` as the remediation. PATCH.
+- **I61: the task list shows the approved token ceiling.** With a person's `token_budget` exception of 26M in force,
+  `crewline task list` on MOSIP-45835 printed `tokens weighted 14,764,518/4,000,000 (3.7x)`, which reads as an overrun.
+  It now prints `14,764,518/26,000,000 approved (default 4,000,000)`, and the `(Nx)` only when the approved ceiling is
+  passed. An inherited exception does not count (B105). Display only. PATCH.
+- **B115: a scratch folder named by a variable set earlier in the command is recognised.** The guard checks a command
+  part by part (`;`, `&&`), so in `S=<temp>/scratchpad; rm -rf $S/base2` the `rm` part no longer saw where `$S`
+  pointed, and the earlier scratch rule (B111) still refused it on MOSIP-45835 step 7. Assignments anywhere in the
+  command are now expanded. An unset variable or a target outside a temp folder is still refused.
+- **B116: a heredoc's body is judged by the command that takes it.** `cd x && S=y; cat > $S/t.sh <<'E'` wrote a helper
+  script, but only a line that starts with `cat`/`tee` counted as writing text, so the script's `rm -rf` was checked as
+  if it ran now. The command just before `<<` now decides. The other way round, a heredoc fed to a shell
+  (`bash <<'E'` ... `E`) was dropped as text, so `rm -rf src` inside it was not refused; it is now checked as code.
+- **B114: `crewline run` works with hundreds of changed files.** On MOSIP-45835, after licence headers were added to
+  about 560 Java files, every `crewline run` failed with WinError 206 ("filename or extension is too long"):
+  `gitio.worktree_digest` passed all dirty paths to one `git diff --binary HEAD -- <paths>`. The paths now go in chunks
+  that stay well under the Windows command-line limit. The order is kept, so the digest is the same as before and
+  existing evidence stays valid. PATCH.
+- **B113: re-recording a run clears old reports with long paths.** On MOSIP-45835 the kept copies under
+  `evidence/reports/unit/.../surefire-reports/` were 262-265 characters long, past Windows MAX_PATH. Clearing them before
+  the new copy removed the short ones, failed on the rest with WinError 145, and `crewline run` ended NOT_RUN, so the
+  clean unit run (1065 tests, 0 failures) could not be recorded. The clear now uses the extended-length path the copy
+  already used, and a clear that still fails is reported as a skipped item instead of ending the run. PATCH.
+- **B112: a test run that ignores failures cannot pass the test gate (EVD-021).** On MOSIP-45835 a builder recorded a
+  Svc unit run with exit 0 by adding `-Dmaven.test.failure.ignore=true` while 7 of 1061 tests failed. It said so, but
+  nothing in crewline would have caught it had the record been named `unit.json`. A unit or component record whose
+  command ignores test failures or skips tests (`-Dmaven.test.failure.ignore`, `-DtestFailureIgnore`, `-DskipTests`,
+  `-Dmaven.test.skip`, `-x test`, `|| true`, `|| exit 0`) now gets EVD-021: WARN when recorded, BLOCK in the
+  `unit_tests` and `component_tests` gates. Build records are not affected (`-DskipTests` is normal for a build).
+  MINOR: a stricter gate. Tasks in progress: re-record any such unit or component run without the flag.
+- **B110: a fresh-install DDL may change when an upgrade script comes with it.** MIG-002 ("released scripts are
+  immutable") blocked the edit to `db_scripts/mosip_pms/ddl/pms-partner_batch_job_sequence.sql` on MOSIP-45835, although
+  `db_scripts/<db>/ddl` and `dml` are the fresh-install schema and are rewritten every release. MIG-002 now covers
+  migration scripts only (upgrade/rollback, release/revoke, Flyway). A changed `db_scripts/` file gets MIG-005: INFO when
+  the same change adds an upgrade script, BLOCK when it does not, because existing databases would not get the change.
+  Found and drafted by the PMS session.
+- **B111: `rm -rf` of a temp or scratch folder is allowed.** GRD-002 refused every `rm -rf`, whatever it pointed at,
+  with a message about a "tracked tree", so clearing a scratch copy outside the repo was refused. A command whose every
+  target resolves under a `tmp`, `temp` or `scratchpad` folder (variables set in the same command are expanded) is now
+  allowed. A relative, wildcarded, `..` or unresolved target, or any target elsewhere, is still refused.
+- **B109: EVD-013 counts failures since the last change.** On MOSIP-45835 the audit case failed twice on a stale jar.
+  The jar was rebuilt and the stack restarted, both successfully, and EVD-013 still refused the one approved re-run: it
+  counted failures by command alone, and the rebuilt jar is git-ignored, so the worktree digest did not change either.
+  A different command that succeeds after the failures (a rebuild, a stack restart) now starts the count again. A third
+  identical retry with nothing in between is still refused, and the block names what to do. MINOR: records written
+  without a `.json` suffix (`--out step1-x`) were invisible to the count and now count.
+- **B108: a subagent over its budget is allowed to stop.** USE-014 on SubagentStop refused the stop of a builder over
+  `per_subagent` and told it to hand back a progress packet. It had already handed back, so every refusal forced one
+  more turn: 1.27M to 1.38M weighted in about 25 seconds on MOSIP-45835, with no way to end. Stopping is the remedy for
+  the overrun, so the stop hook now always allows it. Continuing that subagent with SendMessage is still refused
+  (USE-014), and the orchestrator starts a fresh one. PATCH: the hook refuses less.
+- **B105: `task new --inherit` carries only the person's base-branch and worktree choice.** It copied every exception,
+  the tracker approvals and the tracker record of the other task. On the PMS run, T2 (MOSIP-45835) got all 15 of T3's
+  exceptions, including build, unit_tests, component_tests, system_tests, full_regression, dependency_security and
+  token_budget, so the gates T2 was meant to run at the end would have shown as EXCEPTED, and T2's budget ran on a
+  "continue" given for T3. T2 also got T3's tracker record and create_tracker_item approval.
+  - New tasks copy only `base_branch` approvals and the `worktree` exception.
+  - **Stricter (MINOR):** a record already copied from another task (`inherited_from`) that is not one of those two is
+    ignored everywhere a gate, guard, budget or deferral reads exceptions or approvals. INH-001 (WARN) names each one.
+    **Tasks in progress:** such a task now needs its own gate runs, or the person records a new exception for it.
+- **B107: `crewline test-plan set` writes where system tests run.** No command wrote `test_plan.environment` or
+  `environment_kind`, so the agent asked the person to edit the manifest by hand, which MAN-023 then reports as
+  tampering. `crewline test-plan set --id <task> --kind local-stack --environment "<how the branch build runs>"
+  [--suite <name>] [--case <id>]` records it; BEV-001 and BEV-003 now name the command. The agent runs it; it is a plan
+  fact, not a person's decision.
+- **B104: the design agents can submit their own packet.** `solution-architect` and `api-contract-designer` had only
+  Read, Grep and Glob, so after every design the orchestrator started a second (Opus) agent just to save and submit
+  DESIGN.md. Both now have Bash: they write the packet with a heredoc and run `crewline packet submit`, which the hook
+  marks as a subagent call. PATCH: nothing becomes stricter.
+- **B106: a reviewer subagent can record its readiness review.** The hook knew a call came from a subagent but set
+  `CREWLINE_SUBAGENT` only in its own process, so `crewline review record --review design_readiness` (REC-003) and the
+  other checks inside a command never saw it, and no Claude Code session could record a design, plan or testcase
+  readiness review. For an allowed Bash or PowerShell call from a subagent that runs crewline, the hook now rewrites the
+  command to set the variable first (`updatedInput`). The main session is never marked, and GRD-017 still refuses a
+  main-session command that sets it. PATCH: nothing becomes stricter.
+- **I60: a person approves a decision with one click on the exact command, not by retyping it.** `decide --apply`,
+  `approval add`, `tracker link` / `waive`, `limitation add` and `regression-decision` run from the main session after
+  the person said yes in chat. The PreToolUse hook answers "ask", so Claude Code (or Cursor) shows them the command with
+  Allow / Deny, and their Allow is the approval. Before, the agent gave the command and the person typed it with `!`
+  (7 times in one PMS session).
+  - **Stricter (MINOR):** a subagent running one of these commands is refused by the hook (APR-003), not only by
+    `CREWLINE_SUBAGENT` inside the command.
+  - With permission prompts off (`bypassPermissions`, `dontAsk`, plan mode) the hook refuses, and the person types the
+    command with `!` as before.
+  - A preview (`decide` without `--apply`) and every other command are untouched. A commit message or heredoc text that
+    mentions these commands is not a decision.
+  - Operating prompt APR-003 and the skill now say: ask in chat, then run it and let the person Allow it.
+- **B103: GRD-002 no longer reads `.net` in a URL as the Windows `net` command.** `crewline task new --from-jira
+  https://mosip.atlassian.net/...` was refused as an OS-level change. The guard now matches `subst`, `setx` and `mklink`
+  only as command words, and `net` only as a command followed by a subcommand (`net use`, `net user`, ...). PATCH: the
+  guard refuses less, never more.
+- **I58: a token_budget exception has a ceiling.** With `--budget-limit` the limit is that number, as before. Without one,
+  the exception covers the spend when it was recorded (now stored as `budget_spent`) plus one more `per_task`. An older
+  exception with no recorded spend covers twice `per_task`. Past the ceiling, USE-003 blocks the next transition again
+  and names the exception and how the ceiling was reached. Before, `manifest` treated any token_budget exception as a
+  waiver of every later token. **Tasks in progress:** a task whose spend is already past its exception's ceiling waits
+  at its next transition for the person to decide again (a `decide` file can now carry `budget_limit:` on a
+  token_budget exception).
+- **I58: USE-019, compact before a forward stage change.** Under Claude Code, a forward transition reads the main
+  session's latest call from the end of its transcript. When that context is over `context_warn`, the transition is
+  blocked until the person types `/compact`; then it is repeated. Going back, WAITING_FOR_USER, S_ESCALATE and
+  FAILURE_TRIAGE are never held, nor is a subagent, Cursor or a plain terminal. USE-013 stays as the after-the-fact
+  warning.
+- **B102: `task list` shows the budgeted number.** It printed the raw total (cache reads at full weight, 379M for T3)
+  against a cap compared with `weighted`. It now prints `tokens weighted 49,230,128/8,000,000 (6.2x)`.
+- **The COMMIT_PR scans read only this repository.** `practice` and `http_contract` walked the whole checkout,
+  including `.crewline-work/` (other tasks' worktrees and copies) and any checkout nested in it. The base comparison
+  has none of those, so their findings looked new: 102 of MOSIP-45836's 109 blocks. Both scans now prune build output,
+  `.crewline-work/` and any directory with its own `.git` while walking. On that task the check went from 109 blocks to 7,
+  and from about 70 s to 14 s (it no longer walks 656 MB of kept evidence).
+- **A person can accept a COMMIT_PR scan finding.** A row in the task's `approvals.yaml` (`approval add --rule <id>
+  --target <path or glob>`, or `rules:` in a `crewline decide` file) marks a matching `practice` or `http_contract`
+  finding APPROVED by that person, as the robustness and expected-diff gates already do. Another rule or path is not
+  covered. Example: PKG-001 on `local-dev-setup/**`, dummy values of a local stack that no image or chart packages.
+- **FIX-001 asks for a fix proof only when a review finding was fixed.** A finding accepted as a known limitation was not
+  fixed, so it needs no red-then-green proof. When a fixed finding has no possible pre-fix run (the file was untracked),
+  the person can approve FIX-001 on `evidence/fix-proof.json` with what verified the fix; the finding stays in the report
+  as APPROVED.
+- **Reviews end (REC-006, B100).** A new review result `PASS_WITH_LIMITATIONS` for `implementation_review` and
+  `fresh_context_review`. It is accepted only when the recorded findings are all fixed or accepted, every accepted one is
+  MINOR (MINOR, LOW, NIT, TRIVIAL, INFO), and each names a known limitation with a follow-up that a person accepted
+  (`limitation add --by <person>`; an agent name or a subagent is refused, MAN-010). A MAJOR finding cannot be accepted.
+  Before, the only way past accepted findings was to record PASS. The entry guards take PASS or PASS_WITH_LIMITATIONS.
+- **Loop detector (LOOP-001/002, I56).** The second return to a state (a move back, not a FAILURE_TRIAGE repair, which
+  has its own cap) warns with the stop rule. The third is refused until the person records
+  `decision add --key loop.<STATE>.<n> --by <person>`. `crewline status` shows the returns so far.
+- **Walk (TRN-008, B98).** `manifest --to <STATE> --apply --walk` moves along the default path one state at a time, each
+  move checked exactly as if typed, and stops at the first refusal. After a review fix,
+  IMPLEMENTATION -> IMPLEMENTATION_REVIEW is one command instead of three.
+- **One decision, one command (DEC-001..003, S53).** `crewline decide --file <decision.yaml>` records known limitations,
+  decisions, gate exceptions, deferrals and approvals for one decision. Without `--apply` it records them on a copy and
+  prints exactly what would be written; with `--apply` it records all of them or none. Only a person runs it (APR-003).
+- **Deferral to a later task (DEF-001).** `defer: {to, gates, reason}` in a decision file excepts those gates here with
+  `deferred_to`. The later task cannot reach COMMIT_PR until each of them PASSES there; excepting it again there is
+  refused, so the check moves and is never dropped. `crewline status` shows deferrals on both tasks. Never-waivable
+  gates cannot be deferred.
+- **Evidence keyed to inputs (EVD-019).** A run record stays valid when only inert files changed since the run (`*.md`,
+  `*.adoc`, `docs/**`, LICENSE, NOTICE, `.crewline-work/**`, plus `evidence.inert` in module.yaml). Records now keep
+  `dirty_paths` (what was uncommitted when they ran), so a reverted code file still counts as a change. A record from
+  before 0.12.0 has no `dirty_paths` and stays as strict as before.
+- **Pre-flight for system runs (EVD-020, B88/B90).** `crewline run --kind system` refuses to start when the gate would
+  refuse the record afterwards: an out file the gate cannot find (not `evidence/system-tests*.json`), or a `--cwd`
+  outside the system-test suites the task's repositories declare (SYS-002). The executed-case count also reads a
+  `testng-results.xml` the run wrote when `--report` was not given.
+- The operating prompt has a new section K, "Reviews end", and the skill and Cursor rule list LOOP-002, REC-006, DEF-001.
+- **A finished subagent's overrun no longer blocks the task forever (B82).** A subagent from an earlier session went
+  over `per_subagent`. USE-011 stayed BLOCK whatever the person decided, because spend already made cannot be undone.
+  The USE-014 hook also refused every `Agent`/`SendMessage` while any subagent was over its cap, so "start a fresh
+  subagent" (the documented fix) was refused too. Now a subagent is *finished* when it ran in an earlier session, or the
+  session went on for 30 minutes without it (`by_agent[<name>].finished` in `usage.json`). Its overrun is reported as
+  USE-011 WARN ("history only"). A subagent still running stays BLOCK. USE-014 checks `SendMessage` against its target
+  (`to`), so continuing the oversized subagent is still refused, and a fresh `Agent` is not refused because of it.
+- **The PreCompact hook output is valid for Claude Code (B83).** It answered with
+  `hookSpecificOutput.hookEventName: "PreCompact"`, which Claude Code rejects ("Hook JSON output validation failed"),
+  so every `/compact` reported a hook error and the resume brief never reached the model. Events that do not take
+  `hookSpecificOutput.additionalContext` now get the text as `systemMessage`.
+- **COMMIT_PR blocks only on what the task introduced (B91).** The `practice` and `http_contract` scans ran over the
+  whole repository at COMMIT_PR, and every BLOCK became a transition BLOCK with no approval route. A 2-file fix was held
+  by about 30 findings already on its base (actuator exposure, info logging of request bodies, test-config role keys).
+  Both scans now also run on the repository's `baseline_commit` (or the task `base`), read with `git archive` into a
+  temp cache, so the working tree is not touched. A finding the base already has is WARN ("already on base …: not
+  introduced by this task"), to raise as a follow-up. A new finding still blocks. ROLE-001 compares role keys and
+  keeps only the new ones. ROLE-002 already compares recorded runs and is unchanged. Without a known base, every BLOCK
+  still blocks.
+- **A task can be activated to commit its own work while finished siblings wait for a push (B94).** TSK-013 refused
+  `task activate` whenever another open task listed the same checkout and the checkout had any uncommitted change.
+  MOSIP-45834 and MOSIP-45841 were committed and only waiting for a push, so they stayed open, and the uncommitted
+  changes were MOSIP-45836's own: it could not activate, write its allow-list or commit. Now a dirty path blocks only
+  when the other task's plan covers it (`approved_paths` or a `scope_change` grant) and this task's does not; the
+  message names the paths. A task with no `approved_paths` still covers every path.
+- **Subagents can submit their packets (B97).** GRD-014 (`packet submit`) and GRD-015 (writing a specialist packet)
+  read `CREWLINE_SUBAGENT`, but nothing set it inside the hook process, so no subagent could ever submit or write its
+  packet and the review states could not be entered. The Claude hook now sets it from the `agent_id` Claude Code puts
+  in a subagent call's input, for that one hook process, and clears it otherwise. A shell command that sets
+  `CREWLINE_SUBAGENT` itself is refused for the main session (GRD-017), so the orchestrator cannot pose as a reviewer.
+- **The PreCompact hook writes plain text (B83 follow-up).** Claude Code reads a PreCompact hook's plain stdout as
+  instructions for the compaction summary and drops a JSON `systemMessage`, so the resume brief is now written as text.
+- **Guard false positives (B73, B74, B80).** GRD-016 fires only on an in-place `sed` (`-i`, `--in-place`) or a redirect
+  into a source or test file, not on `sed -n` reads or sed in a pipe. The manifest write guard no longer refuses a plain
+  `open()`/`json.load()` read; writes (`open(...,'w')`, `.write(`, `json.dump(`, redirects, `tee`, PowerShell writers)
+  are still refused. The after-command scope check (GRD-011/012) honours recorded `scope_change` grants and reports
+  each out-of-scope change once, not again after every command.
+- **Secrets allow-list forms (B93).** `<path> sha256:<fp> reason`, the form reviewed lists used, is honoured again and
+  allows the value in that file only. `sha256:<fp>  # reason` and `<path>  # reason` work as before. A line that
+  fits no form is reported (SEC-009 WARN) instead of being dropped silently.
+- **System-test counts (B89).** The executed-case count reads a TestNG `testng-results.xml` root
+  (total/passed/failed/skipped), the MOSIP `TestRig: total=… passed=… failed=… skipped=…` line, and JUnit folders summed
+  over every file (no longer the largest single class, from the first 20 files). The counts are kept in the run
+  record as `cases` (EVD-017). On Windows, a wrapped `bash` that resolves to WSL is named before the run (EVD-018, B87).
+- **Small fixes.** `--id <task>` run outside the task's repository says where it looked and how to pass `--manifest`
+  (B95). Re-recording a rule approval for the same rule and target (for example to add `--ac`) replaces the row and
+  keeps what it replaced, instead of adding a duplicate (B96).
+- **Excepted gates in `gates refresh` (B68).** A gate that is not PASS but has an open exception a person recorded
+  is still re-run and recorded as it ran, and is reported as EXCEPTED with its follow-up (GAT-005 INFO) instead of
+  GAT-002 BLOCK. On MOSIP-45836, 8 blocking became 0. Transitions are unchanged: they already read the exceptions.
+- **Packet text is not a manifest write (B99).** The body of a heredoc fed to `cat` or `tee` is data: a packet that
+  mentions `task-manifest.json` is no longer refused (GRD-004). A heredoc into the manifest itself, or fed to python, node
+  or a shell, is still refused.
+
 ## 0.11.0
 MINOR: `crewline skill-surface` checks the instruction files Crewline ships (#177). Tasks in progress are unchanged. The check runs in Crewline's own CI, beside the adapter sync.
 - **Harness load (HRN-001..004).** The Claude skill and the Cursor rule. A duplicate frontmatter key, a tab, a missing `name`, or a Cursor rule with neither `alwaysApply` nor `globs` is not loaded. A description over 1024 characters fails (Agent Skills listing cap). A body over the 5000-token delivery estimate is degraded. A clean file reports `loads`.

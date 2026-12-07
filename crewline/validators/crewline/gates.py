@@ -5,6 +5,8 @@ Replaces per-task scripts (PP-PYSDK's repair4_gates.py set gates to PASS by hand
   GAT-002  a gate is not PASS after the refresh                                                            BLOCK
   GAT-003  not refreshed: a review, human or environment-bound gate; says who or what produces it           INFO
   GAT-004  the task has no repository path or base to run against                                           BLOCK
+  GAT-005  a gate is not PASS, but a person recorded an open exception for it (B68): shown as EXCEPTED        INFO
+  GAT-006  a recorded PASS is kept: the checkout holds work that is not this task's (B143)                   WARN
 
 Evidence gates (build, unit_tests, component_tests, dependency_security, system_tests) re-check their `crewline run` records,
 so a record made before the repair is stale. `--rerun` executes the recorded command again first; never for system tests,
@@ -24,7 +26,7 @@ from . import (branch, branch_env, change_scope, ci_coverage, coding_standards, 
                onboarding, requirement_clarity, requirement_fit, robustness, secrets_scan, test_integrity, traceability)
 from .freshness import BOUND, branch_head, checkout_heads, digest, tree_name
 from .gitio import changed_files, head, rename_sources
-from .result import BLOCK, INFO, Result
+from .result import BLOCK, INFO, WARN, Result
 
 def _token_budget(manifest_path: str) -> Result:
     from . import usage
@@ -166,16 +168,25 @@ def _full_regression(r: Repo) -> Result:
 
 
 def _open_exception(doc: dict, gate: str) -> bool:
-    return any(e.get("gate") == gate and not e.get("removed_at") and not e.get("test_ids")
+    return any(e.get("gate") == gate and not e.get("removed_at") and not e.get("test_ids") and not manifest.foreign(e)
                and e.get("approver") and e.get("reason") and e.get("timestamp")
                for e in doc.get("exceptions") or [])
+
+
+def _exception_follow_up(doc: dict, gate: str) -> str:
+    keys = [str(e.get("follow_up")) for e in doc.get("exceptions") or []
+            if e.get("gate") == gate and not e.get("removed_at") and e.get("follow_up") and not manifest.foreign(e)]
+    return ", ".join(dict.fromkeys(keys))
 
 
 def _branch_scope(r: Repo) -> Result:
     remote, target = r.entry.get("upstream_remote") or "upstream", r.entry.get("base_branch")
     if not target:
-        return Result.not_run("branch-scope", "scope.repositories[].base_branch is not recorded")
-    return branch.run(r.path, f"{remote}/{target}", r.base, branch.manifest_keys(r.manifest), r.entry.get("allow_commits") or [])
+        return Result.not_run("branch-scope", "scope.repositories[].base_branch is not recorded; record it once with "
+                              f"`crewline branch --manifest <task-manifest.json> --repo {r.path} --upstream "
+                              f"{remote}/<base branch>` (the branch the PR targets)")
+    return branch.run(r.path, f"{remote}/{target}", r.base, branch.manifest_keys(r.manifest),
+                      list(r.entry.get("allow_commits") or []) + branch.approved_commits(r.manifest))
 
 
 REPO_RUNNERS = {
@@ -222,16 +233,55 @@ def _records(gate: str, r: Repo, rerun: bool) -> Result:
     if not found:
         return Result.not_run(gate, f"no {folder.name}/{RECORDS[gate]}: record it with crewline run --repo {r.path} --out "
                                     f"<task>/evidence/{RECORDS[gate].replace('*', '')} -- <command>")
+    found, superseded = _newest_per_repo(found) if gate in RERUN else (found, [])
     res = Result(gate, inputs={"records": [str(p) for p in found]})
+    for old, new in superseded:
+        res.add("EVD-022", INFO, f"{old.name} superseded by the newer {new.name}", path=str(old))
     for p in found:
         one = _rerun(p, r) if rerun and gate in RERUN else None
         if one is None or one.status == "PASS":
             one = evidence.run(str(p), r.path)
         res.findings += one.findings
+        if gate in ("unit_tests", "component_tests"):
+            try:
+                cmd = str((json.loads(p.read_text(encoding="utf-8")) or {}).get("command") or "")
+            except (OSError, ValueError, AttributeError):
+                cmd = ""
+            ignored = evidence.ignores_tests(cmd)
+            if ignored:
+                res.add("EVD-021", BLOCK, f"{p.name} ran with `{ignored}`: failing tests exit 0, so it proves nothing",
+                        path=str(p), remediation="re-record the run without it")
         if one.status == "NOT_RUN":
             res.status = "NOT_RUN"
             res.summary = one.summary
     return res.finish()
+
+
+def _newest_per_repo(paths: list[Path]) -> tuple[list[Path], list[tuple[Path, Path]]]:
+    """B119: the newest record per repository decides a re-runnable gate (build, unit, component, dependency scan).
+
+    On MOSIP-45835 a clean `unit-final.json` (exit 0, current sources) could not pass unit_tests because the failed
+    `unit.json` and a stale `step6-unit-clean.json` from before later edits were still in the evidence folder. Those are
+    earlier attempts, not separate results; they are listed as superseded (EVD-022)."""
+    from datetime import datetime, timezone
+    rows = []
+    for p in paths:
+        try:
+            rec = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            rec = {}
+        rec = rec if isinstance(rec, dict) else {}
+        repo = str(Path(rec.get("repo") or "").resolve()).lower() if rec.get("repo") else ""
+        when = str(rec.get("started_at") or "") or datetime.fromtimestamp(
+            p.stat().st_mtime, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        rows.append((repo, when, p))
+    newest: dict[str, tuple[str, Path]] = {}
+    for repo, when, p in rows:
+        if repo not in newest or when > newest[repo][0]:
+            newest[repo] = (when, p)
+    keep = {p for _, p in newest.values()}
+    superseded = [(p, newest[repo][1]) for repo, _, p in rows if p not in keep]
+    return [p for p in paths if p in keep], superseded
 
 
 def _rerun(record: Path, r: Repo) -> Result:
@@ -290,10 +340,19 @@ def refresh(manifest_path: str, state: str | None = None, every: bool = False, r
         repos = [Repo(manifest_path, doc, {})]
     runnable = [r for r in repos if r.path and r.base and Path(r.path).is_dir()]
     if len(runnable) < len(repos) and any(n in REPO_RUNNERS or n in RECORDS or n == "deterministic_validation" for n in names):
+        missing = [r for r in repos if not (r.path and r.base and Path(r.path).is_dir())]
+        why = "; ".join(f"{getattr(r, 'name', '') or r.path or '?'}: "
+                        + ("no base commit" if r.path and Path(r.path).is_dir() else f"no checkout at {r.path or '(no path)'}")
+                        for r in missing)
+        # I62: name the command; MOSIP-45835 had a path but no base, and nothing said how to record one
         res.add("GAT-004", BLOCK, "scope.repositories[] needs path and baseline_commit (or base_ref) of an existing checkout; "
-                                  "repository gates are recorded NOT_RUN")
+                                  f"repository gates are recorded NOT_RUN ({why})",
+                remediation=f"crewline paths base --id {doc.get('task_id') or '<id>'} --commit <the commit the task "
+                            "branched from>")
 
     recorded = {g.get("gate"): g for g in doc.get("gates", [])}
+    keys = (lambda d: [k for k in [(d.get("tracker") or {}).get("key")]
+                       + list((d.get("requirements") or {}).get("story_keys") or []) if k])(doc)
     fresh: dict[str, tuple[str, str, list[str], str]] = {}
     ran: dict[str, Result] = {}
     out_dir = Path(manifest_path).parent / "evidence" / "gates"
@@ -326,6 +385,15 @@ def refresh(manifest_path: str, state: str | None = None, every: bool = False, r
         groups = [(f"{name}:{r.name}", [(r, one)]) for r, one in per_repo] if split else [(name, per_repo)]
         for gate, items in groups:
             one = _worst([o for _, o in items])
+            kept = recorded.get(gate) or {}
+            if one.status != "PASS" and kept.get("status") == "PASS" and name not in REPO_LESS:
+                other = next((w for w in (_not_this_task(r, ctx, cur, keys, kept.get("checked_at_commit") or "")
+                                          for r, _ in items if r) if w), "")
+                if other:
+                    res.add("GAT-006", WARN, f"{gate}: kept the PASS recorded at {(kept.get('checked_at_commit') or '?')[:10]}; "
+                                             f"this refresh read {other}, so its {one.status} is not this task's result",
+                            remediation="refresh from the task's own worktree or with the checkout at the task's commit")
+                    continue
             out_dir.mkdir(parents=True, exist_ok=True)
             out = out_dir / f"{gate.replace(':', '-')}.json"
             out.write_text(one.to_json() + "\n", encoding="utf-8")
@@ -333,14 +401,75 @@ def refresh(manifest_path: str, state: str | None = None, every: bool = False, r
             why = f"{one.summary}" + (f" ({', '.join(blocks)})" if blocks else "") + " [crewline gates refresh]"
             commit = _head(items[0][0]) if items[0][0] else _head(runnable[0] if runnable else None)
             fresh[gate] = (one.status, why, [out.relative_to(Path(manifest_path).parent).as_posix()], commit)
-            if one.status != "PASS":
-                res.add("GAT-002", BLOCK, f"{gate}: {one.status}: {why}", remediation="fix it, or a human records an exception")
+            if one.status != "PASS" and _open_exception(doc, name):
+                follow = _exception_follow_up(doc, name)
+                res.add("GAT-005", INFO, f"{gate}: EXCEPTED ({one.status}: {why})" + (f"; follow-up {follow}" if follow else ""))
+            elif one.status != "PASS":
+                res.add("GAT-002", BLOCK, f"{gate}: {one.status}: {why}" + _first_blocks(items),
+                        remediation=_block_fix(items, out.relative_to(Path(manifest_path).parent).as_posix()))
             else:
                 res.add("GAT-001", INFO, f"{gate}: PASS")
     _record(manifest_path, fresh)
     if not names:
         res.add("GAT-003", INFO, f"no gate belongs to {state} on this template; --all refreshes every gate a command decides")
     return res.finish()
+
+
+def _git_out(path: str, *args: str) -> tuple[int, str]:
+    import subprocess
+    p = subprocess.run(["git", "-C", path, *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return p.returncode, p.stdout.strip()
+
+
+def _not_this_task(r: Repo, ctx: manifest.Ctx, cur: str, keys: list[str], at: str) -> str:
+    """B143: `gates refresh --all` on T3 (PR_CLOSEOUT, committed) and MOSIP-45850 (COMMIT_PR) read the shared checkout
+    holding T2's work and overwrote their PASS records with 587 change_scope BLOCKs. Says what in the checkout is not
+    this task's: uncommitted files once the task is past COMMIT_PR, or commits after the recorded PASS that carry
+    none of the task's keys. Empty when the checkout is the task's, so a real regression is still recorded."""
+    if not (r.path and Path(r.path).is_dir()):
+        return ""
+    if ctx.idx(cur) > ctx.idx("COMMIT_PR") >= 0:
+        _, dirty = _git_out(r.path, "status", "--porcelain", "--untracked-files=no")
+        if dirty:
+            return f"{len(dirty.splitlines())} uncommitted file(s) in {r.path} after the task was committed"
+    if at:
+        code, _ = _git_out(r.path, "merge-base", "--is-ancestor", at, "HEAD")
+        if code != 0:
+            return f"a checkout whose HEAD is not on the recorded commit {at[:10]}"
+        _, log = _git_out(r.path, "log", "--format=%h %s", f"{at}..HEAD")
+        pats = [branch.key_pattern(k) for k in keys]
+        foreign = [line for line in log.splitlines() if line and not any(p.search(line) for p in pats)]
+        if foreign and pats:
+            return f"{len(foreign)} commit(s) after it from other work ({foreign[0][:60]})"
+    return ""
+
+
+def _open_blocks(items) -> list:
+    return [f for _, o in items for f in o.findings if f.severity == BLOCK and not f.approved_by]
+
+
+def _first_blocks(items, limit: int = 3) -> str:
+    """B135: name what blocks. MOSIP-45835 re-ran the 80 s `gates refresh --all` twice to learn that `test_integrity`
+    meant TIN-009 on two accepted tests and TIN-003 on one assertion."""
+    rows = _open_blocks(items)
+    if not rows:
+        return ""
+    shown = []
+    for f in rows[:limit]:
+        where = f" {f.path}" if f.path and f.path not in str(f.message) else ""
+        shown.append(f"{f.rule_id}{where}: {' '.join(str(f.message).split())[:160]}")
+    more = f"; +{len(rows) - limit} more" if len(rows) > limit else ""
+    return "\n           - " + "\n           - ".join(shown) + more
+
+
+def _block_fix(items, record: str) -> str:
+    fixes = []
+    for f in _open_blocks(items):
+        fix = (getattr(f, "remediation", None) or "").strip()
+        if fix and fix not in fixes:
+            fixes.append(fix)
+    head = "; ".join(fixes[:2]) if fixes else "fix it"
+    return f"{head}; or a human records an exception (full findings: {record})"
 
 
 def _safe(runner, r: Repo, name: str) -> Result:

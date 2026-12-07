@@ -90,6 +90,33 @@ def generated_patterns(repo: str | Path) -> list[str]:
     return patterns
 
 
+def dirty_paths(repo: str | Path) -> list[str]:
+    """Paths of the uncommitted state (tracked diff vs HEAD + untracked), generated files left out: what a run tested
+    beyond its commit, so a later check can tell whether only inert files changed (EVD-019)."""
+    root = top(repo)
+    skip = generated_patterns(repo)
+    names = set(git(root, "diff", "--name-only", "HEAD").splitlines())
+    names |= set(git(root, "ls-files", "--others", "--exclude-standard").splitlines())
+    return sorted(n for n in names if n and not path_ignored(n, skip))
+
+
+PATHSPEC_CHARS = 6000
+
+
+def _path_chunks(names: list[str], limit: int = PATHSPEC_CHARS) -> list[list[str]]:
+    """B114: split a pathspec list so no git command line passes the Windows limit (32767 chars; WinError 206 with
+    ~570 dirty paths on MOSIP-45835). The order is kept, so the concatenated diff is the one a single call gives."""
+    chunks: list[list[str]] = []
+    size = limit + 1
+    for n in names:
+        if size + len(n) + 3 > limit:
+            chunks.append([])
+            size = 0
+        chunks[-1].append(n)
+        size += len(n) + 3
+    return chunks
+
+
 def worktree_digest(repo: str | Path) -> str:
     """Hash of the uncommitted state (tracked diff vs HEAD + untracked file contents). Identifies what was tested.
 
@@ -99,7 +126,7 @@ def worktree_digest(repo: str | Path) -> str:
     root = top(repo)
     skip = generated_patterns(repo)
     names = [n for n in git(root, "diff", "--name-only", "HEAD").splitlines() if n and not path_ignored(n, skip)]
-    blob = git(root, "diff", "--binary", "HEAD", "--", *names) if names else ""
+    blob = "".join(git(root, "diff", "--binary", "HEAD", "--", *chunk) for chunk in _path_chunks(names))
     h = hashlib.sha256(blob.encode("utf-8", "replace"))
     for path in sorted(git(root, "ls-files", "--others", "--exclude-standard").splitlines()):
         if path_ignored(path, skip):

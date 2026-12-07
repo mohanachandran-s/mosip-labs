@@ -31,6 +31,8 @@ DSL scenarios are keyed `Scenario_<n>`: both runs need the same `scenariosToExec
 """
 from __future__ import annotations
 
+import json
+import os
 import re
 import shutil
 from pathlib import Path
@@ -108,8 +110,41 @@ def snapshot(res: Result, out: str | Path) -> tuple[Path, Path]:
     return dirs["base"], dirs["branch"]
 
 
+def from_record(path: str) -> str:
+    """B132: `--baseline evidence/system-tests-base.json` names the crewline run record, not a report. Read the report
+    from the copy that run kept (`reports` in the record), else the folder it was run against (`report`)."""
+    p = Path(path)
+    if p.suffix.lower() != ".json" or not p.is_file():
+        return path
+    try:
+        rec = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return path
+    if not isinstance(rec, dict) or "argv" not in rec:           # a cucumber.json is a list: a report, keep it
+        return path
+    kept = [r for r in rec.get("reports") or [] if isinstance(r, str)]
+    if kept:
+        try:
+            root = Path(os.path.commonpath(kept))
+        except ValueError:
+            root = None
+        if root is not None:
+            root = root if root.is_dir() else root.parent
+            html = sorted((Path(r) for r in kept if re.search(r"full-report.*\.html$", Path(r).name, re.I)),
+                          key=lambda f: f.name)              # newest by the run date in the name
+            if html:
+                return str(html[-1].parent)
+            try:
+                find_full_report(root)
+                return str(root)
+            except (OSError, ValueError):
+                pass
+    return str(rec.get("report") or path)
+
+
 def run(baseline: str, candidate: str, allow_fail: list[str] | dict[str, str] | None = None) -> Result:
     """`allow_fail`: ids whose break is covered (a list: by a quality-gate exception; a dict: id -> who approved)."""
+    baseline, candidate = from_record(baseline), from_record(candidate)
     res = Result("full-regression", inputs={"baseline": str(Path(baseline).resolve()), "candidate": str(Path(candidate).resolve())})
     allow = ({k.lower(): v for k, v in allow_fail.items()} if isinstance(allow_fail, dict)
              else {a.lower(): "quality-gate exception" for a in (allow_fail or [])})

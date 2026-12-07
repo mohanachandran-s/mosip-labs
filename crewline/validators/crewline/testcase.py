@@ -10,6 +10,8 @@ This validator adds (rules configured per module in <module repo>/.crewline/qa/p
   NAME-004  uniqueIdentifier is unique module-wide, case-insensitive (CoverageCli's rule, for branches without it)
   DEP-001   every $ID:<key>$ token resolves to a `_sid` case whose suite entry captures that field
   DEP-002   every additionalDependencies entry names an existing uniqueIdentifier
+  DEP-003   every id in config/testCaseInterDependency.json names an existing uniqueIdentifier: BLOCK when this change
+            removed or renamed it (or edited the file), WARN for a stale entry that was already there (B118)
 
 --scope changed (default when --base is given) evaluates only cases added or modified since the
 base ref, so pre-existing debt is reported by --scope all but does not block new work.
@@ -69,6 +71,45 @@ def sid_keys(module: Module) -> dict[str, str]:
 def changed_case_keys(module: Module, base: str) -> set[tuple[str, str]]:
     before = {(c.yml, c.name): c.fields for c in module.base_cases(base)}
     return {(c.yml, c.name) for c in module.cases() if before.get((c.yml, c.name)) != c.fields}
+
+
+INTERDEPENDENCY = "config/testCaseInterDependency.json"
+
+
+def _interdependency(module: Module, base: str | None, uids: set[str], changed_files: set[str] | None,
+                     res: Result) -> None:
+    """DEP-003 (B118): MOSIP-45835 renamed TC_PMS_addContact_02 and left its key in testCaseInterDependency.json, so the
+    audit case lost its run-after-CreateOIDCClient ordering and nothing said so. The match is exact: the stale key
+    differed only in case from another case's id (TC_PMS_AddContact_02), which is not the case it named."""
+    import json
+    rel = module.profile.get("interdependency_file", INTERDEPENDENCY)
+    path = module.resources / rel
+    if not path.is_file():
+        return
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        res.add("DEP-003", WARN, f"{rel} does not parse: {e}", path=rel)
+        return
+    if not isinstance(data, dict):
+        return
+    refs: list[str] = []
+    for key, deps in data.items():
+        refs.append(str(key))
+        refs += [str(d) for d in (deps if isinstance(deps, list) else [deps]) if d]
+    lowered = {u.lower(): u for u in uids}
+    unknown = sorted({r.strip() for r in refs if r.strip() and r.strip() not in uids})
+    if not unknown:
+        return
+    before = {c.uid for c in module.base_cases(base) if c.uid} if base else set()
+    file_changed = changed_files is not None and any(str(f).replace("\\", "/").endswith(rel) for f in changed_files)
+    for ref in unknown:
+        mine = base is None or file_changed or ref in before
+        near = lowered.get(ref.lower())
+        res.add("DEP-003", BLOCK if mine else WARN,
+                f"{rel} names '{ref}', which no case has" + (f" (only '{near}' differs by case)" if near else "")
+                + ("" if mine else " (already stale on the base)"),
+                path=rel, remediation="rename it to the case's current uniqueIdentifier, or remove the entry")
 
 
 def run(module: Module, scope: str = "all", base: str | None = None) -> Result:
@@ -135,6 +176,7 @@ def run(module: Module, scope: str = "all", base: str | None = None) -> Result:
                     res.add("DEP-002", sev["DEP-002"],
                             f"additionalDependencies '{d.strip()}' is not a known uniqueIdentifier{hint}", **at)
 
+    _interdependency(module, base if scope == "changed" else None, {c.uid for c in cases if c.uid}, changed_files, res)
     res.inputs["cases_evaluated"] = len(cases) if in_scope is None else len(in_scope)
     res.inputs["sid_keys"] = len(keys)
     if in_scope is not None and not in_scope:

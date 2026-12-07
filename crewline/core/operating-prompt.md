@@ -6,7 +6,7 @@ Order of authority: the person's instruction in this chat, then this prompt, the
 
 ## A. A person records every approval
 
-Rules: APR-003, APR-002, MAN-010. Do not run `crewline approval add` or `approval add --rule`. `CREWLINE_SUBAGENT=1` cannot record an approval. A quoted answer, a saved file, or `--human-evidence` does not authorize it. Give the person the exact command for their terminal. `--targets` lists only finding ids that are already open. Wait for PASS, then read status again.
+Rules: APR-003, APR-002, MAN-010. A decision in the person's name (`decide --apply`, `approval add`, `approval add --rule`, `tracker link`, `limitation add`, `regression-decision`) is recorded only when the person approves that exact command. Ask the question in chat first. When they say yes, run the command yourself in the main session: the hook shows them a permission prompt, and their Allow is the approval. If they Deny, change what they asked and ask again. If the hook refuses because prompts are off, give them the exact command to type with `!`. `CREWLINE_SUBAGENT=1` and subagents cannot record an approval. A quoted answer, a saved file, or `--human-evidence` does not authorize it. `--targets` lists only finding ids that are already open. Wait for PASS, then read status again.
 
 ## B. Hard stops
 
@@ -32,7 +32,9 @@ Rules: ASB-001, ASB-002. A task with `scope.as_built_commit` enters IMPLEMENTATI
 
 ## G. Spend before you call
 
-Rules: USE-014, USE-015. Do not start a subagent or a long run when the remaining token budget cannot cover that call's reserve, or the remaining wall clock cannot cover `reserve_min`. When the budget is already exceeded, the task waits: an attributed `token_budget` exception, a split, or a stop.
+Rules: USE-014, USE-015, USE-019. Do not start a subagent or a long run when the remaining token budget cannot cover that call's reserve, or the remaining wall clock cannot cover `reserve_min`. When the budget is already exceeded, the task waits: an attributed `token_budget` exception, a split, or a stop. An exception without `--budget-limit` covers the spend when it was recorded plus one more per-task budget; past that, ask the person again. When a forward transition returns USE-019, stop and ask the person to type `/compact`, then repeat the transition.
+
+A run that can outlast a few minutes (a full unit or system suite, a regression) starts from the main session as a background command: a subagent does not get the completion notification, so it either polls or gives up on the run (B139). Give a subagent bounded commands only, and pass it the run record when the run ends.
 
 ## H. One audit row per decision
 
@@ -45,5 +47,9 @@ Read `crewline status` before offering a choice. Offer only a legal move. Do not
 ## J. Rails prove themselves
 
 A change to the guard, the audit, the freeze, or the budget is done when `crewline rails` shows the refusal: a subagent approval returns APR-003, a force-push is denied, a secret in an audit line is redacted, a missing escalation approval appears in the gap list, an empty test freeze blocks a new test, and a budget that cannot cover the next call blocks before the call.
+
+## K. Reviews end
+
+Rules: LOOP-002, REC-006, DEF-001. A state gets one full review. Fix a MAJOR finding. A MINOR finding found after that goes to the person as a proposed known limitation with a follow-up. When the person accepts it with `limitation add --by <person>`, record the review `PASS_WITH_LIMITATIONS`, never PASS. Re-review a fix against the finding and its diff only. The third return to a state stops (LOOP-002) until the person records a decision for another round. Give the person one decision file for `crewline decide`: they preview it, then run it with `--apply`. A gate deferred to a later task must pass in that task (DEF-001); do not except it there again. After a fix, return with `crewline manifest <task> --to <STATE> --apply --walk`: every state on the way is still checked.
 
 End a turn with the state, the command you ran, its PASS or FAIL, the gaps still open, and the exact command the person must run if you are waiting.

@@ -5,6 +5,8 @@
   REC-006  an exception on a gate that is never waivable (secrets, requirement_clarity, requirement_fit) BLOCK
   MAN-010  an agent named as approver                                                                 BLOCK
   MAN-011  a reviewer who is an author of the change                                                  BLOCK
+  TRI-001  `triage` outside FAILURE_TRIAGE                                                             BLOCK
+  TRI-002  `triage` without a hypothesis, or without evidence that exists                              BLOCK
 
 Every write validates the whole manifest against the schema first; a refused write leaves the file as it was.
 A record says what a person decided or a reviewer returned. These commands do not decide: run them with what was said.
@@ -67,6 +69,29 @@ def stamp_gate(path: str, gate: str, status: str, why: str) -> Result:
     return _save(path, doc, res, f"{gate} = {status} rationale={why}")
 
 
+def record_base_branch(path: str, repo: str, upstream: str) -> Result:
+    """B137: `crewline branch --upstream <remote>/<branch>` names the base branch the person chose; keep it on the
+    repository entry so `gates refresh` can run branch_scope. Nothing else wrote scope.repositories[].base_branch."""
+    res = Result("base-branch", inputs={"manifest": path, "upstream": upstream})
+    remote, _, name = upstream.partition("/")
+    if not name:
+        return res.finish()
+    doc = _load(path)
+    rows = [r for r in (doc.get("scope") or {}).get("repositories") or [] if isinstance(r, dict)]
+    want = str(repo or "").replace("\\", "/").rstrip("/")
+    row = next((r for r in rows if want and str(r.get("path") or "").replace("\\", "/").rstrip("/") == want), None)
+    row = row or next((r for r in rows if r.get("path")), None)
+    if row is None or (row.get("base_branch") == name and (row.get("upstream_remote") or "upstream") == remote):
+        return res.finish()
+    if row.get("base_branch") and row.get("base_branch") != name:
+        res.add("REC-007", WARN, f"base_branch stays {row['base_branch']!r}: --upstream names {name!r}; a different "
+                "base is a new decision, not a side effect of a check")
+        return res.finish()
+    row["base_branch"] = name
+    row["upstream_remote"] = remote
+    return _save(path, doc, res, f"scope.repositories[{row.get('name') or row.get('path')}].base_branch = {remote}/{name}")
+
+
 def _load(path: str) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
@@ -91,16 +116,29 @@ def review_record(path: str, review: str, result: str, reviewer: str | None = No
         return res.finish()
     if review in ("design_readiness", "plan_readiness", "testcase_readiness") and os.environ.get("CREWLINE_SUBAGENT") != "1":
         res.add("REC-003", BLOCK, f"{review} is recorded only from the reviewer subagent",
-                remediation="the reviewer runs this command with CREWLINE_SUBAGENT=1")
-        return res.finish()
-    if result != "NOT_APPLICABLE" and not reviewer:
-        res.add("REC-001", BLOCK, "pass --reviewer <context id of the reviewer>")
+                remediation="the reviewer subagent runs this command itself; the hook marks a subagent's crewline "
+                            "commands (Claude Code). The main session cannot record it")
         return res.finish()
     if review in ("implementation_review", "fresh_context_review") and os.environ.get("CREWLINE_SUBAGENT") == "1":
         expected = os.environ.get("CREWLINE_REVIEWER") or ""
-        if not expected or reviewer != expected:
+        if not expected:
             res.add("REC-005", BLOCK, "the reviewer id comes from the subagent context (CREWLINE_REVIEWER), not a typed argument",
-                    remediation="the specialist process sets CREWLINE_REVIEWER to its own context id")
+                    remediation="run it from the reviewer subagent's own Bash/PowerShell call; the hook sets "
+                                "CREWLINE_REVIEWER to that subagent's id")
+            return res.finish()
+        if reviewer and reviewer != expected:                  # B121: a subagent cannot know its id; record the real one
+            res.add("REC-005", INFO, f"--reviewer {reviewer!r} ignored: recorded as this subagent's id {expected!r}")
+        reviewer = expected
+    if result != "NOT_APPLICABLE" and not reviewer:
+        res.add("REC-001", BLOCK, "pass --reviewer <context id of the reviewer>")
+        return res.finish()
+    if result == "PASS_WITH_LIMITATIONS":
+        problem = _accepted_findings_problem(doc, review)
+        if problem:
+            res.add("REC-006", BLOCK, problem, remediation=(
+                "record the findings (--findings, status fixed or accepted, with severity), and for each accepted one a "
+                "known limitation a person accepted: crewline limitation add --lim <KL-id> --text <t> --follow-up <key> "
+                "--by <person>; put its id in the finding as \"limitation\". A MAJOR finding is fixed, not accepted"))
             return res.finish()
     if result == "PASS_CONDITIONAL":
         if not (condition or "").strip() or not (evidence or "").strip() or not Path(evidence).is_file():
@@ -134,6 +172,39 @@ def review_record(path: str, review: str, result: str, reviewer: str | None = No
         _stamp(doc, review, {"PASS": "PASS", "FINDINGS": "FAIL", "WAIVED": "NOT_APPLICABLE",
                              "NOT_APPLICABLE": "NOT_APPLICABLE"}[result], f"review record {result}")
     return _save(path, doc, res, f"{review} = {result}" + (f" by {reviewer}" if reviewer else ""))
+
+
+MINOR_SEVERITIES = {"MINOR", "LOW", "NIT", "TRIVIAL", "INFO"}
+
+
+def _accepted_findings_problem(doc: dict, review: str) -> str:
+    """PASS_WITH_LIMITATIONS (B100): the review found only MINOR problems, each one either fixed or accepted by a person
+    as a known limitation with a follow-up. Anything else is FINDINGS. Stricter than recording PASS with a note."""
+    rows = ((doc.get("reviews") or {}).get("findings") or {}).get(review)
+    if not rows:
+        return f"{review} has no recorded findings: PASS_WITH_LIMITATIONS lists what was accepted (otherwise PASS)"
+    lims = {k.get("id"): k for k in doc.get("known_limitations") or [] if isinstance(k, dict)}
+    accepted = 0
+    for row in rows:
+        fid, status = row.get("id"), row.get("status")
+        if status == "open":
+            return f"{fid} is still open"
+        if status != "accepted":
+            continue
+        accepted += 1
+        sev = str(row.get("severity") or "").upper()
+        if sev not in MINOR_SEVERITIES:
+            return f"{fid} is {sev or 'of unknown severity'}: only MINOR findings can be accepted"
+        lim = lims.get(row.get("limitation"))
+        if not lim:
+            return f"{fid} names no recorded known limitation (\"limitation\": \"<KL-id>\")"
+        if not (lim.get("follow_up") or lim.get("no_follow_up")):
+            return f"{fid}: limitation {lim['id']} has no follow-up"
+        if not lim.get("accepted_by") or _is_agent(lim["accepted_by"]):
+            return f"{fid}: limitation {lim['id']} was not accepted by a person (limitation add --by <person>)"
+    if not accepted:
+        return f"{review}: no finding is accepted; with every finding fixed the result is PASS"
+    return ""
 
 
 def review_findings(path: str, review: str, findings_file: str) -> Result:
@@ -186,7 +257,7 @@ APPROVAL_ACTIONS = frozenset({
     "design", "scope_change", "commit_pr", "push_and_pr", "deploy", "base_branch", "escalation_decision",
     "create_tracker_item", "create_tracker_subtasks", "tracker_comment", "tracker_waiver", "subtasks_waiver",
     "onboarding_review", "migration_review", "tool_permission", "regression_fix", "gate_exception",
-    "standing", "worktree_exception", "test_change", "coverage_decision",
+    "standing", "worktree_exception", "test_change", "coverage_decision", "foreign_commit",
 })
 
 
@@ -361,6 +432,11 @@ def approval_add(path: str, action: str, approver: str, reason: str, scope: str,
             res.add("REC-001", BLOCK, "--budget-limit belongs to an exception on gate token_budget")
             return res.finish()
         rec["budget_limit"] = int(budget_limit)
+    if exception and gate == "token_budget":
+        from .usage import recorded_spend
+        spent = recorded_spend(path)
+        if spent:
+            rec["budget_spent"] = spent          # without --budget-limit the exception covers this plus one per_task
     if named:
         rec["targets"] = named
     if gates:
@@ -370,6 +446,38 @@ def approval_add(path: str, action: str, approver: str, reason: str, scope: str,
     return _save(path, doc, res,
                  f"{'exception' if exception else 'approval'} {action} by {approver} "
                  f"file={path} reason={reason} timestamp={rec['timestamp']}")
+
+
+def defer_gates(path: str, gates: list[str], to_task: str, by: str, reason: str) -> Result:
+    """Defer gates to a later task that will run them (I55): one exception per gate, `deferred_to` that task. The later
+    task cannot reach COMMIT_PR until each of these gates PASSES there, not excepted again (DEF-001), so the check is
+    moved, never dropped."""
+    res = Result("defer", inputs={"manifest": path, "gates": gates, "to": to_task})
+    if _is_agent(by) or os.environ.get("CREWLINE_SUBAGENT") == "1":
+        res.add("MAN-010", BLOCK, f"{by!r}: a person defers a gate, from their own terminal")
+        return res.finish()
+    gates = [g for g in dict.fromkeys(gates) if g]
+    if not gates or not to_task or not reason:
+        res.add("REC-001", BLOCK, "defer needs gates, the task that verifies them, and the reason")
+        return res.finish()
+    from .manifest import NEVER_WAIVABLE
+    never = [g for g in gates if g in NEVER_WAIVABLE]
+    if never:
+        res.add("REC-006", BLOCK, f"{', '.join(never)} can never be deferred: run it in this task")
+        return res.finish()
+    doc = _load(path)
+    if to_task == doc.get("task_id"):
+        res.add("REC-001", BLOCK, "a gate is deferred to another task, not to this one")
+        return res.finish()
+    now = _now()
+    exc = doc.setdefault("exceptions", [])
+    for g in gates:
+        if any(e.get("gate") == g and e.get("deferred_to") == to_task and not e.get("removed_at") for e in exc):
+            continue
+        exc.append({"action": "gate_exception", "approver": by, "approver_type": "human", "reason": reason,
+                    "scope": f"{g} of {doc.get('task_id')}, verified by {to_task}", "timestamp": now, "gate": g,
+                    "follow_up": to_task, "deferred_to": to_task})
+    return _save(path, doc, res, f"deferred {', '.join(gates)} to {to_task} by {by}")
 
 
 def approval_remove(path: str, gate: str, approver: str, reason: str) -> Result:
@@ -407,16 +515,26 @@ def tracker_preview(path: str) -> Result:
     return res.finish()
 
 
-def tracker_link(path: str, key: str, url: str, confirmed_by: str) -> Result:
+def tracker_link(path: str, key: str, url: str, confirmed_by: str, title: str | None = None) -> Result:
+    """`--title` records the ticket's title (B148: MOSIP-45835 kept T3's title copied from its manifest, and no command
+    wrote tracker.title). A re-link with only --title keeps the recorded key and URL."""
     res = Result("tracker-link", inputs={"manifest": path, "key": key})
     if _is_agent(confirmed_by):
         res.add("MAN-010", BLOCK, f"{confirmed_by!r} is an agent: a person confirms the tracker link")
         return res.finish()
     doc = _load(path)
     t = doc.setdefault("tracker", {})
+    key, url = key or t.get("key") or "", url or t.get("url") or ""
+    if not key:
+        res.add("REC-001", BLOCK, "pass --key: no tracker key is recorded on this task")
+        return res.finish()
+    if t.get("key") and t["key"] != key and title is None:
+        t.pop("title", None)                     # a title belongs to its ticket: do not keep another ticket's
     t.pop("waived", None)
     t.update(key=key, url=url, confirmed_by=confirmed_by, linked_at=_now())
-    return _save(path, doc, res, f"tracker {key}")
+    if title is not None:
+        t["title"] = " ".join(title.split())
+    return _save(path, doc, res, f"tracker {key}" + (f": {t['title'][:60]}" if t.get("title") else ""))
 
 
 def batch_record(path: str, batch_id: str, status: str, files: list[str], containers: list[str],
@@ -437,6 +555,39 @@ def batch_record(path: str, batch_id: str, status: str, files: list[str], contai
     if outside:
         res.add("REC-004", WARN, "batch files outside approved_paths: " + ", ".join(outside[:5]))
     return _save(path, doc, res, f"batch {batch_id} = {status}")
+
+
+TRIAGE_CLASSES = ("AUTOMATION", "CODE_UNDER_CHANGE", "APPLICATION", "TEST_DATA", "ENVIRONMENT", "SPECIFICATION",
+                  "UNKNOWN", "SECURITY")
+
+
+def triage_record(path: str, classification: str, hypothesis: str, evidence: list[str],
+                  fingerprint: str | None = None) -> Result:
+    """B125: the failure analyst's classification, the only way to set repair.classification (it gates the repair
+    loops and forced escalation). The repair attempt itself is counted when the task enters IMPLEMENTATION."""
+    res = Result("triage", inputs={"manifest": path, "classification": classification})
+    doc = _load(path)
+    if doc.get("current_state") != "FAILURE_TRIAGE":
+        res.add("TRI-001", BLOCK, f"triage is recorded in FAILURE_TRIAGE; the task is in {doc.get('current_state')}",
+                remediation="crewline manifest <manifest> --to FAILURE_TRIAGE --apply first")
+        return res.finish()
+    if classification not in TRIAGE_CLASSES:
+        res.add("REC-001", BLOCK, f"--class must be one of {', '.join(TRIAGE_CLASSES)}")
+        return res.finish()
+    task_dir = Path(path).resolve().parent
+    missing = [e for e in evidence if not (Path(e) if Path(e).is_absolute() else task_dir / e).exists()]
+    if not hypothesis.strip() or not evidence or missing:
+        res.add("TRI-002", BLOCK, "a classification needs --hypothesis and at least one --evidence that exists"
+                + (f" (not found: {', '.join(missing)})" if missing else ""),
+                remediation="--evidence takes a path relative to the task folder (evidence/system-tests.json) or absolute")
+        return res.finish()
+    rep = doc.setdefault("repair", {"attempt_count": 0, "dev_attempt_count": 0, "attempt_history": []})
+    rep["classification"] = classification
+    if fingerprint:
+        rep["failure_fingerprint"] = fingerprint
+    rep["triage"] = {"classification": classification, "hypothesis": hypothesis.strip(), "evidence_refs": evidence,
+                     "at": _now(), "by": os.environ.get("CREWLINE_REVIEWER") or "main"}
+    return _save(path, doc, res, f"repair.classification = {classification}")
 
 
 def impl_record(path: str, exception_reuse: str, hot_path_notes: str) -> Result:
@@ -599,6 +750,33 @@ def scope_set(path: str, paths: list[str], base_commit: str | None = None) -> Re
     return _save(path, doc, res, "scope updated")
 
 
+TEST_PLAN_KINDS = ("branch-deployed-env", "local-stack", "post-merge-deferred", "local-test-rig")
+
+
+def test_plan_set(path: str, kind: str | None = None, environment: str | None = None,
+                  suites: list[str] | None = None, cases: list[str] | None = None) -> Result:
+    """B107: write test_plan through crewline. Before, no command wrote it, so the person was asked to hand-edit the
+    manifest, which MAN-023 then reports as tampering."""
+    res = Result("test-plan-set", inputs={"manifest": path})
+    if not (kind or environment or suites or cases):
+        res.add("REC-001", BLOCK, "pass --kind, --environment, --suite or --case")
+        return res.finish()
+    if kind and kind not in TEST_PLAN_KINDS:
+        res.add("REC-001", BLOCK, f"--kind {kind!r}: one of {', '.join(TEST_PLAN_KINDS)}")
+        return res.finish()
+    doc = _load(path)
+    plan = doc.setdefault("test_plan", {})
+    if kind:
+        plan["environment_kind"] = kind
+    if environment:
+        plan["environment"] = environment
+    for key, items in (("regression_suites", suites), ("new_cases", cases)):
+        if items:
+            rows = plan.setdefault(key, [])
+            rows.extend(i for i in items if i not in rows)
+    return _save(path, doc, res, f"test_plan updated ({plan.get('environment_kind') or 'no kind'})")
+
+
 def decision_add(path: str, key: str, value: str, by: str, source: str, reopen: bool = False) -> Result:
     res = Result("decision-add", inputs={"manifest": path, "key": key})
     if _is_agent(by):
@@ -637,9 +815,13 @@ def tracker_waive(path: str, approver: str, reason: str, scope: str, subtasks: b
 
 
 def limitation_add(path: str, lim_id: str, text: str | None = None, refs: list[str] | None = None,
-                   follow_up: str | None = None, no_follow_up: str | None = None) -> Result:
-    """Add a known limitation, or re-run with the same id to link its follow-up (MAN-019 needs one by FINAL_REPORT)."""
+                   follow_up: str | None = None, no_follow_up: str | None = None, by: str | None = None) -> Result:
+    """Add a known limitation, or re-run with the same id to link its follow-up (MAN-019 needs one by FINAL_REPORT).
+    `by`: the person who accepted it; a review may then pass with it as PASS_WITH_LIMITATIONS (B100)."""
     res = Result("limitation-add", inputs={"manifest": path, "id": lim_id})
+    if by and (_is_agent(by) or os.environ.get("CREWLINE_SUBAGENT") == "1"):
+        res.add("MAN-010", BLOCK, f"{by!r}: a person accepts a limitation, from their own terminal")
+        return res.finish()
     doc = _load(path)
     items = doc.setdefault("known_limitations", [])
     rec = next((k for k in items if k.get("id") == lim_id), None)
@@ -649,7 +831,8 @@ def limitation_add(path: str, lim_id: str, text: str | None = None, refs: list[s
             return res.finish()
         rec = {"id": lim_id}
         items.append(rec)
-    for key, val in (("text", text), ("refs", refs), ("follow_up", follow_up), ("no_follow_up", no_follow_up)):
+    for key, val in (("text", text), ("refs", refs), ("follow_up", follow_up), ("no_follow_up", no_follow_up),
+                     ("accepted_by", by)):
         if val:
             rec[key] = val
     linked = rec.get("follow_up") or rec.get("no_follow_up")
@@ -729,6 +912,24 @@ def status(path: str, closed: bool = False) -> Result:
                 for a in doc.get("approvals") or [] if a.get("action") == "standing"]
     if standing:
         lines.append("standing approvals: " + "; ".join(standing))
+    out_to = {}
+    for e in doc.get("exceptions") or []:
+        if e.get("deferred_to") and not e.get("removed_at"):
+            out_to.setdefault(e["deferred_to"], []).append(e.get("gate"))
+    for other, gs in out_to.items():
+        lines.append(f"deferred to {other}: {', '.join(gs)} (it must pass them there)")
+    here = manifest.deferred_to(path, str(doc.get("task_id") or ""))
+    if here:
+        lines.append("deferred here, must PASS before COMMIT_PR (DEF-001): " + "; ".join(
+            f"{g} from {o} ({manifest._gate(doc, g) or 'not recorded'})" for o, g in here))
+    rounds = {}
+    for h in doc.get("state_history") or []:
+        n = manifest.loop_rounds({**doc, "state_history": []}, h.get("from") or "", h.get("to") or "")
+        if n:
+            rounds[h["to"]] = rounds.get(h["to"], 0) + 1
+    if rounds:
+        lines.append("returns so far: " + ", ".join(f"{s} {n}" for s, n in rounds.items())
+                     + f" (the {manifest.LOOP_STOP_ROUND}rd return needs a person's decision, LOOP-002)")
     if REPAIR_CAP - sdet <= 0 or REPAIR_CAP - dev <= 0:
         spent = "SDET" if REPAIR_CAP - sdet <= 0 else "developer"
         lines.append(f"do not offer another {spent} repair: the cap is 3 and no approval lifts it; S_ESCALATE is the way out")

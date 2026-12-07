@@ -50,7 +50,7 @@ from pathlib import Path
 
 import yaml
 
-from .result import BLOCK, INFO, WARN, Result
+from .result import BLOCK, INFO, WARN, Finding, Result
 
 CORE = Path(__file__).resolve().parents[2]
 WORKFLOW = CORE / "core" / "workflow.yaml"
@@ -61,6 +61,19 @@ APPROVAL_FIELDS = ("approver", "reason", "scope", "timestamp")
 TIERS = ["L0", "L1", "L2", "L3"]
 DEFAULT_TYPE = "test-automation"     # manifests from the SDET assistant era carry no task_type
 NEVER_WAIVABLE = {"secrets", "requirement_clarity", "requirement_fit"}
+# B105: what `task new --inherit` may carry from another task. A person's base-branch and worktree choice hold for a
+# task in the same checkout; a gate, budget or tracker decision was made for the other task's work and does not.
+INHERITABLE_APPROVALS = {"base_branch", "worktree_exception"}
+INHERITABLE_GATES = {"worktree"}
+
+
+def foreign(rec: dict) -> bool:
+    """A record copied from another task that does not carry over (B105): honoured nowhere in this task."""
+    if not rec.get("inherited_from"):
+        return False
+    if rec.get("gate"):
+        return rec.get("gate") not in INHERITABLE_GATES
+    return rec.get("action") not in INHERITABLE_APPROVALS
 GUARD_WAIVABLE = {"full_regression", "deterministic_validation"}   # an entry guard accepts an attributed whole-gate exception
 WAIVER_NEEDS_PASS = {"deterministic_validation": "secrets"}   # ...only while this gate PASSes (secrets is never waivable)
 TRACKER_KEY = {
@@ -180,7 +193,7 @@ class Ctx:
                 and gate not in NEVER_WAIVABLE:
             return True, ""                  # the template states why this type has nothing for the gate to measure
         if "gate" in guard and gate in GUARD_WAIVABLE and any(
-                e.get("gate") == gate and not e.get("test_ids") and not e.get("removed_at")
+                e.get("gate") == gate and not e.get("test_ids") and not e.get("removed_at") and not foreign(e)
                 and all(e.get(k) for k in APPROVAL_FIELDS)
                 and (gate == "full_regression" or e.get("follow_up") or e.get("no_follow_up"))
                 for e in self.doc.get("exceptions") or []):
@@ -304,6 +317,7 @@ def _semantic(doc: dict, res: Result) -> None:
     _check_linked(doc, res)
     _tracker(doc, res, agents)
     _version_drift(doc, res)
+    _foreign_records(doc, res)
 
 
 def _tracker(doc: dict, res: Result, agents: set[str]) -> None:
@@ -416,7 +430,7 @@ def pr_body_problem(doc: dict, body: str | None) -> str:
 def _waived_suite_gates(doc: dict) -> list[str]:
     names = []
     for rec in (doc.get("exceptions") or []) + [a for a in doc.get("approvals") or [] if a.get("action") == "gate_exception"]:
-        if rec.get("removed_at"):
+        if rec.get("removed_at") or foreign(rec):
             continue
         gate = rec.get("gate")
         if gate in ("system_tests", "full_regression") and gate not in names:
@@ -431,7 +445,7 @@ def waivers_without_follow_up(doc: dict) -> list[str]:
     """token_budget is a decision to keep spending, not a finding that ships: nothing to follow up."""
     out = [k.get("id", "?") for k in doc.get("known_limitations") or [] if not (k.get("follow_up") or k.get("no_follow_up"))]
     for rec in (doc.get("exceptions") or []) + [a for a in doc.get("approvals", []) if a.get("action") == "gate_exception"]:
-        if rec.get("removed_at"):
+        if rec.get("removed_at") or foreign(rec):
             continue
         if rec.get("gate") != "token_budget" and not (rec.get("follow_up") or rec.get("no_follow_up")):
             out.append(f"exception on {rec.get('gate') or rec.get('action', '?')}")
@@ -548,12 +562,51 @@ def _over_budget(manifest_path: str, doc: dict, res: Result) -> None:
     cap, spent = budget.get("per_task"), overall.get("budgeted", 0)
     if isinstance(cap, bool) or not isinstance(cap, int) or isinstance(spent, bool) or not isinstance(spent, (int, float)) or spent <= cap:
         return
-    waived = any(e.get("gate") == "token_budget" and not e.get("removed_at") and not e.get("test_ids")
-                 for e in doc.get("exceptions") or [])
-    if waived:
+    from .usage import budget_exception, exception_ceiling
+    exc = budget_exception(doc)
+    if exc:
+        ceiling, basis = exception_ceiling(exc, cap)
+        if ceiling is None or spent <= ceiling:
+            return
+        res.add("USE-003", BLOCK, f"recorded budget {spent:,} {budget.get('metric') or 'weighted'} is past the "
+                f"{ceiling:,} that token_budget exception {exc['ref']} covers ({basis}); the next transition waits "
+                "for the user", remediation="WAITING_FOR_USER: the person decides again: a new token_budget exception "
+                "(with --budget-limit, or in a decide file), split the task, or abort")
         return
     res.add("USE-003", BLOCK, f"recorded budget {spent:,} weighted exceeds {cap:,}; the next transition waits for the user",
             remediation="crewline usage, then an exception for token_budget or a smaller task")
+
+
+_NO_COMPACT_TARGETS = {"WAITING_FOR_USER", "S_ESCALATE", "FAILURE_TRIAGE"}
+
+
+def _compact_first(ctx: "Ctx", manifest_path: str, doc: dict, src: str | None, to_state: str, res: Result) -> None:
+    """I58: a forward stage change under Claude Code with the main context over context_warn waits for /compact.
+
+    Packets and records are complete at a stage boundary, so compacting there loses little and every later call
+    re-reads a fraction of the context. Going back, waiting on the user and triage are never held up.
+    """
+    if not src or to_state in _NO_COMPACT_TARGETS or src not in ctx.wf["states"] or to_state not in ctx.wf["states"]:
+        return
+    if ctx.idx(to_state) <= ctx.idx(src):
+        return
+    from . import usage
+    why = usage.compact_required(manifest_path, doc)
+    if why:
+        res.add("USE-019", BLOCK, f"compact before {to_state}: {why}",
+                remediation="stop and ask the person to type /compact (an agent cannot run it), then repeat this "
+                            "transition; records and packets carry the task across the compaction")
+
+
+def _foreign_records(doc: dict, res: Result) -> None:
+    """INH-001: name the records copied from another task that this task ignores (B105)."""
+    rows = [f"{e.get('gate')} (from {e.get('inherited_from')})" for e in doc.get("exceptions") or []
+            if foreign(e) and not e.get("removed_at")]
+    rows += [f"approval {a.get('action')} (from {a.get('inherited_from')})" for a in doc.get("approvals") or []
+             if foreign(a) and not a.get("consumed_by")]
+    if rows:
+        res.add("INH-001", WARN, "ignored here, decided for another task: " + ", ".join(rows),
+                remediation="a gate this task needs runs here, or the person records a new exception for this task")
 
 
 def _version_drift(doc: dict, res: Result) -> None:
@@ -591,7 +644,8 @@ def standing_gates(doc: dict) -> set[str]:
 
 def _required_gates(ctx: Ctx, res: Result, rule: str = "MAN-012") -> None:
     excepted = {e.get("gate") for e in ctx.doc.get("exceptions", [])
-                if all(e.get(k) for k in APPROVAL_FIELDS) and not e.get("test_ids") and not e.get("removed_at")}
+                if all(e.get(k) for k in APPROVAL_FIELDS) and not e.get("test_ids") and not e.get("removed_at")
+                and not foreign(e)}
     excepted |= standing_gates(ctx.doc)
     strict = set(ctx.tpl.get("no_silent_na", []))
     for name in ctx.tpl.get("required_gates", []):
@@ -718,6 +772,8 @@ def _guard_object(doc: dict, guard: dict) -> str:
 def _approval_live(doc: dict, rec: dict, action: str, obj: str | None = None) -> bool:
     if rec.get("action") != action or rec.get("consumed_by") or not all(rec.get(k) for k in APPROVAL_FIELDS):
         return False
+    if foreign(rec):
+        return False
     if rec.get("for_later"):
         covered = obj if obj is not None else _guard_object(doc, {"approval": action})
         return bool(rec.get("session")) and rec.get("session") == doc.get("session_id") and rec.get("scope") == covered
@@ -774,6 +830,7 @@ def manifest_tampered(path: str) -> str:
 def transition(manifest_path: str, to_state: str) -> Result:
     res = check(manifest_path)
     res.validator = "manifest-transition"
+    res.summary = ""                     # recounted at the end with the transition's own findings
     tampered = manifest_tampered(manifest_path)
     if tampered:
         res.add("MAN-023", BLOCK, tampered, remediation="edit the task through crewline commands so the checksum is rewritten")
@@ -828,6 +885,7 @@ def transition(manifest_path: str, to_state: str) -> Result:
                 "and defer", remediation="crewline regression-decision --manifest <m> --fix --approver <who> --reason <why>,"
                 " or --defer --bug <KEY> --record <evidence/full-regression.json> ...")
     _tracker_guard(ctx, src, to_state, res)
+    _compact_first(ctx, manifest_path, doc, src, to_state, res)
     _subtask_guard(ctx, src, to_state, res)
     _before_final_report(ctx, manifest_path, to_state, res)
     _threat_review(ctx, manifest_path, to_state, res)
@@ -839,7 +897,13 @@ def transition(manifest_path: str, to_state: str) -> Result:
     for guard in guards + extra:
         ok, why = ctx.holds(guard)
         if not ok:
-            res.add("MAN-007" if guard in extra else "TRN-002", BLOCK, f"guard not met for {to_state}: {why}")
+            fix = ("record the failure's class: crewline triage --class <AUTOMATION|CODE_UNDER_CHANGE|TEST_DATA|"
+                   "ENVIRONMENT|...> --hypothesis \"...\" --evidence evidence/<record>.json"
+                   if "repair.classification" in why and src == "FAILURE_TRIAGE" else None)
+            res.add("MAN-007" if guard in extra else "TRN-002", BLOCK, f"guard not met for {to_state}: {why}",
+                    remediation=fix)
+    if src == "FRESH_CONTEXT_REVIEW" and to_state == "SYSTEM_TEST_EXECUTION":
+        _review_moved(doc, res)
     if to_state == "COMMIT_PR":
         _required_gates(ctx, res)
         from . import freshness
@@ -855,7 +919,8 @@ def transition(manifest_path: str, to_state: str) -> Result:
         _http_contract(manifest_path, doc, res)
         _consolidation(doc, res)
         _helm_rendered(manifest_path, doc, res)
-        _practice(doc, res)
+        _practice(doc, res, manifest_path)
+        _deferred_here(manifest_path, doc, res)
     if to_state == "IMPLEMENTATION":
         _as_built(manifest_path, doc, res)
     if src == "INTAKE":
@@ -970,23 +1035,37 @@ def _release_snapshots(doc: dict, res: Result) -> None:
                     remediation="pin a release version, or record the resolved snapshot timestamp on the dependency-security run")
 
 
-def _review_moved(doc: dict, res: Result) -> None:
+CODE_REVIEWS = ("implementation_review", "fresh_context_review")
+
+
+def _review_moved(doc: dict, res: Result, names: tuple[str, ...] = CODE_REVIEWS) -> None:
+    """B131: both code reviews must be of the tree that goes on. MOSIP-45835 re-ran implementation_review after two
+    repairs but walked through FRESH_CONTEXT_REVIEW in one second on the fresh-context verdict of the code before them."""
     reviews = doc.get("reviews") or {}
-    recorded = (reviews.get("reviewed_at_commit") or {}).get("implementation_review")
-    recorded_digest = (reviews.get("reviewed_at_digest") or {}).get("implementation_review")
     repos = (doc.get("scope") or {}).get("repositories") or []
     path = repos[0].get("path") if repos else ""
-    if not path or not (recorded or recorded_digest):
+    if not path:
         return
-    try:
-        from .gitio import head, worktree_digest
-        now = head(path) if recorded else ""
-        digest = worktree_digest(path) if recorded_digest else ""
-    except (RuntimeError, OSError):
-        return
-    if (recorded and now and now != recorded) or (recorded_digest and digest != recorded_digest):
-        res.add("MAN-025", BLOCK, "the checkout moved after implementation_review; record the review again",
-                remediation="crewline review record --review implementation_review")
+    now = digest = None
+    for name in names:
+        recorded = (reviews.get("reviewed_at_commit") or {}).get(name)
+        recorded_digest = (reviews.get("reviewed_at_digest") or {}).get(name)
+        if not (recorded or recorded_digest):
+            continue
+        try:
+            from .gitio import head, worktree_digest
+            if recorded and now is None:
+                now = head(path)
+            if recorded_digest and digest is None:
+                digest = worktree_digest(path)
+        except (RuntimeError, OSError):
+            return
+        if (recorded and now and now != recorded) or (recorded_digest and digest and digest != recorded_digest):
+            fix = ("crewline fresh-review, then a new-context reviewer records it: crewline review record --review "
+                   "fresh_context_review" if name == "fresh_context_review"
+                   else "crewline review record --review implementation_review")
+            res.add("MAN-025", BLOCK, f"the checkout moved after {name}; the review is of other code: record it again",
+                    remediation=fix)
 
 
 def _security_reopen(doc: dict, res: Result) -> None:
@@ -1026,7 +1105,151 @@ def _approval_targets(doc: dict, res: Result) -> None:
                 remediation="ask the user again; a new finding needs a new approval")
 
 
-def _practice(doc: dict, res: Result) -> None:
+SCANNED_SUFFIXES = {".java", ".kt", ".yaml", ".yml", ".properties", ".xml"}
+
+
+def deferred_to(manifest_path: str, task_id: str) -> list[tuple[str, str]]:
+    """(other task, gate) pairs that other tasks under the same tasks root deferred to `task_id`."""
+    out = []
+    here = Path(manifest_path).resolve()
+    for other in sorted(here.parent.parent.glob("*/task-manifest.json")):
+        if other.resolve() == here:
+            continue
+        try:
+            odoc = json.loads(other.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for e in odoc.get("exceptions") or []:
+            if e.get("deferred_to") == task_id and not e.get("removed_at") and e.get("gate"):
+                out.append((str(odoc.get("task_id") or other.parent.name), e["gate"]))
+    return out
+
+
+def _deferred_here(manifest_path: str, doc: dict, res: Result) -> None:
+    """DEF-001: a gate another task deferred to this one must PASS here. Excepting it again would drop the check."""
+    for owner, gate in deferred_to(manifest_path, str(doc.get("task_id") or "")):
+        status = _gate(doc, gate)
+        again = any(e.get("gate") == gate and not e.get("removed_at") and not foreign(e)
+                    for e in doc.get("exceptions") or [])
+        if status != "PASS" or again:
+            res.add("DEF-001", BLOCK, f"{owner} deferred {gate} to this task: it must PASS here"
+                    + (" (it is excepted again here)" if again else f" (it is {status or 'not recorded'})"),
+                    remediation=f"run {gate} in this task; it closes {owner}'s deferral too")
+
+
+def _repo_base(doc: dict, entry: dict) -> str:
+    """The commit the task started from for this repository: its baseline_commit, else the task base.
+
+    B140: the task base is `scope.base_commit` (what `crewline task`, gates and branch read). Reading only a top-level
+    `base` found none on MOSIP-45835, so COMMIT_PR blocked on every finding that was already on the base (ROLE-001
+    listed ~120 keys, AUTH-002 and TST-001 on untouched files) instead of only the ones the task introduced."""
+    scope = doc.get("scope") or {}
+    return str(entry.get("baseline_commit") or entry.get("base_commit") or scope.get("base_commit")
+               or doc.get("base") or "").strip()
+
+
+def _base_tree(repo: str, base: str) -> Path | None:
+    """The scanned file types of `repo` at `base`, extracted once into a temp cache. None when git cannot give it.
+
+    The working tree is never touched: the files come from `git archive`, keyed by the resolved commit.
+    """
+    import hashlib
+    import io
+    import tarfile
+    import tempfile
+    from .gitio import git
+    try:
+        sha = git(repo, "rev-parse", "--verify", f"{base}^{{commit}}").strip()
+    except (RuntimeError, OSError):
+        return None
+    key = hashlib.sha256(f"{Path(repo).resolve()}|{sha}".encode("utf-8")).hexdigest()[:16]
+    dest = Path(tempfile.gettempdir()) / "crewline-base" / key
+    done = dest / ".complete"
+    if done.is_file():
+        return dest
+    import subprocess
+    try:
+        out = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", sha], capture_output=True, check=True)
+    except (subprocess.CalledProcessError, OSError):
+        return None
+    dest.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(fileobj=io.BytesIO(out.stdout)) as tar:
+        for member in tar.getmembers():
+            name = member.name
+            if not member.isfile() or Path(name).suffix.lower() not in SCANNED_SUFFIXES:
+                continue
+            if name.startswith(("/", "\\")) or ".." in Path(name).parts:
+                continue
+            target = dest / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            src = tar.extractfile(member)
+            if src is not None:
+                target.write_bytes(src.read())
+    done.write_text(sha, encoding="utf-8")
+    return dest
+
+
+def _keys(message: str) -> set[str]:
+    return {k.strip() for k in message.split(":", 1)[-1].split(",") if k.strip()}
+
+
+def _only_new(findings: list, base_findings: list, base: str) -> list:
+    """BLOCK findings this task introduced; ones already present at `base` become WARN (history, a follow-up).
+
+    A finding is pre-existing when the base scan reports the same rule and message. ROLE-001 lists keys, so only the
+    keys missing on the branch but present on the base are compared, and the finding keeps just the new keys.
+    """
+    seen = {(f.rule_id, f.message) for f in base_findings if f.severity == BLOCK}
+    base_roles = set().union(*[_keys(f.message) for f in base_findings if f.rule_id == "ROLE-001"] or [set()])
+    out = []
+    for f in findings:
+        if f.severity != BLOCK:
+            continue
+        if f.rule_id == "ROLE-001":
+            new = sorted(_keys(f.message) - base_roles)
+            if new:
+                f.message = "authorizedRoles keys with no test-config value (new in this task): " + ", ".join(new)
+            else:
+                f.severity = WARN
+                f.message += f" (already on base {base[:12]}: not introduced by this task)"
+        elif (f.rule_id, f.message) in seen:
+            f.severity = WARN
+            f.message += f" (already on base {base[:12]}: not introduced by this task)"
+        out.append(f)
+    return out
+
+
+def _rule_approved(manifest_path: str, findings: list) -> list:
+    """A COMMIT_PR scan finding a person accepted (B101): a row in the task's approvals.yaml (`crewline approval add
+    --rule <id> --target <path or glob>`), the same route the robustness and expected-diff gates read. The finding stays
+    in the report as APPROVED by that person; a row for another rule or path covers nothing."""
+    if not manifest_path:
+        return findings
+    approvals = Path(manifest_path).parent / "approvals.yaml"
+    if not approvals.is_file():
+        return findings
+    import fnmatch
+    from .expected_diff import load_approvals
+    try:
+        rows = load_approvals(str(approvals))
+    except (OSError, ValueError):
+        return findings
+    for row in rows:
+        if str(row.get("status", "")).upper().startswith(("SUPERSEDED", "REVOKED")):
+            continue
+        rule, target = str(row.get("rule_id") or ""), str(row.get("target") or "").replace("\\", "/")
+        if not rule or not target or not row.get("approver") or not row.get("reason"):
+            continue
+        for f in findings:
+            if f.rule_id != rule or f.severity != BLOCK or f.approved_by:
+                continue
+            where = (f.path or f.message.split(":", 1)[0]).replace("\\", "/")
+            if where == target or fnmatch.fnmatchcase(where, target):
+                f.approved_by = str(row["approver"])
+    return findings
+
+
+def _practice(doc: dict, res: Result, manifest_path: str = "") -> None:
     from .practice import run
     decisions = [str(row.get("key")) for row in doc.get("decisions") or [] if isinstance(row, dict)]
     for entry in (doc.get("scope") or {}).get("repositories") or []:
@@ -1034,9 +1257,10 @@ def _practice(doc: dict, res: Result) -> None:
         if not path or not Path(path).is_dir():
             continue
         probe = run(path, decisions)
-        for finding in probe.findings:
-            if finding.severity == BLOCK:
-                res.findings.append(finding)
+        base = _repo_base(doc, entry)
+        tree = _base_tree(path, base) if base else None
+        found = _only_new(probe.findings, run(str(tree), decisions).findings, base) if tree is not None             else [f for f in probe.findings if f.severity == BLOCK]
+        res.findings.extend(_rule_approved(manifest_path, found))
 
 
 def _consolidation(doc: dict, res: Result) -> None:
@@ -1066,30 +1290,52 @@ def _http_contract(manifest_path: str, doc: dict, res: Result) -> None:
         if not path or not Path(path).is_dir():
             continue
         probe = http_contract.run(path, evidence=evidence)
-        for finding in probe.findings:
-            if finding.severity == BLOCK:
-                res.findings.append(finding)
+        base = _repo_base(doc, entry)
+        tree = _base_tree(path, base) if base else None
+        if tree is not None:
+            # ROLE-002 compares recorded runs (already a base-vs-branch check), so it is never downgraded here
+            base_findings = [f for f in http_contract.run(str(tree), evidence=evidence).findings if f.rule_id != "ROLE-002"]
+            found = _only_new(probe.findings, base_findings, base)
+        else:
+            found = [f for f in probe.findings if f.severity == BLOCK]
+        res.findings.extend(_rule_approved(manifest_path, found))
+
+
+FIX_PROOF_REVIEWS = ("implementation_review", "fresh_context_review", "security_review")
 
 
 def _fix_proof(manifest_path: str, doc: dict, res: Result) -> None:
     findings = (doc.get("reviews") or {}).get("findings") or {}
     rows = []
     if isinstance(findings, dict):
-        for value in findings.values():
+        for review, value in findings.items():
+            # B141: red-then-green proves a code fix. design_readiness / plan_readiness / testcase_readiness findings
+            # are fixed in packets (MOSIP-45835: DR-1..DR-12, PR-1..PR-10 asked for a pre-fix failing run of a document).
+            if review not in FIX_PROOF_REVIEWS:
+                continue
             if isinstance(value, list):
                 rows.extend(row for row in value if isinstance(row, dict))
-    if not rows:
+    # A finding accepted as a known limitation was not fixed, so there is nothing to prove red-then-green (B101).
+    fixed = [str(row.get("id")) for row in rows if str(row.get("status") or "open").lower() != "accepted"]
+    if not fixed:
         return
     proof = Path(manifest_path).parent / "evidence" / "fix-proof.json"
     try:
         data = json.loads(proof.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        res.add("FIX-001", BLOCK, "a review finding needs evidence/fix-proof.json: red on the pre-fix tree, green after",
-                remediation="record before_exit_code (non-zero) and after_exit_code 0")
-        return
-    before, after = data.get("before_exit_code"), data.get("after_exit_code")
-    if before in (0, "0", None) or after not in (0, "0"):
-        res.add("FIX-001", BLOCK, "fix-proof.json must show a failing before_exit_code and after_exit_code 0")
+        data = None
+    if data is None:
+        found = [Finding("FIX-001", BLOCK, f"a fixed review finding ({', '.join(fixed)}) needs evidence/fix-proof.json: "
+                         "red on the pre-fix tree, green after", path="evidence/fix-proof.json",
+                         remediation="record before_exit_code (non-zero) and after_exit_code 0; when no pre-fix run is "
+                                     "possible, the person approves it: approval add --rule FIX-001 --target "
+                                     "evidence/fix-proof.json --reason <what verified the fix>")]
+    else:
+        before, after = data.get("before_exit_code"), data.get("after_exit_code")
+        found = [] if before not in (0, "0", None) and after in (0, "0") else [
+            Finding("FIX-001", BLOCK, "fix-proof.json must show a failing before_exit_code and after_exit_code 0",
+                    path="evidence/fix-proof.json")]
+    res.findings.extend(_rule_approved(manifest_path, found))
 
 
 def _refactor_smoke(manifest_path: str, doc: dict, res: Result) -> None:
@@ -1127,6 +1373,43 @@ def _refactor_smoke(manifest_path: str, doc: dict, res: Result) -> None:
                 remediation="crewline run --kind system --out <task>/evidence/smoke.json -- <suite with a role-negative case>")
 
 
+LOOP_WARN_ROUND, LOOP_STOP_ROUND = 2, 3
+
+
+def loop_rounds(doc: dict, src: str, to_state: str) -> int:
+    """Which return to `to_state` this move is: 0 when it is not a move back. Moves out of FAILURE_TRIAGE are left out:
+    that repair loop has its own bound (repair.attempt_count)."""
+    ctx = Ctx(doc)
+
+    def back(a: str, b: str) -> bool:
+        return a != "FAILURE_TRIAGE" and 0 <= ctx.idx(b) < ctx.idx(a)
+    if not src or not back(src, to_state):
+        return 0
+    before = sum(1 for h in doc.get("state_history") or [] if h.get("to") == to_state and back(h.get("from") or "", to_state))
+    return before + 1
+
+
+def _loop_check(doc: dict, src: str, to_state: str, res: Result) -> None:
+    """The loop detector (I55/I56). The second return to a state says so and states the stop rule; from the third, a
+    person decides that another round is worth it (decision loop.<STATE>.<round>), so an agent cannot keep going alone."""
+    n = loop_rounds(doc, src, to_state)
+    if n < LOOP_WARN_ROUND:
+        return
+    rule = ("fix MAJOR findings; a MINOR finding found after the first full review becomes a known limitation the person "
+            "accepts (limitation add --by), and the review records PASS_WITH_LIMITATIONS")
+    if n < LOOP_STOP_ROUND:
+        res.add("LOOP-001", WARN, f"return {n} to {to_state} (from {src}). Stop rule: {rule}")
+        return
+    key = f"loop.{to_state}.{n}"
+    if any(d.get("key") == key and d.get("by") for d in doc.get("decisions") or []):
+        res.add("LOOP-001", WARN, f"return {n} to {to_state}: the person decided another round ({key})")
+        return
+    res.add("LOOP-002", BLOCK, f"return {n} to {to_state} (from {src}): the task is looping; a person decides whether "
+                               f"another round is worth it. Stop rule: {rule}",
+            remediation=f"the person runs: crewline decision add --id <task> --key {key} --value <why another round> "
+                        f"--by <person> --source <where they said it>; or record the findings as limitations instead")
+
+
 def apply(manifest_path: str, to_state: str, note: str = "") -> Result:
     """Check the transition and, only if it passes, record it. The single way state moves."""
     try:
@@ -1143,6 +1426,12 @@ def apply(manifest_path: str, to_state: str, note: str = "") -> Result:
                     remediation="crewline manifest <m> --to <state> --apply --note <reason>")
             return res.finish()
     res = transition(manifest_path, to_state)
+    if src and res.status == "PASS":
+        before = len(res.findings)
+        _loop_check(pre, src, to_state, res)
+        if len(res.findings) > before:
+            res.summary = ""                 # recount with the loop finding
+            res.finish()
     if res.status != "PASS":
         return res
     p = Path(manifest_path)
@@ -1171,10 +1460,28 @@ def apply(manifest_path: str, to_state: str, note: str = "") -> Result:
             if a.get("action") == action and not a.get("consumed_by") and not a.get("for_later"):
                 a["consumed_by"] = stamp
                 break
+    rep = doc.setdefault("repair", {"attempt_count": 0, "attempt_history": []})
+    hist = rep.setdefault("attempt_history", [])
+    open_try = next((h for h in reversed(hist) if h.get("outcome") == "IN_PROGRESS"), None)
+    if open_try and to_state == "FAILURE_TRIAGE":     # B125: the attempt did not clear the failure
+        open_try["outcome"] = "STILL_FAILING"
+    elif open_try and to_state in ("QUALITY_GATE", "COMMIT_PR"):
+        open_try["outcome"] = "FIXED"
+    if src == "FAILURE_TRIAGE" and to_state == "IMPLEMENTATION" and \
+            rep.get("classification") in ("AUTOMATION", "CODE_UNDER_CHANGE"):
+        # B125: one repair attempt per entry into the loop; the guard (count < cap) was checked before this
+        track = "dev" if rep["classification"] == "CODE_UNDER_CHANGE" else "sdet"
+        key = "dev_attempt_count" if track == "dev" else "attempt_count"
+        rep[key] = int(rep.get(key) or 0) + 1
+        tri = rep.get("triage") or {}
+        hist.append({"attempt": rep[key], "track": track, "hypothesis": tri.get("hypothesis") or note or "",
+                     "evidence_refs": tri.get("evidence_refs") or [], "changed_files": [], "outcome": "IN_PROGRESS",
+                     "started_at": at})
+        res.summary += f"; repair attempt {rep[key]} ({track})"
     if to_state == "FAILURE_TRIAGE":                  # each triage classifies its own failure (TRN-005 note)
-        stale = (doc.get("repair") or {}).get("classification")
+        stale = rep.get("classification")
         if stale:
-            doc["repair"]["classification"] = ""
+            rep["classification"] = ""
             res.summary += f"; cleared repair.classification {stale}"
     doc["current_state"] = to_state
     side = p.with_name(p.name + ".sha256")
@@ -1192,4 +1499,40 @@ def apply(manifest_path: str, to_state: str, note: str = "") -> Result:
     if hint:
         res.add("USE-013", WARN, hint)
         res.summary += "; " + hint
+    return res
+
+
+def walk(manifest_path: str, to_state: str, note: str = "") -> Result:
+    """Move along the default path to `to_state` one state at a time (B98): every state's own guards and exit gates
+    are checked exactly as if each move were typed. Stops at the first move that does not pass. Saves the hand-typed
+    IMPLEMENTATION -> DETERMINISTIC_VALIDATION -> UNIT_INTEGRATION_TEST -> IMPLEMENTATION_REVIEW after a review fix."""
+    res = Result("manifest-walk", inputs={"manifest": manifest_path, "to": to_state})
+    try:
+        doc = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return Result.not_run("manifest-walk", f"cannot read manifest: {e}")
+    ctx = Ctx(doc)
+    hops, cur = [], doc.get("current_state")
+    while cur != to_state and len(hops) < len(ctx.order):
+        cur = ctx.default_next(cur) if cur else None
+        if not cur:
+            break
+        hops.append(cur)
+    if not hops or hops[-1] != to_state:
+        res.add("TRN-008", BLOCK, f"{to_state} is not on the default path from {doc.get('current_state')}",
+                remediation="move one state at a time with --to <state> --apply")
+        return res.finish()
+    done = []
+    for i, hop in enumerate(hops):
+        one = apply(manifest_path, hop, note if i == 0 else f"walk to {to_state}" + (f": {note}" if note else ""))
+        for f in one.findings:
+            if f.severity != INFO:
+                res.findings.append(f)
+        if one.status != "PASS":
+            res.summary = f"stopped at {hop}: {one.summary}" + (f"; moved {' -> '.join(done)}" if done else "")
+            res.status = "FAIL"
+            return res
+        done.append(hop)
+    res.finish()
+    res.summary += f"; walked {doc.get('current_state')} -> {' -> '.join(done)}"
     return res

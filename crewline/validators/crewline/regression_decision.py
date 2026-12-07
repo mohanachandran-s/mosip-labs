@@ -49,6 +49,8 @@ def deferred_tests(doc: dict) -> dict[str, str]:
     """test id (lower case) -> 'approver (bug)' for every attributed regression deferral in the manifest."""
     out = {}
     for e in doc.get("exceptions") or []:
+        if e.get("inherited_from") or e.get("removed_at"):
+            continue                                   # B105: another task's deferral is not this task's
         if e.get("action") == DEFERRED_ACTION and all(e.get(k) for k in ("approver", "reason", "scope", "timestamp")):
             for t in e.get("test_ids") or []:
                 out[str(t).lower()] = f"{e['approver']} ({e.get('bug', 'bug')})"

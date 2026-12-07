@@ -14,6 +14,10 @@
   SYS-003  the change touches a UI project (stack.node_projects) and no record ran inside a UI test project
   SYS-004  (INFO) no task repository declares system-test projects; the suite is not checked
   SYS-005  (WARN) a system-test record has a non-zero exit code (triage into defects before the PR)
+  SYS-006  SYSTEM_TEST_EXECUTION -> FAILURE_TRIAGE with no failed system-test record: nothing to triage
+
+B124: going to FAILURE_TRIAGE needs a failed system-tests record (the failure to triage), not one inside the suite:
+a stack that does not build or start fails before any suite runs, and triage is how it gets fixed.
   REG-007  code task QUALITY_GATE -> COMMIT_PR: no passing evidence/full-regression*.json (`crewline regression --out`),
            or one without report hashes / commit, comparing a report with itself, or run at another commit
   REG-008  no passing full-regression record whose candidate report is inside a declared system-test suite
@@ -104,8 +108,9 @@ def _require_reproduction(manifest_path: str, res: Result) -> None:
 
 
 def _has_exception(doc: dict, gate: str) -> bool:
+    from .manifest import foreign
     return any(e.get("gate") == gate and all(e.get(k) for k in APPROVAL_FIELDS) and not e.get("test_ids")
-               and not e.get("removed_at")
+               and not e.get("removed_at") and not foreign(e)
                for e in doc.get("exceptions") or [])
 
 
@@ -134,7 +139,7 @@ def _require_depsec(manifest_path: str, doc: dict, res: Result) -> None:
                 path=str(path))
 
 
-def _require_system_tests(manifest_path: str, doc: dict, res: Result) -> None:
+def _require_system_tests(manifest_path: str, doc: dict, res: Result, to_triage: bool = False) -> None:
     if _has_exception(doc, "system_tests"):
         return
     folder = Path(manifest_path).resolve().parent / "evidence"
@@ -162,6 +167,11 @@ def _require_system_tests(manifest_path: str, doc: dict, res: Result) -> None:
                     "triaged defects entry (MAN-014) before the PR", path=str(f))
         records.append(rec)
     if not records:
+        return
+    if to_triage:
+        if not any(r.get("exit_code") not in (0, "0") for r in records):
+            res.add("SYS-006", BLOCK, "FAILURE_TRIAGE needs a failed system-tests record to triage; every record passed",
+                    path=str(folder), remediation="continue to QUALITY_GATE, or record the failing run with crewline run")
         return
     stack = systest.module_stack(doc)
     if not stack["system"]:
@@ -318,7 +328,7 @@ def enforce(manifest_path: str, to_state: str, doc: dict, res: Result) -> None:
     if src in SPECIALIST_STATES:
         _require_specialist_packet(manifest_path, src, doc, res)
     if src == "SYSTEM_TEST_EXECUTION":
-        _require_system_tests(manifest_path, doc, res)
+        _require_system_tests(manifest_path, doc, res, to_triage=to_state == "FAILURE_TRIAGE")
     if src == "QUALITY_GATE" and to_state == "COMMIT_PR":
         _require_full_regression(manifest_path, doc, res)
     task_type = doc.get("task_type") or ""
@@ -341,6 +351,27 @@ def enforce(manifest_path: str, to_state: str, doc: dict, res: Result) -> None:
             res.add("PKT-003", BLOCK, "SYSTEM_TEST_EXECUTION needs reviews.reviewers for both reviews (different context ids)")
         elif a.lower() == b.lower():
             res.add("PKT-003", BLOCK, "fresh-context reviewer context_id matches review 1 (MAN-011 / new chat)")
+
+
+def _keep_round(dest: Path, new_text: str) -> str:
+    """B138: a second `crewline fresh-review` (after a repair) overwrote the first round's packet, findings F-1..F-5
+    and the reviewer's notes with it. Keep the old one under packets/history/ (out of the new reviewer's packet)."""
+    if not dest.is_file():
+        return ""
+    old = dest.read_text(encoding="utf-8", errors="replace")
+    if old == new_text:
+        return ""
+    from datetime import datetime, timezone
+    stamp = datetime.fromtimestamp(dest.stat().st_mtime, timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    hist = dest.parent / "history"
+    hist.mkdir(exist_ok=True)
+    target = hist / f"{dest.stem}-{stamp}{dest.suffix}"
+    n = 1
+    while target.exists():
+        n += 1
+        target = hist / f"{dest.stem}-{stamp}-{n}{dest.suffix}"
+    target.write_text(old, encoding="utf-8")
+    return f"packets/history/{target.name}"
 
 
 def build_fresh(manifest_path: str) -> Result:
@@ -369,8 +400,11 @@ def build_fresh(manifest_path: str) -> Result:
             lines.append(str(e))
     dest = packet_path(manifest_path, "FRESH_CONTEXT_REVIEW")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    res.add("PKT-008", INFO, f"wrote {dest.name} without resolution prose")
+    text = "\n".join(lines) + "\n"
+    kept = _keep_round(dest, text)
+    dest.write_text(text, encoding="utf-8")
+    res.add("PKT-008", INFO, f"wrote {dest.name} without resolution prose"
+            + (f"; the previous round is kept as {kept}" if kept else ""))
     return res.finish()
 
 

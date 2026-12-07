@@ -31,18 +31,25 @@ was written after started_at. `CLAUDE_CONFIG_DIR` overrides ~/.claude.
   USE-009  a recorded transition has no usage_mark (Cursor has no transcript; --apply must stamp one) BLOCK
   USE-010  running under Claude Code (CLAUDECODE=1) and no transcript found: the budget cannot stop   BLOCK
   USE-011  one subagent's total exceeds per_subagent (split its batch; brief from the facts packet)  BLOCK
+           (WARN once that subagent is finished: an earlier session, or 30 min silent while the session went on)
   USE-012  a call's context exceeded context_warn (orchestrator: /compact or resume in a new session;
            subagent: smaller batch, do not keep SendMessage-ing it)                                  WARN
   USE-013  a transition's recorded peak context is over context_warn: compact before the next stage  WARN
-  USE-014  hook refuses SendMessage/Agent to a subagent over per_subagent or context_warn             BLOCK
+  USE-019  under Claude Code, the main session's current context is over context_warn at a forward
+           transition: the person runs /compact, then the transition is repeated (I58)              BLOCK
+  USE-014  hook refuses SendMessage to a subagent over per_subagent or context_warn (a fresh Agent is
+           the remedy and is not refused because an older subagent went over)                       BLOCK
   USE-015  task wall clock exceeds wall_min                                                           BLOCK
   USE-016  wall clock is past 80% of the plan session (5h) or the week's task time                    WARN
 
 Exceeding a budget is WAITING_FOR_USER: continue (attributed exception on token_budget), split the task, or abort.
 A recorded `crewline approval add --exception --gate token_budget [--budget-limit <tokens>]` (or a standing approval
 naming token_budget) turns USE-003, USE-004, USE-015 and the USE-014 reserve refusal into WARN naming the exception.
-With --budget-limit, spend past that new ceiling blocks again. Per-subagent hygiene (USE-011, USE-014 for one
-subagent over its cap) stays BLOCK: the fix is a fresh subagent with a packet, not more budget.
+With --budget-limit, spend past that new ceiling blocks again. Without one, the exception covers the spend at the
+time it was recorded (`budget_spent`) plus one more per_task, or twice per_task for an older record that has no
+`budget_spent`; past that USE-003 blocks again and the person decides once more (I58). Per-subagent hygiene (USE-011 for a running subagent,
+USE-014 for SendMessage to one over its cap) stays BLOCK: the fix is a fresh subagent with a packet, not more budget.
+A finished subagent's overrun cannot be undone, so it is reported as history (USE-011 WARN).
 """
 from __future__ import annotations
 
@@ -225,6 +232,23 @@ def _add(b: dict, c: dict, weight: float = 0.1, metric: str = "total", waiting: 
     b["waited" if waiting else "budgeted"] += spent
 
 
+FINISHED_GAP_S = 30 * 60   # a subagent silent this long while the session went on has handed back
+
+
+def _finished(src: str, last_at: dict[str, float], last_session: dict[str, str]) -> bool:
+    """A subagent is finished when it ran in an earlier session, or the session went on for FINISHED_GAP_S without it.
+
+    Its overrun is then history: no fresh subagent can undo spend that was already made (USE-011 WARN, not BLOCK).
+    """
+    if src == "main" or src not in last_at:
+        return False
+    latest = max(last_at.values())
+    main_session = last_session.get("main", "")
+    if main_session and last_session.get(src) and last_session[src] != main_session:
+        return True
+    return latest - last_at[src] > FINISHED_GAP_S
+
+
 def report(manifest_path: str, transcripts: list[str], out: str | None = None) -> Result:
     res = Result("usage", inputs={"manifest": manifest_path, "transcripts": transcripts})
     doc = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
@@ -249,6 +273,8 @@ def report(manifest_path: str, transcripts: list[str], out: str | None = None) -
     budget = load_budget(doc)
     metric, weight = budget["metric"], budget["cache_read_weight"]
     overall, by_stage, by_step, by_agent, peak, session_peak = _bucket(), {}, {}, {}, {}, {}
+    last_at: dict[str, float] = {}
+    last_session: dict[str, str] = {}
     seen_models: set[str] = set()
     for c in calls(transcripts):
         if not start <= c["at"] <= end:
@@ -266,8 +292,11 @@ def report(manifest_path: str, transcripts: list[str], out: str | None = None) -
         peak[c["source"]] = max(peak.get(c["source"], 0), ctx)
         session_key = (c["source"], c.get("session") or "")
         session_peak[session_key] = max(session_peak.get(session_key, 0), ctx)
+        last_at[c["source"]] = c["at"]
+        last_session[c["source"]] = c.get("session") or ""
     for src, b in by_agent.items():
         b["peak_context"] = peak.get(src, 0)
+        b["finished"] = _finished(src, last_at, last_session)
     if not overall["calls"]:
         if transcripts:
             res.add("USE-001", BLOCK, f"{len(transcripts)} transcript(s) but no model call inside the task window "
@@ -281,8 +310,13 @@ def report(manifest_path: str, transcripts: list[str], out: str | None = None) -
     else:
         for src, b in by_agent.items():
             if src != "main" and b["budgeted"] > budget["per_subagent"]:
-                res.add("USE-011", BLOCK, f"subagent {src}: {b['budgeted']:,} {metric} exceeds per_subagent {budget['per_subagent']:,} "
-                        "(split its batch; brief it from packets/FACTS.md, not the source tree)")
+                if b["finished"]:
+                    # spend already made cannot be undone; USE-014 still refuses SendMessage to this subagent
+                    res.add("USE-011", WARN, f"subagent {src}: {b['budgeted']:,} {metric} exceeded per_subagent "
+                            f"{budget['per_subagent']:,} (finished: history only; continuing it is refused by USE-014)")
+                else:
+                    res.add("USE-011", BLOCK, f"subagent {src}: {b['budgeted']:,} {metric} exceeds per_subagent "
+                            f"{budget['per_subagent']:,} (split its batch; brief it from packets/FACTS.md, not the source tree)")
             if src == "main":
                 peaks = [(sid, n) for (who, sid), n in session_peak.items() if who == "main" and n > budget["context_warn"]]
             else:
@@ -334,7 +368,7 @@ def report(manifest_path: str, transcripts: list[str], out: str | None = None) -
                    f"{overall['budgeted']:,}, waiting on a person {overall['waited']:,}); {md}")
     for stage, b in by_stage.items():
         res.add("USE-STAGE", INFO, f"{stage}: {b['calls']} calls, fresh {b['fresh']:,}, total {b['total']:,}")
-    _accept(res, doc, int(overall.get("budgeted") or 0))
+    _accept(res, doc, int(overall.get("budgeted") or 0), per_task=int(budget.get("per_task") or 0))
     return res.finish()
 
 
@@ -454,6 +488,7 @@ def budget_exception(doc: dict) -> dict | None:
     """
     rows = [(i, e) for i, e in enumerate(doc.get("exceptions") or []) if isinstance(e, dict)
             and e.get("gate") == "token_budget" and not e.get("removed_at") and not e.get("test_ids")
+            and not e.get("inherited_from")
             and e.get("approver") and e.get("reason") and e.get("timestamp")]
     if rows:
         i, e = rows[-1]
@@ -474,12 +509,42 @@ def _limit(exc: dict) -> int | None:
     return value if value > 0 else None
 
 
-def _accept(res: Result, doc: dict, spent: int, reserve: int = 0) -> None:
-    """Budget findings a person accepted become WARN naming the exception; past its --budget-limit they stay BLOCK."""
+def exception_ceiling(exc: dict, per_task: int) -> tuple[int | None, str]:
+    """The spend a token_budget exception covers, and how that number was reached (I58).
+
+    An explicit --budget-limit wins. Without one, a person said "continue" once: that covers what was spent when they
+    said it plus one more per_task, not every token after. An older record with no `budget_spent` gets twice per_task.
+    """
+    limit = _limit(exc)
+    if limit:
+        return limit, "its --budget-limit"
+    try:
+        per_task = int(per_task or 0)
+        spent = int(exc.get("budget_spent") or 0)
+    except (TypeError, ValueError):
+        return None, ""
+    if per_task <= 0:
+        return None, ""
+    if spent > 0:
+        return spent + per_task, f"{spent:,} spent when it was recorded plus one per_task {per_task:,}"
+    return 2 * per_task, f"no --budget-limit and no recorded spend: twice per_task {per_task:,}"
+
+
+def recorded_spend(manifest_path: str) -> int:
+    """The task's budgeted spend in the last usage report beside the manifest (0 when there is none)."""
+    try:
+        data = json.loads(Path(manifest_path).with_name("usage.json").read_text(encoding="utf-8"))
+        return int(((data.get("overall") or {}).get("budgeted")) or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return 0
+
+
+def _accept(res: Result, doc: dict, spent: int, reserve: int = 0, per_task: int = 0) -> None:
+    """Budget findings a person accepted become WARN naming the exception; past its ceiling they stay BLOCK."""
     exc = budget_exception(doc)
     if not exc:
         return
-    limit = _limit(exc)
+    limit, basis = exception_ceiling(exc, per_task)
     res.inputs["token_budget_exception"] = exc["ref"]
     for f in res.findings:
         if f.severity != BLOCK:
@@ -489,7 +554,7 @@ def _accept(res: Result, doc: dict, spent: int, reserve: int = 0) -> None:
             continue
         need = spent + (reserve if is_reserve else 0)
         if limit and f.rule_id in ("USE-003", "USE-014") and need > limit:
-            f.message += f"; past the {limit:,} that token_budget exception {exc['ref']} allowed"
+            f.message += f"; past the {limit:,} that token_budget exception {exc['ref']} allowed ({basis})"
             f.remediation = "WAITING_FOR_USER: a new exception with a higher --budget-limit, split the task, or abort"
             continue
         f.severity = WARN
@@ -543,6 +608,77 @@ def _wall(doc: dict, budget: dict, res: Result, manifest_path: str) -> None:
         res.add("USE-016", WARN, f"tasks this week have {week:.0f} min of wall clock, past 80% of {weekly} min")
 
 
+def current_context(manifest_path: str, doc: dict) -> tuple[int, str] | None:
+    """The main session's context on its latest call: (tokens, transcript), or None when there is no transcript.
+
+    The newest main transcript of the task's clone is the session running this command; its last call is the
+    context the next call re-reads. Only the tail of the file is read.
+    """
+    paths = [p for p in doc.get("usage_transcripts") or [] if Path(p).is_file()]
+    if not paths and doc.get("started_at"):
+        try:
+            paths = discover(manifest_path, doc["started_at"])
+        except (OSError, ValueError):
+            paths = []
+    files = []
+    for p in paths:
+        try:
+            files.append((Path(p).stat().st_mtime, Path(p)))
+        except OSError:
+            continue
+    if not files:
+        return None
+    newest = max(files)[1]
+    try:
+        with newest.open("rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            fh.seek(max(0, size - 2_000_000))
+            tail = fh.read().decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    for line in reversed(tail):
+        if '"compact_boundary"' in line:
+            # B146: the first tool call after /compact runs before its message (and usage) is written, so the newest
+            # usage line was the pre-compact one: MOSIP-45835's push was refused at "152,480" right after a compact.
+            try:
+                if (json.loads(line) or {}).get("subtype") == "compact_boundary":
+                    return 0, str(newest)
+            except ValueError:
+                pass
+            continue
+        if '"usage"' not in line:
+            continue
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        msg = d.get("message") if isinstance(d.get("message"), dict) else None
+        u = (msg or {}).get("usage")
+        if isinstance(u, dict):
+            ctx = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+            return ctx, str(newest)
+    return None
+
+
+def compact_required(manifest_path: str, doc: dict) -> str:
+    """USE-019: at a forward transition under Claude Code, the main session's live context is over context_warn."""
+    if os.environ.get("CLAUDECODE") != "1" or os.environ.get("CREWLINE_SUBAGENT") == "1":
+        return ""
+    cur = current_context(manifest_path, doc)
+    if not cur:
+        return ""
+    try:
+        cap = int(load_budget(doc).get("context_warn") or 0)
+    except (OSError, ValueError, TypeError):
+        return ""
+    ctx, transcript = cur
+    if cap and ctx > cap:
+        return (f"main session context is {ctx:,} tokens, over context_warn {cap:,} ({Path(transcript).name}); "
+                "every call re-reads it")
+    return ""
+
+
 def compact_hint(manifest_path: str) -> str:
     """USE-013: the last usage report's peak context is over context_warn."""
     path = Path(manifest_path).with_name("usage.json")
@@ -584,9 +720,20 @@ def _refresh_from_transcripts(manifest_path: str) -> None:
         return
 
 
-def hook_check(manifest_path: str, tool: str = "", event: str = "") -> Result:
-    """SubagentStop, Agent/SendMessage, and every Nth hook call. SendMessage over cap is refused."""
-    res = Result("usage-hook", inputs={"manifest": manifest_path, "tool": tool, "event": event})
+def _names_agent(name: str, target: str) -> bool:
+    """`agent-<id>` (transcript stem) against a SendMessage `to` / SubagentStop id, with or without the prefix."""
+    t = target.strip()
+    return bool(t) and (name == t or name == f"agent-{t}" or name.removeprefix("agent-") == t.removeprefix("agent-"))
+
+
+def hook_check(manifest_path: str, tool: str = "", event: str = "", target: str = "") -> Result:
+    """SubagentStop, Agent/SendMessage, and every Nth hook call. SendMessage over cap is refused.
+
+    Spawning a fresh subagent (Agent/Task) is the remedy for an oversized one, so it is not refused because an older,
+    finished subagent went over its cap. SendMessage is checked against its target; with no target named, every
+    subagent that is not finished.
+    """
+    res = Result("usage-hook", inputs={"manifest": manifest_path, "tool": tool, "event": event, "target": target})
     stop = event in ("SubagentStop", "subagentStop")
     watched = tool in ("SendMessage", "Agent", "Task") or stop or event in ("PostToolUse", "postToolUse")
     if not watched and not _tick(manifest_path):
@@ -607,10 +754,14 @@ def hook_check(manifest_path: str, tool: str = "", event: str = "") -> Result:
     budget = data.get("budget") or load_budget(doc)
     if tool in ("SendMessage", "Agent", "Task") and not stop:
         _reserve(doc, budget, data, res)
-    if tool in ("SendMessage", "Agent", "Task") or stop:
+    if tool == "SendMessage" or stop:
         cap, ctx = int(budget.get("per_subagent") or 0), int(budget.get("context_warn") or 0)
         for name, row in (data.get("by_agent") or {}).items():
             if name == "main":
+                continue
+            if target and not _names_agent(name, target):
+                continue
+            if not target and row.get("finished"):
                 continue
             spent, peak = int(row.get("budgeted") or 0), int(row.get("peak_context") or 0)
             if (cap and spent > cap) or (ctx and peak > ctx):
@@ -619,7 +770,7 @@ def hook_check(manifest_path: str, tool: str = "", event: str = "") -> Result:
                         remediation="start a fresh subagent with the packet; do not SendMessage this one")
     _wall(doc, budget, res, manifest_path)
     spent = int(res.inputs.pop("_spent", 0) or 0) or int(((data.get("overall") or {}).get("budgeted")) or 0)
-    _accept(res, doc, spent, int(res.inputs.pop("_reserve", 0) or 0))
+    _accept(res, doc, spent, int(res.inputs.pop("_reserve", 0) or 0), int(budget.get("per_task") or 0))
     return res.finish()
 
 

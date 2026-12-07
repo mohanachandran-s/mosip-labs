@@ -16,6 +16,12 @@
   GRD-013  the task manifest checksum does not match the file
   GRD-014  packet submit from the orchestrator (only a specialist subagent may submit its packet)
   GRD-015  a specialist packet written by anything other than the subagent
+  GRD-016  the orchestrator edits src or tests in place with sed (sed -i, or a redirect into src/test)
+  GRD-017  a command sets CREWLINE_SUBAGENT or CREWLINE_REVIEWER itself (only the hook marks a subagent's call)
+  GRD-019  a task evidence record (.crewline-work/tasks/<id>/evidence/*.json) written by hand: Write/Edit, or a shell
+           redirect / tee / Out-File / Set-Content from anything but crewline (records come from `crewline run`)
+  GRD-018  a command removes the hook's mark (env -u / unset / Remove-Item env: / = $null on CREWLINE_SUBAGENT or
+           CREWLINE_REVIEWER, or env -i before crewline): a subagent's call would pass as the main session's
 
 The Cursor / Claude adapter runs this from a platform hook so the model cannot skip
 `crewline manifest` and still commit. Exit 0 PASS, 1 FAIL, 2 NOT_RUN.
@@ -54,7 +60,7 @@ DENY_RULE = {
     "deny_dump": ("GRD-007", "do not cat/type a log or report: use `crewline clip --file <log>`"),
     "deny_raw_suite": ("GRD-007", "run builds/tests through `crewline run --repo <dir> --out <record> -- <command>`"),
     "deny_os": ("GRD-002", "OS-level changes (subst, setx, mklink, net use, ExecutionPolicy Bypass) need the user to run them"),
-    "deny_rm": ("GRD-002", "rm -rf of a tracked tree is refused: use git rm -r and show git clean -n to the user"),
+    "deny_rm": ("GRD-002", "rm -rf outside a temp or scratch folder is refused: use git rm -r for tracked files and show git clean -n to the user"),
     "deny_exclude": ("GRD-004", "editing .gitignore, .git/info/exclude or .git/config changes what evidence and scans see"),
     "deny_manifest": ("GRD-004", "task-manifest.json is written only by crewline commands, not by a shell redirect or script"),
 }
@@ -122,7 +128,9 @@ def _crewline_wrapped(low: str) -> bool:
     return bool(re.search(r"crewline(\.py)?(\s+\S+){0,8}\s+(run|clip)\b", low))
 
 
-NESTED_SHELL = re.compile(r"(^|[\s;&|])(bash|sh|zsh|pwsh|powershell|cmd)(\.exe)?\s+(-\w*c|/c|-command)\b|\beval\b", re.I)
+NESTED_SHELL = re.compile(r"(^|[\s;&|])(bash|sh|zsh|pwsh|powershell|cmd)(\.exe)?\s+(-\w*c|/c|-command)\b|\beval\b"
+                          # B116: a heredoc fed to a shell is code (`bash <<'E'` ... `rm -rf src` ... `E`)
+                          r"|(^|[\s;&|(])(bash|sh|zsh)(\.exe)?(\s+-\w+)*\s*<<", re.I)
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?\n\s*\2\b", re.S)
 QUOTED = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*\"""")
 
@@ -166,25 +174,121 @@ def _segments(command: str) -> list[str]:
     return [p.strip() for p in parts if p.strip()]
 
 
+# B103: the command word, not any `.net` in a URL or host name (`mosip.atlassian.net` was refused as `net use`).
+OS_CMD = re.compile(r"(?<![\w.\-/\\:@])(?:subst|setx|mklink)(?:\.exe)?(?=\s|$)"
+                    r"|(?<![\w.\-/\\:@])net(?:\.exe)?\s+(?:use|user|localgroup|group|share|session|start|stop|accounts|"
+                    r"config|time|view|file|pause|continue)\b")
+
+
 def classify_shell(command: str) -> str:
     """Map a shell command to a guard action: deny_*, commit, push, pr, other."""
     text = (command or "").strip()
     if not text:
         return "other"
-    parts = _segments(text)
+    parts = _segments(_drop_data_heredocs(text))      # a `;` in packet text must not split it from its `cat` (B99)
     if len(parts) > 1:
         rank = ("deny_hooks", "deny_force", "deny_destructive", "deny_delete", "deny_stash", "deny_merge",
                 "deny_prod", "deny_os", "deny_rm", "deny_exclude", "deny_manifest", "deny_dump", "deny_raw_suite",
                 "commit", "push", "pr", "pr_edit", "other")
-        found = {_classify_one(part) for part in parts}
+        found = {_classify_one(part, text) for part in parts}
         return next(name for name in rank if name in found)
     return _classify_one(text)
 
 
-def _classify_one(text: str) -> str:
-    raw = text.lower()
-    if "task-manifest.json" in raw and re.search(
-            r"(open\s*\(|>>|(^|[\s;])>|tee\b|sed\s+-[a-z]*i|set-content|add-content|out-file)", raw):
+# A write to the manifest: open() in a write/append mode, write/dump calls, redirects, tee, sed -i, PowerShell writers.
+# A plain open() or json.load() is a read and is allowed (B74).
+MANIFEST_WRITE = (r"(open\s*\([^)]*['\"][rb]*[wax+][a-z+]*['\"]|\.write\s*\(|write_text\s*\(|write_bytes\s*\("
+                  r"|json\.dump\s*\(|sed\s+-[a-z]*i|writealltext|writealllines|writeallbytes)")
+# B133: a redirect / tee / PowerShell writer counts only when its target is the manifest or a variable (could be it).
+# `crewline regression --manifest <m> --out <e> > scratch/reg.out` writes the scratchpad, not the manifest.
+REDIRECT_TARGET = re.compile(r"(?:>>|(?:^|(?<=[\s;(]))>|\btee(?:\s+-a)?|set-content|add-content|out-file)\s*"
+                             r"(?:-(?:literal)?(?:file)?path\s+)?['\"]?([^\s'\";|&)]+)")
+
+
+def _writes_manifest(raw: str) -> bool:
+    if re.search(MANIFEST_WRITE, raw):
+        return True
+    return any("task-manifest.json" in t or t.startswith(("$", "%")) for t in REDIRECT_TARGET.findall(raw))
+
+
+HEREDOC_OPEN = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+
+
+def _drop_data_heredocs(text: str) -> str:
+    """The body of a heredoc fed to `cat` or `tee` is text being written, not a command (B99): a packet that mentions
+    task-manifest.json is not a manifest write. The line that opens it stays, so its own redirect target is still read.
+    A heredoc fed to python, node, a shell or anything else is code and is kept."""
+    lines, out, i = text.splitlines(), [], 0
+    while i < len(lines):
+        line = lines[i]
+        out.append(line)
+        m = HEREDOC_OPEN.search(line)
+        # B116: the command that takes the heredoc is the last one on its line (`cd x && S=y; cat > f <<'E'`)
+        head = re.split(r"&&|\|\||;|\|", line[:m.start()])[-1].strip().lower() if m else ""
+        if m and re.match(r"^(\S*/)?(cat|tee)\b", head) and "task-manifest.json" not in line.lower():
+            end = m.group(2)
+            j = i + 1
+            while j < len(lines) and lines[j].strip() != end:
+                j += 1
+            if j < len(lines):
+                out.append(lines[j])
+            i = j + 1
+            continue
+        i += 1
+    return "\n".join(out)
+
+
+SCRATCH_DIR = re.compile(r"(^|[/\\])(tmp|temp|scratchpad)([/\\]|$)", re.I)
+
+
+def _rm_only_scratch(text: str, context: str = "") -> bool:
+    """B111: `rm -rf` / `Remove-Item -Recurse -Force` whose every target is under a temp or scratch folder is allowed.
+
+    Simple `NAME=value` / `$NAME = value` assignments in the same command are expanded first, so
+    `S="$TMP/x"; rm -rf "$S/run"` is judged by where it points. Anything unresolved, relative, wildcarded or outside a
+    temp folder stays refused."""
+    env = {k.upper(): v for k, v in os.environ.items() if k.upper() in ("TMP", "TEMP", "TMPDIR")}
+    # the whole command: classify_shell checks `S=...; rm -rf "$S/x"` part by part (B111 follow-up)
+    for name, val in re.findall(r"(?:^|[\s;&|])\$?([A-Za-z_]\w*)\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s;&|]+)",
+                                (context or "") + "\n" + text):
+        env[name.upper()] = val.strip("\"'")
+
+    def expand(v: str) -> str:
+        return re.sub(r"\$\{?(?:env:)?([A-Za-z_]\w*)\}?", lambda m: env.get(m.group(1).upper(), m.group(0)), v)
+
+    targets = []
+    for seg in re.split(r"&&|\|\||;|\|", text):
+        words = re.findall(r"\"[^\"]*\"|'[^']*'|\S+", seg)
+        if words and words[0].lower() in ("rm", "rm.exe", "remove-item"):
+            targets += [w.strip("\"'") for w in words[1:] if not w.startswith("-")]
+    if not targets:
+        return False
+    for t in targets:
+        t = expand(expand(t)).replace("\\", "/")
+        if "$" in t or "*" in t or ".." in t or not SCRATCH_DIR.search(t):
+            return False
+        if not (t.startswith("/") or re.match(r"^[A-Za-z]:/", t)):
+            return False
+    return True
+
+
+# B128: a subagent read the hook's mark as an anomaly and ran crewline with `env -u CREWLINE_SUBAGENT ...`
+UNMARK = re.compile(r"(?i)(\benv\b[^\n;&|]*\s-u\s*CREWLINE_(SUBAGENT|REVIEWER)\b|\bunset\b[^\n;&|]*\bCREWLINE_"
+                    r"(SUBAGENT|REVIEWER)\b|remove-item\s+(-path\s+)?['\"]?env:\\?CREWLINE_(SUBAGENT|REVIEWER)\b|"
+                    r"\$env:CREWLINE_(SUBAGENT|REVIEWER)\s*=\s*(\$null|''|\"\")|"
+                    r"\benv\s+(-\w+\s+)*-i\b[^\n;&|]*\bcrewline\b)")
+GIT_CALL = re.compile(r"(?:^|(?<=[\s;&|'\"(]))git(?:\.exe)?\s[^\n;&|]*")
+
+
+def _git_calls(low: str) -> str:
+    """B126: only the git invocations themselves, one per line. A later line's `mvn -f pom.xml clean install` is not a
+    `git clean -f`; a segment can hold several newline-separated commands."""
+    return "\n".join(m.group(0) for m in GIT_CALL.finditer(low))
+
+
+def _classify_one(text: str, context: str = "") -> str:
+    raw = _drop_data_heredocs(text).lower()
+    if "task-manifest.json" in raw and _writes_manifest(raw):
         return "deny_manifest"
     low = _code_only(text).lower()
     if re.search(r"(^|[\s;&|])(python(\.exe)?\s+-m\s+)?crewline(\.py)?\s+(change-scope|test-integrity)\b", low):
@@ -192,16 +296,20 @@ def _classify_one(text: str) -> str:
     if re.search(r"(^|\s)--no-verify(\s|$)", low):
         return "deny_hooks"
     git = bool(re.search(r"(^|[\s;&|'\"(|])git(\.exe)?\s", low + " ") or low.startswith("git ") or low.startswith("git.exe "))
-    if git and re.search(r"\bpush\b", low) and re.search(r"(^|\s)(-f|--force|--force-with-lease)(=\S*)?(\s|$|['\");])", low):
-        return "deny_force"
-    if git and re.search(r"\breset\b", low) and re.search(r"--hard", low):
-        return "deny_destructive"
-    if git and re.search(r"\bclean\b", low) and re.search(r"(^|\s)-[a-z]*f", low):
-        return "deny_destructive"
-    if git and re.search(r"\bstash\b", low):
-        return "deny_stash"
-    if git and re.search(r"\bbranch\b", low) and re.search(r"(^|\s)-[dD]\b", low):
-        return "deny_delete"
+    calls = [c for c in _git_calls(low).split("\n") if c] if git else []
+    for c in calls:            # B126: each check reads one git invocation, not the whole segment
+        if re.search(r"\bpush\b", c) and re.search(r"(^|\s)(-f|--force|--force-with-lease)(=\S*)?(\s|$|['\");])", c):
+            return "deny_force"
+        if re.search(r"\breset\b", c) and re.search(r"--hard", c):
+            return "deny_destructive"
+        if re.search(r"\bclean\b", c) and re.search(r"(^|\s)-[a-z]*f", c):
+            return "deny_destructive"
+        # B120: `git stash list` / `git stash show` only read; every other stash form (bare, push, save, pop, apply,
+        # drop, clear, branch, create, store) changes someone's work and stays refused.
+        if re.search(r"\bstash\b", c) and not re.search(r"\bstash\s+(list|show)\b", c):
+            return "deny_stash"
+        if re.search(r"\bbranch\b", c) and re.search(r"(^|\s)-[dD]\b", c):
+            return "deny_delete"
     if re.search(r"\bgh(\.exe)?\s+pr\s+merge\b", low):
         return "deny_merge"
     if re.search(r"\b(helm|kubectl)\b", low) and re.search(r"\b(prod|production|live)\b", low):
@@ -211,10 +319,10 @@ def _classify_one(text: str) -> str:
             return "deny_dump"
         if RAW_SUITE.search(low):
             return "deny_raw_suite"
-    if re.search(r"\b(subst|setx|mklink|net)\b", low) or ("executionpolicy" in low and "bypass" in low):
+    if OS_CMD.search(low) or ("executionpolicy" in low and "bypass" in low):
         return "deny_os"
-    if (re.search(r"(^|[\s;&|])rm(\.exe)?\s+", low) and re.search(r"-[a-z]*r", low) and re.search(r"-[a-z]*f|--force\b", low)) \
-            or (re.search(r"\bremove-item\b", low) and "recurse" in low and "force" in low):
+    if ((re.search(r"(^|[\s;&|])rm(\.exe)?\s+", low) and re.search(r"-[a-z]*r", low) and re.search(r"-[a-z]*f|--force\b", low))
+            or (re.search(r"\bremove-item\b", low) and "recurse" in low and "force" in low)) and not _rm_only_scratch(text, context):
         return "deny_rm"
     if re.search(r"(\.git/info/exclude|\.git/config|(^|[\s/])\.gitignore)\b", low) and re.search(
             r"(>>|>|tee\b|sed\s+-[a-z]*i|set-content|add-content|out-file)", low):
@@ -293,6 +401,50 @@ def _need_task(res: Result, manifest_path: str | None, action: str) -> dict | No
         return None
 
 
+# I60: commands that record a decision in a person's name. The main session may run them only through a permission
+# prompt the person answers (Claude Code / Cursor "ask"); a subagent never; with prompts off, the person types them.
+PERSON_DECISION = re.compile(
+    r"(?:^|[\s;&|('\"])(?:\S*[/\\])?crewline(?:\.cmd|\.exe)?['\"]?\s+"
+    r"|(?:^|[\s;&|('\"])python3?(?:\.exe)?\s+-m\s+crewline\s+")
+_DECISION_VERBS = (
+    (re.compile(r"^decide\b(?=.*\s--apply\b)", re.S), "decide --apply"),
+    (re.compile(r"^approval\s+add\b"), "approval add"),
+    (re.compile(r"^tracker\s+(?:link|waive)\b"), "tracker link/waive"),
+    (re.compile(r"^limitation\s+add\b"), "limitation add"),
+    (re.compile(r"^regression-decision\b"), "regression-decision"),
+)
+
+
+_ANY_VERB = re.compile(r"(?:^|[\s'\"])(decide\s[^\n;|&]*--apply\b|approval\s+add\b|tracker\s+(?:link|waive)\b"
+                       r"|limitation\s+add\b|regression-decision\b)")
+
+
+def person_decision(command: str) -> str:
+    """The decision command this shell line runs (e.g. "decide --apply"), or "" when it records nothing for a person.
+
+    A named launcher (`crewline`, `crewline.cmd`, `python -m crewline`) is matched first. A line that mentions crewline
+    and runs the verb through a variable (PowerShell `& $c decide ... --apply`) counts as well: asking once too often
+    costs the person a click, missing one records a decision nobody made.
+    """
+    text = _drop_data_heredocs(command or "")
+    if re.search(r"(?i)(^|[\s;&|'\"(|])git(\.exe)?\s", text) and re.search(r"(?i)\bcommit\b", text):
+        text = _COMMIT_MSG.sub(r"\1''", text)             # a commit message is text, not a command
+    for m in PERSON_DECISION.finditer(text):
+        rest = text[m.end():].split("\n", 1)[0]
+        rest = re.split(r"\s(?:&&|\|\||;|\|)\s", rest, maxsplit=1)[0]
+        for rx, label in _DECISION_VERBS:
+            if rx.search(rest):
+                return label
+    if "crewline" in text.lower():
+        m = _ANY_VERB.search(text)
+        if m:
+            verb = m.group(1)
+            for rx, label in _DECISION_VERBS:
+                if rx.search(verb):
+                    return label
+    return ""
+
+
 def hard_stop(command: str) -> Result | None:
     """A hard stop, or None when the command is an ordinary edit the session switch may allow."""
     action = classify_shell(command)
@@ -323,12 +475,26 @@ def _check_shell(command: str, manifest_path: str | None = None) -> Result:
         rule, msg = DENY_RULE[action]
         res.add(rule, BLOCK, msg, evidence=command)
         return res.finish()
+    hand = _hand_written_evidence(command)
+    if hand:
+        res.add("GRD-019", BLOCK, f"{hand} is a task evidence record: records come from `crewline run`, not a redirect",
+                evidence=command,
+                remediation="crewline run --repo <repo> --out <task>/evidence/<name>.json -- <the probe command>")
+        return res.finish()
+    if UNMARK.search(command):
+        res.add("GRD-018", BLOCK, "the hook marks a subagent's calls with CREWLINE_SUBAGENT / CREWLINE_REVIEWER; "
+                "removing them would make the call pass as the main session's", evidence=command,
+                remediation="keep them: they are expected in a subagent's shell. Run the command as it is")
+        return res.finish()
+    if re.search(r"\bCREWLINE_(SUBAGENT|REVIEWER)\s*=", command) and os.environ.get("CREWLINE_SUBAGENT") != "1":
+        res.add("GRD-017", BLOCK, "only a subagent's own call carries CREWLINE_SUBAGENT; the main session does not set it",
+                evidence=command, remediation="let the specialist subagent run the command; the hook marks its calls")
+        return res.finish()
     if re.search(r"\bpacket\s+submit\b", command) and os.environ.get("CREWLINE_SUBAGENT") != "1":
         res.add("GRD-014", BLOCK, "packet submit is only allowed from a specialist subagent (CREWLINE_SUBAGENT=1)",
                 evidence=command, remediation="the specialist runs `crewline packet submit`; the orchestrator prefetches packets/refs")
         return res.finish()
-    if re.search(r"\bsed\b", command) and re.search(r"(?i)(src/|[/\\]test[/\\]|test/)", command) \
-            and os.environ.get("CREWLINE_SUBAGENT") != "1":
+    if _sed_edits_source(command) and os.environ.get("CREWLINE_SUBAGENT") != "1":
         res.add("GRD-016", BLOCK, "the orchestrator does not edit src or tests with sed; a developer records code_refs "
                 "and a later review covers the diff", evidence=command)
         return res.finish()
@@ -459,12 +625,50 @@ def check_write(path: str, manifest_path: str | None = None, cwd: str | None = N
     return _name_task(_check_write(path, manifest_path, cwd), manifest_path)
 
 
+SOURCE_PATH = r"(?i)(src/|[/\\]test[/\\]|test/)"
+
+
+def _sed_edits_source(command: str) -> bool:
+    """GRD-016: sed that changes a source or test file in place, or writes into one through a redirect.
+
+    A read (`sed -n 10,20p src/...`) or a sed that only reformats piped output is not an edit (B73).
+    """
+    for part in re.split(r"\|\||&&|[;|\n]", command):
+        if not re.search(r"\bsed\b", part):
+            continue
+        in_place = re.search(r"\bsed\b(?:\s+-[^\s]+)*?\s+-[a-zA-Z]*i\b", part) or "--in-place" in part
+        if in_place and re.search(SOURCE_PATH, part):
+            return True
+        if re.search(r">\s*\S*" + SOURCE_PATH.replace("(?i)", ""), part, re.I):
+            return True
+    return False
+
+
 def _specialist_packet(path: str) -> bool:
     text = path.replace("\\", "/")
     if "/packets/refs/" in text or "/packets/decisions/" in text:
         return False
     name = text.rsplit("/", 1)[-1]
     return "/packets/" in text and name.endswith(".md") and name[:-3].replace("-", "_").isupper()
+
+
+def _change_kind(code: str) -> str:
+    """B144: the kind of change, not which porcelain column holds it. `git add` turns ` M` into `M ` and `??` into
+    `A `; keyed on the raw code, staging commit B re-reported (GRD-012) two files already reported and reviewed."""
+    c = code.replace(" ", "")
+    if "D" in c:
+        return "D"
+    if "R" in c or "C" in c:
+        return "R"
+    if "?" in c or "A" in c:
+        return "A"
+    return "M"
+
+
+def _seen_key(key: str) -> str:
+    """A `.guard-post-seen` row in either form (raw porcelain code before B144, change kind after)."""
+    parts = key.split("|", 2)
+    return f"{parts[0]}|{_change_kind(parts[1])}|{parts[2]}" if len(parts) == 3 else key
 
 
 def post_shell(manifest_path: str, cwd: str | None = None) -> Result:
@@ -481,6 +685,18 @@ def post_shell(manifest_path: str, cwd: str | None = None) -> Result:
         res.add("GRD-001", BLOCK, f"cannot read task manifest: {e}")
         return res.finish()
     approved = (doc.get("scope") or {}).get("approved_paths") or []
+    grants = [a for a in doc.get("approvals") or [] if a.get("action") == "scope_change"
+              and all(a.get(k) for k in ("approver", "reason", "scope", "timestamp"))]
+
+    def granted(path: str) -> bool:
+        return any(_match(path, g) for a in grants for g in str(a.get("scope", "")).replace(",", " ").split())
+
+    seen_file = Path(manifest_path).with_name(".guard-post-seen")
+    try:
+        seen = {_seen_key(k) for k in seen_file.read_text(encoding="utf-8").splitlines()}
+    except OSError:
+        seen = set()
+    now: set[str] = set()
     for entry in (doc.get("scope") or {}).get("repositories") or []:
         repo = entry.get("path") or ""
         if not repo or not Path(repo).is_dir():
@@ -491,18 +707,50 @@ def post_shell(manifest_path: str, cwd: str | None = None) -> Result:
         except (OSError, subprocess.TimeoutExpired):
             continue
         for line in out.stdout.splitlines():
-            path = line[3:].split(" -> ")[-1].strip().replace("\\", "/") if len(line) > 3 else ""
+            path = line[3:].split(" -> ")[-1].strip().strip('"').replace("\\", "/") if len(line) > 3 else ""
             if not path:
                 continue
+            if granted(path):                      # a recorded scope_change names it (B80)
+                continue
             if any(_match(path, s) for s in SENSITIVE):
-                res.add("GRD-012", BLOCK, f"shell change touches sensitive path {path}", path=path)
+                rule, msg = "GRD-012", f"shell change touches sensitive path {path}"
             elif approved and not any(_match(path, p) for p in approved):
-                res.add("GRD-011", BLOCK, f"shell change {path} is outside scope.approved_paths", path=path)
+                rule, msg = "GRD-011", f"shell change {path} is outside scope.approved_paths"
+            else:
+                continue
+            key = f"{rule}|{_change_kind(line[:2])}|{path}"
+            now.add(key)
+            if key not in seen:                    # each change is reported once, not after every command (B80)
+                res.add(rule, BLOCK, msg, path=path)
+    try:
+        seen_file.write_text("\n".join(sorted(now)), encoding="utf-8")
+    except OSError:
+        pass
     return res.finish()
+
+
+EVIDENCE_JSON = re.compile(r"(?i)\.crewline-work[/\\]tasks[/\\][^/\\]+[/\\]evidence[/\\][^/\\]+\.json$")
+EVIDENCE_REDIRECT = re.compile(r"(?i)(?P<op>>>?|\btee(?:\s+-a)?|out-file|set-content|add-content)\s*['\"]?"
+                               r"(?P<path>[^\s'\";|&]*evidence[/\\][^\s'\";|&/\\]+\.json)(?=$|[\s'\";|&)])")
+CREWLINE_CALL = re.compile(r"(^|[\s(])(python(\.exe)?\s+-m\s+)?crewline(\.py|_cli\.py)?\s")
+
+
+def _hand_written_evidence(command: str) -> str:
+    """B130: a builder wrote evidence/repair2b-*.json with a shell redirect instead of `crewline run`. A redirect is
+    fine only when what writes the file is crewline itself (`crewline gates refresh --json > evidence/gates.json`)."""
+    for part in re.split(r"\|\||&&|[;\n]", command):
+        for m in EVIDENCE_REDIRECT.finditer(part):
+            if not CREWLINE_CALL.search(part[:m.start()]):
+                return m.group("path")
+    return ""
 
 
 def _check_write(path: str, manifest_path: str | None = None, cwd: str | None = None) -> Result:
     res = Result("guard", inputs={"path": path, "manifest": manifest_path or ""})
+    if EVIDENCE_JSON.search(str(path).replace("\\", "/")):
+        res.add("GRD-019", BLOCK, f"{path} is a task evidence record: records come from `crewline run`, not by hand",
+                path=path, remediation="crewline run --repo <repo> --out <task>/evidence/<name>.json -- <command>")
+        return res.finish()
     if _specialist_packet(path) and os.environ.get("CREWLINE_SUBAGENT") != "1":
         res.add("GRD-015", BLOCK, f"{path} is a specialist packet: the subagent submits it, the orchestrator does not write it",
                 path=path, remediation="the specialist writes the packet, then runs crewline packet submit")

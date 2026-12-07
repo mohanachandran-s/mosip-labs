@@ -1084,7 +1084,7 @@ def test_scope_filename_probe_inherit_and_gate_owners(svc, tmp_path, monkeypatch
     assert second.status == "PASS"
     copied = json.loads(Path(second.inputs["manifest"]).read_text(encoding="utf-8"))
     assert copied["approvals"][0]["inherited_from"] == "T-first"
-    assert copied["tracker"]["key"] == "MOSIP-1"
+    assert copied.get("tracker", {}).get("key") != "MOSIP-1"          # B105: each task links its own ticket
 
 
 def test_readiness_impl_quality_and_tested_commit(svc, tmp_path, monkeypatch):

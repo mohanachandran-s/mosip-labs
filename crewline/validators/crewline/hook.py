@@ -8,11 +8,13 @@ Git: print findings to stderr, exit 0 PASS / 1 FAIL.
 from __future__ import annotations
 
 import json
+import os
+import re
 import sys
 from pathlib import Path
 
 from . import session, version, workspace
-from .guard import check_read, check_shell, check_write, find_active_manifest, hard_stop
+from .guard import check_read, check_shell, check_write, find_active_manifest, hard_stop, person_decision
 from .result import BLOCK
 
 SESSION_CONTEXT = (
@@ -35,6 +37,27 @@ def _permission(res, *, ask_on_fail: bool = False) -> dict:
     return {"permission": "deny", "user_message": msg, "agent_message": msg}
 
 
+# I60: modes where Claude Code shows the person a permission prompt for a hook's "ask". bypassPermissions and dontAsk
+# may not; plan mode does not run commands. An absent mode (Cursor, older Claude Code) still supports "ask".
+PROMPT_MODES = {"", "default", "acceptEdits", "auto"}
+
+
+def _decision_prompt(payload: dict, command: str, decision: str) -> dict:
+    """APR-003 by the person's own click: the exact command is shown to them and runs only if they allow it."""
+    if str(payload.get("agent_id") or "").strip() or os.environ.get("CREWLINE_SUBAGENT") == "1":
+        msg = (f"Crewline guard: APR-003: a subagent cannot record a person's decision ({decision}). Hand back; the "
+               "main session runs it so the person can allow it.")
+        return {"permission": "deny", "user_message": msg, "agent_message": msg}
+    mode = str(payload.get("permission_mode") or "")
+    if mode not in PROMPT_MODES:
+        msg = (f"Crewline guard: APR-003: permission prompts are off in this session ({mode}), so the person runs "
+               f"this {decision} themselves. Give them the exact command to type with `!` in front.")
+        return {"permission": "deny", "user_message": msg, "agent_message": msg}
+    msg = (f"Crewline APR-003: this command records a decision in your name ({decision}). Allow it only if you "
+           "made this decision; Deny and tell the agent what to change otherwise.")
+    return {"permission": "ask", "user_message": msg, "agent_message": msg}
+
+
 def to_claude(cursor_out: dict, event: str) -> dict:
     if event in ("PostToolUse", "postToolUse"):
         text = cursor_out.get("additional_context") or cursor_out.get("agent_message") or cursor_out.get("user_message") or ""
@@ -48,6 +71,8 @@ def to_claude(cursor_out: dict, event: str) -> dict:
         return {"decision": "block",
                 "reason": cursor_out.get("agent_message") or cursor_out.get("user_message") or ""}
     if "additional_context" in cursor_out:
+        if event and event not in CONTEXT_EVENTS:
+            return {"systemMessage": cursor_out["additional_context"]}
         return {"hookSpecificOutput": {
             "hookEventName": event or "SessionStart",
             "additionalContext": cursor_out["additional_context"],
@@ -57,9 +82,66 @@ def to_claude(cursor_out: dict, event: str) -> dict:
         "hookEventName": event or "PreToolUse",
         "permissionDecision": perm,
     }}
+    if isinstance(cursor_out.get("updated_input"), dict):
+        out["hookSpecificOutput"]["updatedInput"] = cursor_out["updated_input"]
     if perm != "allow":
         out["hookSpecificOutput"]["permissionDecisionReason"] = cursor_out.get("agent_message") or cursor_out.get("user_message") or ""
     return out
+
+
+def _mark_subagent(payload: dict) -> None:
+    """Claude Code puts `agent_id` in a hook's input when the call comes from a subagent (not the main session).
+
+    The specialist rails (GRD-014 packet submit, GRD-015 packet write, readiness reviews) read CREWLINE_SUBAGENT, but
+    nothing set it inside the hook process, so no subagent could ever submit a packet. The hook sets it from the input
+    for this one process and clears it otherwise, so the main session cannot claim it through its environment.
+    """
+    if str(payload.get("agent_id") or "").strip():
+        os.environ["CREWLINE_SUBAGENT"] = "1"
+    else:
+        os.environ.pop("CREWLINE_SUBAGENT", None)
+
+
+def mark_subagent_command(payload: dict, out: dict) -> dict:
+    """B106: carry the subagent mark into the crewline command a subagent runs.
+
+    `_mark_subagent` sets CREWLINE_SUBAGENT only inside the hook process. The checks inside the command itself (REC-003
+    readiness reviews, APR-003 in approval add and decide) read the command's own environment, which never had it, so
+    a reviewer subagent could not record its review. For an allowed Bash or PowerShell call from a subagent that runs
+    crewline, the hook rewrites the command to set the variable first (Claude Code `updatedInput`). The main session
+    never gets it, and GRD-017 still refuses a main-session command that sets it.
+    """
+    if not str(payload.get("agent_id") or "").strip() or out.get("permission", "allow") != "allow":
+        return out
+    tool = str(payload.get("tool_name") or "")
+    inp = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else None
+    command = str((inp or {}).get("command") or "")
+    if tool not in ("Bash", "PowerShell") or "crewline" not in command.lower() or "CREWLINE_SUBAGENT" in command:
+        return out
+    # B121: REC-005 takes an implementation / fresh-context reviewer's id from CREWLINE_REVIEWER, and nothing set it,
+    # so no reviewer subagent could record its review. The id is the subagent's own agent_id, never a typed value.
+    agent = re.sub(r"[^A-Za-z0-9_.-]", "", str(payload.get("agent_id") or ""))[:80]
+    if tool == "PowerShell":
+        prefix = f"$env:CREWLINE_SUBAGENT='1'; $env:CREWLINE_REVIEWER='{agent}'; "
+    else:
+        prefix = f"export CREWLINE_SUBAGENT=1 CREWLINE_REVIEWER={agent}; "
+    return {**out, "permission": "allow", "updated_input": {**inp, "command": prefix + command}}
+
+
+def _agent_target(payload: dict) -> str:
+    """The subagent a SendMessage goes to, or the one a SubagentStop is about; "" when the payload does not say."""
+    inp = payload.get("tool_input") or payload.get("input") or {}
+    if isinstance(inp, dict) and inp.get("to"):
+        return str(inp["to"])
+    if payload.get("agent_id"):
+        return str(payload["agent_id"])
+    path = str(payload.get("agent_transcript_path") or "")
+    return Path(path).stem if path else ""
+
+
+# Claude Code accepts hookSpecificOutput.additionalContext only for these events; any other event (PreCompact,
+# Stop, Notification, ...) rejects the whole output, so its text goes out as systemMessage instead.
+CONTEXT_EVENTS = {"PreToolUse", "UserPromptSubmit", "SessionStart", "PostToolUse"}
 
 
 def _path_from(payload: dict) -> str:
@@ -148,7 +230,11 @@ def handle(mode: str, payload: dict, cwd: str | None = None) -> dict:
         if tool == "Task":
             tool = "Agent"
         event = str(payload.get("hook_event_name") or "")
-        return _permission(usage.hook_check(manifest, tool, event))
+        if event in ("SubagentStop", "subagentStop"):
+            # B108: stopping is the remedy for a subagent over its budget. Refusing the stop made it take another
+            # turn per refusal (1.27M -> 1.30M weighted in seconds on MOSIP-45835) and it could never end.
+            return {"permission": "allow"}
+        return _permission(usage.hook_check(manifest, tool, event, _agent_target(payload)))
     if mode == "post":
         if not manifest:
             return {"permission": "allow"}
@@ -169,7 +255,13 @@ def handle(mode: str, payload: dict, cwd: str | None = None) -> dict:
         msg = ("Crewline resume written before compact. " + brief).strip()
         return {"user_message": msg, "additional_context": msg}
     if mode == "shell":
-        return _permission(check_shell(_command_from(payload), manifest))
+        command = _command_from(payload)
+        out = _permission(check_shell(command, manifest))
+        if out.get("permission") == "allow":
+            decision = person_decision(command)
+            if decision:
+                return _decision_prompt(payload, command, decision)
+        return out
     if mode == "write":
         return _permission(check_write(_path_from(payload), manifest, _cwd_from(payload)))
     if mode == "read":
@@ -265,9 +357,12 @@ def main(argv: list[str] | None = None) -> int:
     except json.JSONDecodeError:
         payload = {}
     protocol = detect_protocol(payload, flag_claude, flag_cursor)
+    _mark_subagent(payload)
     if mode == "auto":
         mode = detect_mode(payload)
     out = handle_plugin(mode, payload) if plugin else handle(mode, payload)
+    if protocol == "claude" and mode == "shell":
+        out = mark_subagent_command(payload, out)
     if out.get("additional_context") == "":
         return 0                                   # nothing to say: print nothing
     if protocol == "cursor" and plugin and out.get("additional_context") and "ACTIVE" in out["additional_context"]:
@@ -280,6 +375,12 @@ def main(argv: list[str] | None = None) -> int:
         out["additional_context"] += (" Cursor: run `python .cursor/crewline.py rule` before the first change and follow it; "
                                      "validators run as `python .cursor/crewline.py <command>`.")
     event = str(payload.get("hook_event_name") or ("SessionStart" if mode == "session" else "PreToolUse"))
+    if protocol == "claude" and event in ("PreCompact", "preCompact"):
+        # Claude Code uses a PreCompact hook's plain stdout as instructions for the compaction summary
+        text = out.get("additional_context") or out.get("user_message") or ""
+        if text:
+            sys.stdout.write(text + "\n")
+        return 0
     if protocol == "claude":
         out = to_claude(out, event)
     sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")

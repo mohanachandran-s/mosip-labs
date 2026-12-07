@@ -33,7 +33,9 @@ FIELDS = ("approver", "reason", "scope", "timestamp")
 
 
 def _exception(doc: dict, gate: str) -> dict | None:
-    return next((e for e in doc.get("exceptions") or [] if e.get("gate") == gate and all(e.get(k) for k in FIELDS)), None)
+    from .manifest import foreign
+    return next((e for e in doc.get("exceptions") or [] if e.get("gate") == gate and all(e.get(k) for k in FIELDS)
+                 and not e.get("removed_at") and not foreign(e)), None)
 
 
 def run(manifest_path: str) -> Result:
@@ -51,14 +53,15 @@ def run(manifest_path: str) -> Result:
     if kind not in ALLOWED:
         res.add("BEV-001", BLOCK, f"test_plan.environment_kind={kind!r}: need branch-deployed-env, local-stack, "
                 "local-test-rig or post-merge-deferred (open-questions Q8: an env that runs the branch build)",
-                remediation="name how the branch build gets onto a non-prod env, or a local-stack; never treat "
-                "api-internal.released as the branch")
+                remediation="crewline test-plan set --kind <kind> --environment \"<how the branch build runs>\"; "
+                "never treat api-internal.released as the branch")
     if kind == "post-merge-deferred":
         if not _exception(doc, "system_tests"):
             res.add("BEV-002", BLOCK, "post-merge-deferred needs an attributed system_tests exception "
                     "(environment + date); results stay DEFERRED and become a follow-up task")
     if kind in {"branch-deployed-env", "local-stack", "local-test-rig"} and not env:
-        res.add("BEV-003", BLOCK, "environment_kind set but test_plan.environment is empty")
+        res.add("BEV-003", BLOCK, "environment_kind set but test_plan.environment is empty",
+                remediation="crewline test-plan set --environment \"<where and how the branch build runs>\"")
     if kind == "local-test-rig":
         changed = [f.replace("\\", "/") for f in (doc.get("implementation") or {}).get("changed_files") or []]
         outside = [f for f in changed if not TEST_RIG.search("/" + f.lstrip("/"))]

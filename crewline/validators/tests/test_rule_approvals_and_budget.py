@@ -118,7 +118,7 @@ def test_token_budget_exception_turns_use003_and_use004_into_warn(tmp_path):
     res = usage.report(m, [str(tr)])
     assert _finding(res, "USE-003").severity == BLOCK and _finding(res, "USE-004").severity == BLOCK
     exc = {"action": "gate_exception", "gate": "token_budget", "approver": "mohan", "reason": "continue",
-           "scope": "task", "timestamp": "2026-11-19T10:05:00Z"}
+           "scope": "task", "timestamp": "2026-11-19T10:05:00Z", "budget_spent": 4500}   # I58: covers 4500 + per_task
     m, tr = _over_budget(tmp_path, [exc])
     res = usage.report(m, [str(tr)])
     use003, use004 = _finding(res, "USE-003"), _finding(res, "USE-004")
@@ -151,7 +151,11 @@ def test_reserve_refusal_honours_the_exception_but_subagent_hygiene_does_not(tmp
     }), encoding="utf-8")
     res = usage.hook_check(m, "Agent", "PreToolUse")
     found = [(f.severity, f.message.startswith(usage.RESERVE)) for f in res.findings if f.rule_id == "USE-014"]
-    assert (WARN, True) in found and (BLOCK, False) in found
+    assert (WARN, True) in found                       # the reserve refusal honours the exception
+    assert (BLOCK, False) not in found                 # a fresh subagent is the remedy: spawning one is not refused
+    res = usage.hook_check(m, "SendMessage", "PreToolUse", target="dev-1")
+    found = [(f.severity, f.message.startswith(usage.RESERVE)) for f in res.findings if f.rule_id == "USE-014"]
+    assert (BLOCK, False) in found                     # continuing the oversized subagent still is
 
 
 def test_budget_limit_only_on_a_token_budget_exception(tmp_path):

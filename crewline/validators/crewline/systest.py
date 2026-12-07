@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import yaml
@@ -63,9 +64,56 @@ def _under(path: str, root: str, project: str) -> bool:
     return bool(path) and (_abs(path) == full or _abs(path).startswith(full + "/"))
 
 
+SCRIPT_ARG = re.compile(r"[\w./\\:-]+\.(?:sh|bash|ps1|cmd|bat)\b")
+
+
+def runner_for(command: str, cwd: str, project: str) -> str:
+    """B127: a repository script the command runs that drives `project` (its text names the folder), e.g. the
+    module's `./run-local.sh test`, which runs the api-test TestRig from the repository root. '' when none."""
+    for arg in SCRIPT_ARG.findall(command or ""):
+        path = Path(arg) if Path(arg).is_absolute() else Path(cwd or ".") / arg
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if re.search(r"(^|[/\\\"'$}\s])" + re.escape(project.strip("/")) + r"([/\\\"'\s]|$)", text, re.M):
+            return arg
+    return ""
+
+
+def _testng_report(rec: dict) -> bool:
+    paths = [str(rec.get("report") or "")] + [str(p) for p in rec.get("reports") or []]
+    return any(re.search(r"(testng-results\.xml|[/\\]testng-report([/\\]|$))", p) for p in paths if p)
+
+
 def ran_in(rec: dict, root: str, project: str) -> bool:
-    """A `crewline run` record ran inside `project` of the repository at `root` (its cwd)."""
-    return _under(str(rec.get("cwd") or ""), root, project)
+    """A `crewline run` record ran inside `project` of the repository at `root` (its cwd), or ran a repository
+    script that drives `project` and kept a TestNG report (B127)."""
+    if _under(str(rec.get("cwd") or ""), root, project):
+        return True
+    cwd = str(rec.get("cwd") or "")
+    return bool(_under(cwd, root, ".") or _abs(cwd) == _abs(root)) and _testng_report(rec) and \
+        bool(runner_for(str(rec.get("command") or ""), cwd, project))
+
+
+def _kept_from(candidate: str, root: str, project: str) -> bool:
+    """B142: the candidate is a report a suite run kept (`<task>/evidence/reports/<run>/...`, the copy regression is
+    told to read), and the run record `<task>/evidence/<run>.json` that kept it ran `project` (`ran_in`).
+    MOSIP-45835: `./run-local.sh test` kept testrig/ under evidence/reports/system-tests/, so REG-008 found no
+    regression "inside api-test" although that run was the api-test suite."""
+    p = Path(candidate)
+    parts = [x.lower() for x in p.parts]
+    for i in range(len(parts) - 2, 0, -1):
+        if parts[i] == "reports" and parts[i - 1] == "evidence" and i + 1 < len(parts):
+            evidence = Path(*p.parts[:i])
+            run = p.parts[i + 1]
+            try:
+                rec = json.loads((evidence / f"{run}.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return False
+            kept = {_abs(r) for r in rec.get("reports") or [] if isinstance(r, str)}
+            return _abs(candidate) in kept and ran_in(rec, root, project)
+    return False
 
 
 def compared(rec: dict, root: str, project: str) -> bool:
@@ -74,7 +122,8 @@ def compared(rec: dict, root: str, project: str) -> bool:
     A report copied into the worktree from another checkout has no `tested_commit` for this HEAD.
     """
     inputs = rec.get("inputs") or {}
-    if not _under(str(inputs.get("candidate") or ""), root, project):
+    cand = str(inputs.get("candidate") or "")
+    if not _under(cand, root, project) and not _kept_from(cand, root, project):
         return False
     tested = str(inputs.get("tested_commit") or "")
     current = repo_head(root)

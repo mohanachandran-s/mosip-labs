@@ -21,7 +21,9 @@
   TSK-010  worktree: create the task worktree and enable the plugin in it; context is found, not copied (ADR-0009)
   TSK-011  new: a --repo is not a git checkout, or no clone at all (the task would land in the plugin cache)   BLOCK
   TSK-012  close: record final_report_ref (--report), remove clean task worktrees, apply FINAL_REPORT -> DONE
-  TSK-013  activate: another open task shares this checkout and it has uncommitted changes                  BLOCK
+  TSK-013  activate: another open task shares this checkout and has uncommitted changes in its scope         BLOCK
+           (a dirty path that task's approved_paths or scope_change grants cover and this task's do not;
+           a task with no approved_paths covers every path)
 
 Workspace: CREWLINE_TASKS=<dir>, else `new --repo <clone>`, else <clone>/.crewline-work/tasks/ in a repository with .crewline/, else <core>/tasks/
 (see workspace.py).
@@ -123,9 +125,23 @@ def _budget_note(doc: dict) -> str:
         try:
             data = json.loads(usage.read_text(encoding="utf-8"))
             overall = data.get("overall") or {}
-            cap = (data.get("budget") or {}).get("per_task")
-            return f"tokens {overall.get('total', 0)}/{cap}"
-        except (OSError, ValueError):
+            budget = data.get("budget") or {}
+            cap, metric = budget.get("per_task"), budget.get("metric") or "weighted"
+            spent = overall.get("budgeted", overall.get(metric, 0)) or 0
+            note = f"tokens {metric} {int(spent):,}/{int(cap):,}" if cap else f"tokens {metric} {int(spent):,}"
+            # I61: with a person's token_budget exception in force, the figure that matters is its ceiling, not the
+            # default per_task ("14,764,518/4,000,000 (3.7x)" read as an overrun while 26M was approved).
+            from . import usage as _usage
+            exc = _usage.budget_exception(doc) if cap else None
+            limit = _usage.exception_ceiling(exc, cap)[0] if exc else None
+            if limit:
+                note = f"tokens {metric} {int(spent):,}/{int(limit):,} approved (default {int(cap):,})"
+                if spent > limit:
+                    note += f" ({spent / limit:.1f}x)"
+            elif cap and spent > cap:
+                note += f" ({spent / cap:.1f}x)"
+            return note
+        except (OSError, ValueError, TypeError):
             pass
     return "tokens unmetered (run crewline usage, or Cursor fire-break)"
 
@@ -358,8 +374,43 @@ def _repo_paths(doc: dict) -> set[str]:
             if r.get("path") and Path(r["path"]).is_dir()}
 
 
+def _dirty_paths(repo: Path) -> list[str]:
+    """Repo-relative paths with uncommitted changes (both sides of a rename), untracked files included."""
+    out = []
+    for line in gitio.git(repo, "status", "--porcelain", "--untracked-files=all", check=False).splitlines():
+        entry = line[3:].strip()
+        for part in entry.split(" -> "):
+            part = part.strip().strip('"').replace("\\", "/")
+            if part:
+                out.append(part)
+    return out
+
+
+def _covers(doc: dict, path: str) -> bool | None:
+    """Whether the task's plan covers `path`: an approved_paths glob or a recorded scope_change grant.
+
+    None when the task has no approved_paths yet: its scope is unknown, so it is taken to cover every path.
+    """
+    from .change_scope import _match
+    approved = (doc.get("scope") or {}).get("approved_paths") or []
+    if not approved:
+        return None
+    if any(_match(path, p) for p in approved):
+        return True
+    for a in doc.get("approvals") or []:
+        if a.get("action") == "scope_change" and all(a.get(k) for k in ("approver", "reason", "scope", "timestamp")):
+            if any(_match(path, g) for g in str(a.get("scope", "")).replace(",", " ").split()):
+                return True
+    return False
+
+
 def _dirty_shared(doc: dict, task_id: str) -> str:
-    """Another open task lists the same checkout, and that checkout has uncommitted changes."""
+    """Another open task shares this checkout and has uncommitted changes in its own scope.
+
+    A dirty path blocks when the other task covers it and this task does not. Uncommitted work that belongs to this
+    task (it covers the path) does not block, even if a committed, still-open task once covered the same file
+    (MOSIP-45836 behind MOSIP-45834 and MOSIP-45841, both committed and waiting for push).
+    """
     mine = _repo_paths(doc)
     if not mine:
         return ""
@@ -367,9 +418,13 @@ def _dirty_shared(doc: dict, task_id: str) -> str:
         if tid == task_id or other.get("current_state") in workspace.TERMINAL_STATES or other.get("outcome") in workspace.TERMINAL_OUTCOMES:
             continue
         for shared in mine & _repo_paths(other):
-            dirty = gitio.git(Path(shared), "status", "--porcelain", check=False).strip()
-            if dirty:
-                return f"{shared} has uncommitted changes while {tid} is open"
+            dirty = _dirty_paths(Path(shared))
+            if not dirty:
+                continue
+            theirs = [p for p in dirty if _covers(other, p) is not False and not _covers(doc, p)]
+            if theirs:
+                shown = ", ".join(theirs[:5]) + (f" (+{len(theirs) - 5} more)" if len(theirs) > 5 else "")
+                return f"{shared} has uncommitted changes in {tid}'s scope ({shown}) while {tid} is open"
     return ""
 
 
@@ -472,12 +527,13 @@ def run(action: str, task_id: str | None = None, task_type: str | None = None,
             if src is None:
                 res.add("TSK-001", BLOCK, err)
                 return res.finish()
-            keep = {"create_tracker_item", "create_tracker_subtasks", "base_branch", "gate_exception", "worktree_exception"}
+            # B105: only the person's base-branch and worktree choice carry over. Gate and budget exceptions,
+            # tracker approvals and the tracker record were decided for the other task's work.
+            from .manifest import INHERITABLE_APPROVALS, INHERITABLE_GATES
             doc["approvals"] = [{**a, "inherited_from": inherit} for a in src.get("approvals") or []
-                                if a.get("action") in keep]
-            doc["exceptions"] = [{**e, "inherited_from": inherit} for e in src.get("exceptions") or []]
-            if src.get("tracker"):
-                doc["tracker"] = dict(src["tracker"])
+                                if a.get("action") in INHERITABLE_APPROVALS and not a.get("consumed_by")]
+            doc["exceptions"] = [{**e, "inherited_from": inherit} for e in src.get("exceptions") or []
+                                 if e.get("gate") in INHERITABLE_GATES and not e.get("removed_at")]
         if from_jira and no_ticket:
             res.add("TSK-002", BLOCK, "pass either --from-jira or --no-ticket, not both")
             return res.finish()
