@@ -9,6 +9,18 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.26.0
+
+- **B130: a task evidence record cannot be written by hand (GRD-019).** In MOSIP-45835 repair 2 the builder wrote
+  `evidence/repair2b-live.json` and `repair2b-smoke.json` with a shell redirect, so the records carried no command,
+  commit or exit code that crewline had seen. The guard now refuses the Write/Edit tool on
+  `.crewline-work/tasks/<id>/evidence/*.json`, and a redirect, `tee`, `Out-File`, `Set-Content` or `Add-Content` into
+  one unless crewline itself is what writes it (`crewline gates refresh --json > evidence/gates.json` still passes).
+  Kept reports under `evidence/reports/` are not records and stay writable. Fix: `crewline run --repo <repo> --out
+  <task>/evidence/<name>.json -- <the probe command>`.
+
+MINOR: new rule GRD-019.
+
 ## 0.25.0
 
 - **B126: the git checks read only the git invocation.** The MOSIP-45835 repair builder's multi-line command had

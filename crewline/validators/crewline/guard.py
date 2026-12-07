@@ -18,6 +18,8 @@
   GRD-015  a specialist packet written by anything other than the subagent
   GRD-016  the orchestrator edits src or tests in place with sed (sed -i, or a redirect into src/test)
   GRD-017  a command sets CREWLINE_SUBAGENT or CREWLINE_REVIEWER itself (only the hook marks a subagent's call)
+  GRD-019  a task evidence record (.crewline-work/tasks/<id>/evidence/*.json) written by hand: Write/Edit, or a shell
+           redirect / tee / Out-File / Set-Content from anything but crewline (records come from `crewline run`)
   GRD-018  a command removes the hook's mark (env -u / unset / Remove-Item env: / = $null on CREWLINE_SUBAGENT or
            CREWLINE_REVIEWER, or env -i before crewline): a subagent's call would pass as the main session's
 
@@ -464,6 +466,12 @@ def _check_shell(command: str, manifest_path: str | None = None) -> Result:
         rule, msg = DENY_RULE[action]
         res.add(rule, BLOCK, msg, evidence=command)
         return res.finish()
+    hand = _hand_written_evidence(command)
+    if hand:
+        res.add("GRD-019", BLOCK, f"{hand} is a task evidence record: records come from `crewline run`, not a redirect",
+                evidence=command,
+                remediation="crewline run --repo <repo> --out <task>/evidence/<name>.json -- <the probe command>")
+        return res.finish()
     if UNMARK.search(command):
         res.add("GRD-018", BLOCK, "the hook marks a subagent's calls with CREWLINE_SUBAGENT / CREWLINE_REVIEWER; "
                 "removing them would make the call pass as the main session's", evidence=command,
@@ -693,8 +701,28 @@ def post_shell(manifest_path: str, cwd: str | None = None) -> Result:
     return res.finish()
 
 
+EVIDENCE_JSON = re.compile(r"(?i)\.crewline-work[/\\]tasks[/\\][^/\\]+[/\\]evidence[/\\][^/\\]+\.json$")
+EVIDENCE_REDIRECT = re.compile(r"(?i)(?P<op>>>?|\btee(?:\s+-a)?|out-file|set-content|add-content)\s*['\"]?"
+                               r"(?P<path>[^\s'\";|&]*evidence[/\\][^\s'\";|&/\\]+\.json)(?=$|[\s'\";|&)])")
+CREWLINE_CALL = re.compile(r"(^|[\s(])(python(\.exe)?\s+-m\s+)?crewline(\.py|_cli\.py)?\s")
+
+
+def _hand_written_evidence(command: str) -> str:
+    """B130: a builder wrote evidence/repair2b-*.json with a shell redirect instead of `crewline run`. A redirect is
+    fine only when what writes the file is crewline itself (`crewline gates refresh --json > evidence/gates.json`)."""
+    for part in re.split(r"\|\||&&|[;\n]", command):
+        for m in EVIDENCE_REDIRECT.finditer(part):
+            if not CREWLINE_CALL.search(part[:m.start()]):
+                return m.group("path")
+    return ""
+
+
 def _check_write(path: str, manifest_path: str | None = None, cwd: str | None = None) -> Result:
     res = Result("guard", inputs={"path": path, "manifest": manifest_path or ""})
+    if EVIDENCE_JSON.search(str(path).replace("\\", "/")):
+        res.add("GRD-019", BLOCK, f"{path} is a task evidence record: records come from `crewline run`, not by hand",
+                path=path, remediation="crewline run --repo <repo> --out <task>/evidence/<name>.json -- <command>")
+        return res.finish()
     if _specialist_packet(path) and os.environ.get("CREWLINE_SUBAGENT") != "1":
         res.add("GRD-015", BLOCK, f"{path} is a specialist packet: the subagent submits it, the orchestrator does not write it",
                 path=path, remediation="the specialist writes the packet, then runs crewline packet submit")
