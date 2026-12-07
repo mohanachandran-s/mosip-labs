@@ -9,6 +9,24 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.24.0
+
+- **B125: `crewline triage` records the failure's class, and the repair loop counts its attempts.** On MOSIP-45835 the
+  session reached FAILURE_TRIAGE and could not leave: FAILURE_TRIAGE -> IMPLEMENTATION needs
+  `repair.classification` (AUTOMATION or CODE_UNDER_CHANGE), and no command set it; the only way was a hand edit of the
+  manifest, which is forbidden. The repair counters were never incremented either, so the three-attempt cap and its
+  forced escalation could not trigger.
+  - New `crewline triage --class <class> --hypothesis "..." --evidence <record> [--fingerprint ...]`, only in
+    FAILURE_TRIAGE (TRI-001); a hypothesis and evidence that exists are required (TRI-002).
+  - Entering IMPLEMENTATION from FAILURE_TRIAGE as AUTOMATION / CODE_UNDER_CHANGE counts one attempt on that track and
+    records it in `repair.attempt_history` (outcome IN_PROGRESS). The next FAILURE_TRIAGE marks it STILL_FAILING;
+    reaching QUALITY_GATE or COMMIT_PR marks it FIXED. The cap of 3 per track now holds.
+  - TRN-002 on a classification guard names the triage command.
+- **Text output prints the remediation of a blocking finding** (`fix: ...` under it). It was only in `--json`, so a
+  refused session read crewline source to find the next command (also seen with GAT-004 and STK-001).
+
+MINOR: new command and rules TRI-001 / TRI-002; repair attempts are now counted against the cap.
+
 ## 0.23.0
 
 - **B124: a stack that fails before the suite runs can go to FAILURE_TRIAGE.** On MOSIP-45835 `./run-local.sh init`

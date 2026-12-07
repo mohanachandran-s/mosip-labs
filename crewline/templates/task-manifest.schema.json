@@ -368,7 +368,8 @@
                 "enum": [
                   "FIXED",
                   "STILL_FAILING",
-                  "NEW_FAILURE"
+                  "NEW_FAILURE",
+                  "IN_PROGRESS"
                 ]
               },
               "track": {

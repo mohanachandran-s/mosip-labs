@@ -897,7 +897,11 @@ def transition(manifest_path: str, to_state: str) -> Result:
     for guard in guards + extra:
         ok, why = ctx.holds(guard)
         if not ok:
-            res.add("MAN-007" if guard in extra else "TRN-002", BLOCK, f"guard not met for {to_state}: {why}")
+            fix = ("record the failure's class: crewline triage --class <AUTOMATION|CODE_UNDER_CHANGE|TEST_DATA|"
+                   "ENVIRONMENT|...> --hypothesis \"...\" --evidence evidence/<record>.json"
+                   if "repair.classification" in why and src == "FAILURE_TRIAGE" else None)
+            res.add("MAN-007" if guard in extra else "TRN-002", BLOCK, f"guard not met for {to_state}: {why}",
+                    remediation=fix)
     if to_state == "COMMIT_PR":
         _required_gates(ctx, res)
         from . import freshness
@@ -1427,10 +1431,28 @@ def apply(manifest_path: str, to_state: str, note: str = "") -> Result:
             if a.get("action") == action and not a.get("consumed_by") and not a.get("for_later"):
                 a["consumed_by"] = stamp
                 break
+    rep = doc.setdefault("repair", {"attempt_count": 0, "attempt_history": []})
+    hist = rep.setdefault("attempt_history", [])
+    open_try = next((h for h in reversed(hist) if h.get("outcome") == "IN_PROGRESS"), None)
+    if open_try and to_state == "FAILURE_TRIAGE":     # B125: the attempt did not clear the failure
+        open_try["outcome"] = "STILL_FAILING"
+    elif open_try and to_state in ("QUALITY_GATE", "COMMIT_PR"):
+        open_try["outcome"] = "FIXED"
+    if src == "FAILURE_TRIAGE" and to_state == "IMPLEMENTATION" and \
+            rep.get("classification") in ("AUTOMATION", "CODE_UNDER_CHANGE"):
+        # B125: one repair attempt per entry into the loop; the guard (count < cap) was checked before this
+        track = "dev" if rep["classification"] == "CODE_UNDER_CHANGE" else "sdet"
+        key = "dev_attempt_count" if track == "dev" else "attempt_count"
+        rep[key] = int(rep.get(key) or 0) + 1
+        tri = rep.get("triage") or {}
+        hist.append({"attempt": rep[key], "track": track, "hypothesis": tri.get("hypothesis") or note or "",
+                     "evidence_refs": tri.get("evidence_refs") or [], "changed_files": [], "outcome": "IN_PROGRESS",
+                     "started_at": at})
+        res.summary += f"; repair attempt {rep[key]} ({track})"
     if to_state == "FAILURE_TRIAGE":                  # each triage classifies its own failure (TRN-005 note)
-        stale = (doc.get("repair") or {}).get("classification")
+        stale = rep.get("classification")
         if stale:
-            doc["repair"]["classification"] = ""
+            rep["classification"] = ""
             res.summary += f"; cleared repair.classification {stale}"
     doc["current_state"] = to_state
     side = p.with_name(p.name + ".sha256")

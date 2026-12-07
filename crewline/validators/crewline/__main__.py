@@ -401,6 +401,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--file", dest="batch_file", action="append", default=[])
     p.add_argument("--container", dest="batch_container", action="append", default=[])
     p.add_argument("--evidence", dest="batch_evidence", default="")
+    p = sub.add_parser("triage", help="triage: classify the failure in FAILURE_TRIAGE (sets repair.classification)")
+    task_arg(p)
+    p.add_argument("--class", dest="triage_class", required=True,
+                   help="AUTOMATION | CODE_UNDER_CHANGE | APPLICATION | TEST_DATA | ENVIRONMENT | SPECIFICATION | UNKNOWN | SECURITY")
+    p.add_argument("--hypothesis", required=True, help="the root cause, in one or two sentences")
+    p.add_argument("--evidence", action="append", default=[], help="a record or log that shows it (repeatable)")
+    p.add_argument("--fingerprint", help="<test id>|<assertion or error code>|<HTTP status or exception type>")
     p = sub.add_parser("impl", help="impl record: implementation.robustness")
     p.add_argument("action", choices=["record"]); task_arg(p)
     p.add_argument("--reuse", required=True, help="file:line of the exception handler or error constant reused")
@@ -695,7 +702,7 @@ def main(argv: list[str] | None = None) -> int:
                            getattr(a, "inherit_from", None), getattr(a, "from_jira", None), getattr(a, "no_ticket", None))
         elif a.cmd in ("status", "review", "approval", "limitation", "tracker", "ac", "scope", "decision", "decide", "packet", "refs",
                        "fresh-review", "as-built",
-                       "results", "impl", "input-readiness", "quality-gate", "paths", "batch", "test-plan"):
+                       "results", "impl", "triage", "input-readiness", "quality-gate", "paths", "batch", "test-plan"):
             from . import records
             path = _task_manifest(getattr(a, "manifest", None), a.task_id)
             closed = False
@@ -726,6 +733,8 @@ def main(argv: list[str] | None = None) -> int:
                 res = records.import_results(path, a.results_from)
             elif a.cmd == "impl":
                 res = records.impl_record(path, a.reuse, a.notes)
+            elif a.cmd == "triage":
+                res = records.triage_record(path, a.triage_class, a.hypothesis, a.evidence, a.fingerprint)
             elif a.cmd == "batch":
                 res = records.batch_record(path, a.batch_id, a.batch_status, a.batch_file, a.batch_container,
                                            a.batch_evidence)

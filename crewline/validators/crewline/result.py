@@ -66,4 +66,7 @@ class Result:
             where = f"{f.path}:{f.line}" if f.line else f.path
             tag = f"APPROVED by {f.approved_by}" if f.approved_by else f.severity
             lines.append(f"  {tag:<8} {f.rule_id}  {where}  {f.message}")
+            # B125: the remediation was only in --json, so a refused session read crewline source for the next command
+            if f.remediation and f.severity == BLOCK and not f.approved_by:
+                lines.append(f"           fix: {f.remediation}")
         return "\n".join(lines)

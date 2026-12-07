@@ -5,6 +5,8 @@
   REC-006  an exception on a gate that is never waivable (secrets, requirement_clarity, requirement_fit) BLOCK
   MAN-010  an agent named as approver                                                                 BLOCK
   MAN-011  a reviewer who is an author of the change                                                  BLOCK
+  TRI-001  `triage` outside FAILURE_TRIAGE                                                             BLOCK
+  TRI-002  `triage` without a hypothesis, or without evidence that exists                              BLOCK
 
 Every write validates the whole manifest against the schema first; a refused write leaves the file as it was.
 A record says what a person decided or a reviewer returned. These commands do not decide: run them with what was said.
@@ -520,6 +522,39 @@ def batch_record(path: str, batch_id: str, status: str, files: list[str], contai
     if outside:
         res.add("REC-004", WARN, "batch files outside approved_paths: " + ", ".join(outside[:5]))
     return _save(path, doc, res, f"batch {batch_id} = {status}")
+
+
+TRIAGE_CLASSES = ("AUTOMATION", "CODE_UNDER_CHANGE", "APPLICATION", "TEST_DATA", "ENVIRONMENT", "SPECIFICATION",
+                  "UNKNOWN", "SECURITY")
+
+
+def triage_record(path: str, classification: str, hypothesis: str, evidence: list[str],
+                  fingerprint: str | None = None) -> Result:
+    """B125: the failure analyst's classification, the only way to set repair.classification (it gates the repair
+    loops and forced escalation). The repair attempt itself is counted when the task enters IMPLEMENTATION."""
+    res = Result("triage", inputs={"manifest": path, "classification": classification})
+    doc = _load(path)
+    if doc.get("current_state") != "FAILURE_TRIAGE":
+        res.add("TRI-001", BLOCK, f"triage is recorded in FAILURE_TRIAGE; the task is in {doc.get('current_state')}",
+                remediation="crewline manifest <manifest> --to FAILURE_TRIAGE --apply first")
+        return res.finish()
+    if classification not in TRIAGE_CLASSES:
+        res.add("REC-001", BLOCK, f"--class must be one of {', '.join(TRIAGE_CLASSES)}")
+        return res.finish()
+    task_dir = Path(path).resolve().parent
+    missing = [e for e in evidence if not (Path(e) if Path(e).is_absolute() else task_dir / e).exists()]
+    if not hypothesis.strip() or not evidence or missing:
+        res.add("TRI-002", BLOCK, "a classification needs --hypothesis and at least one --evidence that exists"
+                + (f" (not found: {', '.join(missing)})" if missing else ""),
+                remediation="--evidence takes a path relative to the task folder (evidence/system-tests.json) or absolute")
+        return res.finish()
+    rep = doc.setdefault("repair", {"attempt_count": 0, "dev_attempt_count": 0, "attempt_history": []})
+    rep["classification"] = classification
+    if fingerprint:
+        rep["failure_fingerprint"] = fingerprint
+    rep["triage"] = {"classification": classification, "hypothesis": hypothesis.strip(), "evidence_refs": evidence,
+                     "at": _now(), "by": os.environ.get("CREWLINE_REVIEWER") or "main"}
+    return _save(path, doc, res, f"repair.classification = {classification}")
 
 
 def impl_record(path: str, exception_reuse: str, hot_path_notes: str) -> Result:
