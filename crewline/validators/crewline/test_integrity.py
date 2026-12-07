@@ -98,10 +98,12 @@ def _freeze(root: Path, manifest_path: str | None, res: Result) -> None:
         known = {name: "" for name in list(frozen) + list(now)}
         for path, digest in now.items():
             if frozen.get(path) != digest and not _named(doc, path, known):
-                res.add("TIN-009", BLOCK, f"test changed after it was accepted: {path}", path=path, evidence=path)
+                res.add("TIN-009", BLOCK, f"test changed after it was accepted: {path}", path=path, evidence=path,
+                        remediation=f"a person approves this test change: crewline approval add --for test_change --target {path} --reason \"<why>\" --approver <person>")
         for path in frozen:
             if path not in now and not _named(doc, path, known):
-                res.add("TIN-009", BLOCK, f"accepted test removed: {path}", path=path, evidence=path)
+                res.add("TIN-009", BLOCK, f"accepted test removed: {path}", path=path, evidence=path,
+                        remediation=f"a person approves this test change: crewline approval add --for test_change --target {path} --reason \"<why>\" --approver <person>")
         return
     if any(f.severity == BLOCK and not f.approved_by for f in res.findings):
         return

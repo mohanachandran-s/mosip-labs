@@ -390,13 +390,42 @@ def refresh(manifest_path: str, state: str | None = None, every: bool = False, r
                 follow = _exception_follow_up(doc, name)
                 res.add("GAT-005", INFO, f"{gate}: EXCEPTED ({one.status}: {why})" + (f"; follow-up {follow}" if follow else ""))
             elif one.status != "PASS":
-                res.add("GAT-002", BLOCK, f"{gate}: {one.status}: {why}", remediation="fix it, or a human records an exception")
+                res.add("GAT-002", BLOCK, f"{gate}: {one.status}: {why}" + _first_blocks(items),
+                        remediation=_block_fix(items, out.relative_to(Path(manifest_path).parent).as_posix()))
             else:
                 res.add("GAT-001", INFO, f"{gate}: PASS")
     _record(manifest_path, fresh)
     if not names:
         res.add("GAT-003", INFO, f"no gate belongs to {state} on this template; --all refreshes every gate a command decides")
     return res.finish()
+
+
+def _open_blocks(items) -> list:
+    return [f for _, o in items for f in o.findings if f.severity == BLOCK and not f.approved_by]
+
+
+def _first_blocks(items, limit: int = 3) -> str:
+    """B135: name what blocks. MOSIP-45835 re-ran the 80 s `gates refresh --all` twice to learn that `test_integrity`
+    meant TIN-009 on two accepted tests and TIN-003 on one assertion."""
+    rows = _open_blocks(items)
+    if not rows:
+        return ""
+    shown = []
+    for f in rows[:limit]:
+        where = f" {f.path}" if f.path and f.path not in str(f.message) else ""
+        shown.append(f"{f.rule_id}{where}: {' '.join(str(f.message).split())[:160]}")
+    more = f"; +{len(rows) - limit} more" if len(rows) > limit else ""
+    return "\n           - " + "\n           - ".join(shown) + more
+
+
+def _block_fix(items, record: str) -> str:
+    fixes = []
+    for f in _open_blocks(items):
+        fix = (getattr(f, "remediation", None) or "").strip()
+        if fix and fix not in fixes:
+            fixes.append(fix)
+    head = "; ".join(fixes[:2]) if fixes else "fix it"
+    return f"{head}; or a human records an exception (full findings: {record})"
 
 
 def _safe(runner, r: Repo, name: str) -> Result:

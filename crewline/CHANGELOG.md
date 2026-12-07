@@ -9,6 +9,16 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.27.2
+
+- **B135: a blocking gate says what blocks it.** On MOSIP-45835, `gates refresh` printed `test_integrity: FAIL ...
+  (TIN-009)` with the fix line "fix it, or a human records an exception", so the session re-ran the 80 s refresh
+  twice to find the files. GAT-002 now lists up to three open blocking findings (rule, path, message), carries their
+  own fix lines, and names the saved gate record. TIN-009 now has a fix line of its own: `crewline approval add --for
+  test_change --target <path> --reason "<why>" --approver <person>`.
+
+PATCH.
+
 ## 0.27.1
 
 - **B129: a `crewline run` stop takes every process the run started.** A `--stall` stop on MOSIP-45835 killed only
