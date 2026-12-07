@@ -9,6 +9,21 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.21.0
+
+- **B122: STK-001 checks what a command can start, and only the stack's own config.** On MOSIP-45835 a builder's
+  `crewline run` of `docker compose ... config -q` (it only renders the compose model) was refused by STK-001, which
+  listed hosts from other tasks' worktrees under `.crewline-work/` and from `src/test/resources`. An earlier record
+  had been made through a wrapper script, which STK-001 did not look into.
+  - Read-only compose subcommands (config, ps, ls, images, version, port, top, logs) start nothing and are not checked.
+  - A command that runs a script file (.sh, .bash, .ps1, .cmd, .bat, .py) is checked by what the script runs, so a
+    wrapper no longer hides a `docker compose up` (stricter).
+  - The scan skips `.crewline-work/`, `.git` and `src/test/` (paths relative to the run's root, so a run inside a task
+    worktree still checks that worktree), and comment lines. A one-label host that is a service of a compose file in
+    the repository is the internal compose network. The finding names the file's relative path.
+
+MINOR: a stack started through a wrapper script is now checked.
+
 ## 0.20.0
 
 - **B121: a reviewer subagent can record its implementation or fresh-context review.** REC-005 takes the reviewer's
