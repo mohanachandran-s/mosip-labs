@@ -9,6 +9,17 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.27.1
+
+- **B129: a `crewline run` stop takes every process the run started.** A `--stall` stop on MOSIP-45835 killed only
+  the top process. Git Bash children lose their Windows parent link, so `taskkill /T` missed `bash -> run-local.sh
+  -> docker compose down -v`, and the orphan held compose until the next run's `stop --purge` hung. A watched run now
+  starts suspended inside a Windows Job Object (a process group elsewhere), and a stall, timeout or `--fail-on` stop
+  ends the whole job. The job does not kill on close, so services a command starts on purpose (`run-local.sh start`)
+  still outlive a normal exit.
+
+PATCH.
+
 ## 0.27.0
 
 - **B131: a fresh-context review of older code does not carry the task on (MAN-025).** MOSIP-45835 went back to

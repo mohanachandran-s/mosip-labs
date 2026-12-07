@@ -183,6 +183,51 @@ def _fail_on_hit(pattern: re.Pattern[str], text: str) -> str:
             return ""
 
 
+class _Tree:
+    """B129: every process the run starts, so a stop takes all of them. On Windows a Job Object (Git Bash children lose
+    their Windows parent link, so `taskkill /T` missed `bash -> run-local.sh -> docker compose` and the orphaned
+    `docker compose down` blocked the next run); elsewhere a process group. The job is not kill-on-close: a stack the
+    command starts on purpose (run-local.sh start) outlives a normal exit."""
+
+    def __init__(self) -> None:
+        self.job = None
+
+    def popen_kwargs(self) -> dict:
+        if os.name == "nt":
+            return {"creationflags": 0x00000004}            # CREATE_SUSPENDED: no child starts before it is in the job
+        return {"start_new_session": True}
+
+    def adopt(self, proc: subprocess.Popen) -> None:
+        if os.name != "nt":
+            return
+        import ctypes
+        k32, nt = ctypes.windll.kernel32, ctypes.windll.ntdll
+        handle = int(getattr(proc, "_handle", 0))
+        try:
+            job = k32.CreateJobObjectW(None, None)
+            if job and k32.AssignProcessToJobObject(job, handle):
+                self.job = job
+        finally:
+            nt.NtResumeProcess(handle)                       # always resume, in a job or not
+
+    def kill(self, proc: subprocess.Popen) -> None:
+        if self.job is not None:
+            import ctypes
+            ctypes.windll.kernel32.TerminateJobObject(self.job, 1)
+        if os.name != "nt":
+            try:
+                os.killpg(proc.pid, 9)
+            except OSError:
+                pass
+        _kill(proc)
+
+    def close(self) -> None:
+        if self.job is not None:
+            import ctypes
+            ctypes.windll.kernel32.CloseHandle(self.job)
+            self.job = None
+
+
 def _watch(argv: list[str], cwd: str, env: dict, log: Path, timeout_min: float | None,
            fail_on: str | None, stall_min: float | None = None, tick: float = 1.0) -> tuple[int, str]:
     """Run with the log on disk; stop on timeout, on a log idle for `stall_min`, or when the log matches `fail_on`.
@@ -190,9 +235,13 @@ def _watch(argv: list[str], cwd: str, env: dict, log: Path, timeout_min: float |
     pattern = re.compile(fail_on) if fail_on else None
     deadline = time.monotonic() + timeout_min * 60 if timeout_min else None
     with log.open("w", encoding="utf-8", errors="replace") as fh:
-        proc = subprocess.Popen(argv, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT, shell=False, env=env)
         if not pattern and not deadline and not stall_min:
+            proc = subprocess.Popen(argv, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT, shell=False, env=env)
             return proc.wait(), ""
+        tree = _Tree()
+        proc = subprocess.Popen(argv, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT, shell=False, env=env,
+                                **tree.popen_kwargs())
+        tree.adopt(proc)
         pos, why = 0, ""
         size, grew = -1, time.monotonic()
         while proc.poll() is None:
@@ -215,10 +264,11 @@ def _watch(argv: list[str], cwd: str, env: dict, log: Path, timeout_min: float |
             if not why and deadline and time.monotonic() > deadline:
                 why = f"--timeout {timeout_min:g} min"
             if why:
-                _kill(proc)
+                tree.kill(proc)
                 break
         fh.flush()
         code = proc.wait()
+        tree.close()
         if pattern and not why:
             try:
                 why = _fail_on_hit(pattern, log.read_text(encoding="utf-8", errors="replace"))
