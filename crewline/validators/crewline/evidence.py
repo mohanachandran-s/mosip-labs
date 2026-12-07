@@ -34,7 +34,7 @@ needs no guess of the total run time. The record says `stopped` and why.
   EVD-021  a test run that ignores test failures or skips tests                   WARN when recorded, BLOCK in the
            unit_tests / component_tests gate (B112)
 Inert files: `*.md`, `*.adoc`, `docs/**`, LICENSE, NOTICE, `.crewline-work/**`, plus `evidence.inert` in module.yaml. A record
-made before 0.11.1 has no `dirty_paths`, so for it any change is stale, as before.
+made before 0.12.0 has no `dirty_paths`, so for it any change is stale, as before.
 """
 from __future__ import annotations
 

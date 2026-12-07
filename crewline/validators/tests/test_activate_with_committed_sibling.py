@@ -1,4 +1,4 @@
-"""MOSIP-45836 (partner-management-services) on Crewline 0.11.1: the task could not be activated to commit its own work.
+"""MOSIP-45836 (partner-management-services) on a Crewline 0.12.0 pre-release: the task could not be activated to commit its own work.
 
 B94: TSK-013 refused `task activate` whenever another open task listed the same checkout and the checkout had any
 uncommitted change. MOSIP-45834 and MOSIP-45841 were committed and only waiting for a push, so they stayed open, and

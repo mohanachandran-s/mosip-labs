@@ -1,4 +1,4 @@
-"""MOSIP-45850 (partner-management-services) on Crewline 0.11.1: a 2-file bug fix could not reach COMMIT_PR.
+"""MOSIP-45850 (partner-management-services) on a Crewline 0.12.0 pre-release: a 2-file bug fix could not reach COMMIT_PR.
 
 B91: the `practice` and `http_contract` scans ran over the whole repository and every BLOCK became a transition BLOCK,
 with no base comparison and no approval route. About 30 findings that already sat on the task's base commit (actuator
