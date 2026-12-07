@@ -9,6 +9,27 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.27.0
+
+- **B131: a fresh-context review of older code does not carry the task on (MAN-025).** MOSIP-45835 went back to
+  IMPLEMENTATION twice for repairs. Each time implementation_review was recorded again, but the walk passed through
+  FRESH_CONTEXT_REVIEW in one second on the fresh-context verdict and packet from before both repairs. MAN-025 checked
+  only implementation_review, and only at COMMIT_PR. It now checks both code reviews against the commit and worktree
+  digest they were recorded on, when leaving FRESH_CONTEXT_REVIEW and at COMMIT_PR. Fix: `crewline fresh-review`,
+  then a new-context reviewer records `fresh_context_review` again.
+- **B132: `crewline regression` reads a run record.** `--baseline evidence/system-tests-base.json --candidate
+  evidence/system-tests.json` gave "empty run: baseline 0 / candidate 0". A crewline run record (a JSON object
+  with `argv`) is now read through the newest full report that run kept. A cucumber.json is still read as a report.
+- **B133: GRD-004 reads where a redirect writes.** `crewline regression --manifest <task-manifest.json> ... >
+  scratch/reg.out` was refused as a manifest write. A redirect, `tee`, `Set-Content`, `Add-Content` or `Out-File`
+  now counts only when its target is the manifest or a variable. Code writers (`open(..., 'w')`, `json.dump`,
+  `sed -i`, `WriteAllText`) are refused as before.
+- **B134: a kept `testrig/` folder is read from `testng-report/*full-report*.html`.** Before, regression walked the
+  junitreports XMLs and stopped on a path over Windows MAX_PATH (Errno 2). Long junit paths are now opened in their
+  extended-length form.
+
+MINOR: MAN-025 is stricter. B132-B134 refuse less.
+
 ## 0.26.0
 
 - **B130: a task evidence record cannot be written by hand (GRD-019).** In MOSIP-45835 repair 2 the builder wrote

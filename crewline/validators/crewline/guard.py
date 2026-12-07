@@ -198,8 +198,17 @@ def classify_shell(command: str) -> str:
 # A write to the manifest: open() in a write/append mode, write/dump calls, redirects, tee, sed -i, PowerShell writers.
 # A plain open() or json.load() is a read and is allowed (B74).
 MANIFEST_WRITE = (r"(open\s*\([^)]*['\"][rb]*[wax+][a-z+]*['\"]|\.write\s*\(|write_text\s*\(|write_bytes\s*\("
-                  r"|json\.dump\s*\(|>>|(^|[\s;])>|tee\b|sed\s+-[a-z]*i|set-content|add-content|out-file"
-                  r"|writealltext|writealllines|writeallbytes)")
+                  r"|json\.dump\s*\(|sed\s+-[a-z]*i|writealltext|writealllines|writeallbytes)")
+# B133: a redirect / tee / PowerShell writer counts only when its target is the manifest or a variable (could be it).
+# `crewline regression --manifest <m> --out <e> > scratch/reg.out` writes the scratchpad, not the manifest.
+REDIRECT_TARGET = re.compile(r"(?:>>|(?:^|(?<=[\s;(]))>|\btee(?:\s+-a)?|set-content|add-content|out-file)\s*"
+                             r"(?:-(?:literal)?(?:file)?path\s+)?['\"]?([^\s'\";|&)]+)")
+
+
+def _writes_manifest(raw: str) -> bool:
+    if re.search(MANIFEST_WRITE, raw):
+        return True
+    return any("task-manifest.json" in t or t.startswith(("$", "%")) for t in REDIRECT_TARGET.findall(raw))
 
 
 HEREDOC_OPEN = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
@@ -279,7 +288,7 @@ def _git_calls(low: str) -> str:
 
 def _classify_one(text: str, context: str = "") -> str:
     raw = _drop_data_heredocs(text).lower()
-    if "task-manifest.json" in raw and re.search(MANIFEST_WRITE, raw):
+    if "task-manifest.json" in raw and _writes_manifest(raw):
         return "deny_manifest"
     low = _code_only(text).lower()
     if re.search(r"(^|[\s;&|])(python(\.exe)?\s+-m\s+)?crewline(\.py)?\s+(change-scope|test-integrity)\b", low):

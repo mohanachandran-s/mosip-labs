@@ -19,6 +19,7 @@ from __future__ import annotations
 import glob
 import json
 import html
+import os
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -74,16 +75,27 @@ def junit_files(path: str | Path) -> list[Path]:
     p = Path(path)
     if p.is_file():
         return [p] if p.suffix == ".xml" else []
-    return sorted(p.rglob("TEST-*.xml")) if p.is_dir() else []
+    return sorted(_long(f) for f in p.rglob("TEST-*.xml")) if p.is_dir() else []
+
+
+def _long(f: Path) -> Path:
+    """B134: a kept junitreports/ file under .crewline-work/tasks/<id>/evidence/reports/ passes Windows MAX_PATH;
+    the extended-length form opens it."""
+    if os.name == "nt":
+        s = str(f.resolve())
+        if len(s) >= 240 and not s.startswith("\\\\?\\"):
+            return Path("\\\\?\\" + s)
+    return f
 
 
 def find_full_report(path: str | Path) -> Path:
     p = Path(path)
     if p.is_file():
         return p
-    hits = sorted(glob.glob(str(p / "*full-report*.html")))
-    if hits:
-        return Path(hits[-1])
+    for folder in (p, p / "testng-report"):          # B134: a kept `testrig/` copy holds it one level down
+        hits = sorted(glob.glob(str(folder / "*full-report*.html")))
+        if hits:
+            return Path(hits[-1])
     for folder in (p, p / "testng-report"):
         dsl = dsl_reports(folder)
         if dsl:

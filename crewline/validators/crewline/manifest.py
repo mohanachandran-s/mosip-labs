@@ -902,6 +902,8 @@ def transition(manifest_path: str, to_state: str) -> Result:
                    if "repair.classification" in why and src == "FAILURE_TRIAGE" else None)
             res.add("MAN-007" if guard in extra else "TRN-002", BLOCK, f"guard not met for {to_state}: {why}",
                     remediation=fix)
+    if src == "FRESH_CONTEXT_REVIEW" and to_state == "SYSTEM_TEST_EXECUTION":
+        _review_moved(doc, res)
     if to_state == "COMMIT_PR":
         _required_gates(ctx, res)
         from . import freshness
@@ -1033,23 +1035,37 @@ def _release_snapshots(doc: dict, res: Result) -> None:
                     remediation="pin a release version, or record the resolved snapshot timestamp on the dependency-security run")
 
 
-def _review_moved(doc: dict, res: Result) -> None:
+CODE_REVIEWS = ("implementation_review", "fresh_context_review")
+
+
+def _review_moved(doc: dict, res: Result, names: tuple[str, ...] = CODE_REVIEWS) -> None:
+    """B131: both code reviews must be of the tree that goes on. MOSIP-45835 re-ran implementation_review after two
+    repairs but walked through FRESH_CONTEXT_REVIEW in one second on the fresh-context verdict of the code before them."""
     reviews = doc.get("reviews") or {}
-    recorded = (reviews.get("reviewed_at_commit") or {}).get("implementation_review")
-    recorded_digest = (reviews.get("reviewed_at_digest") or {}).get("implementation_review")
     repos = (doc.get("scope") or {}).get("repositories") or []
     path = repos[0].get("path") if repos else ""
-    if not path or not (recorded or recorded_digest):
+    if not path:
         return
-    try:
-        from .gitio import head, worktree_digest
-        now = head(path) if recorded else ""
-        digest = worktree_digest(path) if recorded_digest else ""
-    except (RuntimeError, OSError):
-        return
-    if (recorded and now and now != recorded) or (recorded_digest and digest != recorded_digest):
-        res.add("MAN-025", BLOCK, "the checkout moved after implementation_review; record the review again",
-                remediation="crewline review record --review implementation_review")
+    now = digest = None
+    for name in names:
+        recorded = (reviews.get("reviewed_at_commit") or {}).get(name)
+        recorded_digest = (reviews.get("reviewed_at_digest") or {}).get(name)
+        if not (recorded or recorded_digest):
+            continue
+        try:
+            from .gitio import head, worktree_digest
+            if recorded and now is None:
+                now = head(path)
+            if recorded_digest and digest is None:
+                digest = worktree_digest(path)
+        except (RuntimeError, OSError):
+            return
+        if (recorded and now and now != recorded) or (recorded_digest and digest and digest != recorded_digest):
+            fix = ("crewline fresh-review, then a new-context reviewer records it: crewline review record --review "
+                   "fresh_context_review" if name == "fresh_context_review"
+                   else "crewline review record --review implementation_review")
+            res.add("MAN-025", BLOCK, f"the checkout moved after {name}; the review is of other code: record it again",
+                    remediation=fix)
 
 
 def _security_reopen(doc: dict, res: Result) -> None:
