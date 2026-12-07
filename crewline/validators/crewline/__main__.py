@@ -374,6 +374,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--approver"); p.add_argument("--reason")
     p.add_argument("--scope", default="this task"); p.add_argument("--subtasks", action="store_true")
     p.add_argument("--key"); p.add_argument("--url")
+    p.add_argument("--title", help="for link: the ticket's title")
     p = sub.add_parser("ac", help="ac add or import: record acceptance criteria")
     p.add_argument("action", choices=["add", "import"]); task_arg(p)
     p.add_argument("--ac", dest="ac_id", help="criterion id, e.g. AC-1"); p.add_argument("--text", dest="ac_text")
@@ -732,7 +733,7 @@ def main(argv: list[str] | None = None) -> int:
                 from . import decide
                 res = decide.run(path, a.decision_file, a.decide_apply)
             elif a.cmd == "tracker" and a.action == "link":
-                res = records.tracker_link(path, a.key or "", a.url or "", a.approver or "")
+                res = records.tracker_link(path, a.key or "", a.url or "", a.approver or "", a.title)
             elif a.cmd == "tracker" and a.action == "preview":
                 res = records.tracker_preview(path)
             elif a.cmd == "tracker":

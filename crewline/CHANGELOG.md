@@ -9,6 +9,22 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.28.1
+
+- **B143: `gates refresh` keeps a task's PASS when the checkout holds work that is not the task's (GAT-006 WARN).**
+  `gates refresh --all` on T3 (PR_CLOSEOUT, committed) and MOSIP-45850 (COMMIT_PR) read the shared checkout that held
+  MOSIP-45835's work, and overwrote their PASS records with 587 change_scope BLOCKs. A recorded PASS is now kept, with
+  GAT-006 naming why, when the task is past COMMIT_PR and the checkout has uncommitted files, or when commits after the
+  recorded PASS carry none of the task's keys (or HEAD left the recorded commit). On the task's own tree a regression
+  is still recorded.
+- **B148: `crewline tracker link --title "<ticket title>"` records `tracker.title`.** MOSIP-45835 kept T3's title
+  copied from its manifest and no command wrote it. A re-link with only `--title` keeps the key and URL. Linking a
+  different key drops the old title.
+- **B139: the operating prompt says a long run starts from the main session as a background command.** A subagent
+  does not get the completion notification, so a 20-minute suite run from a subagent was polled or given up.
+
+PATCH: nothing becomes stricter.
+
 ## 0.28.0
 
 - **B138: a second `crewline fresh-review` keeps the first round.** After MOSIP-45835's repairs, the re-run

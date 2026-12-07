@@ -6,6 +6,7 @@ Replaces per-task scripts (PP-PYSDK's repair4_gates.py set gates to PASS by hand
   GAT-003  not refreshed: a review, human or environment-bound gate; says who or what produces it           INFO
   GAT-004  the task has no repository path or base to run against                                           BLOCK
   GAT-005  a gate is not PASS, but a person recorded an open exception for it (B68): shown as EXCEPTED        INFO
+  GAT-006  a recorded PASS is kept: the checkout holds work that is not this task's (B143)                   WARN
 
 Evidence gates (build, unit_tests, component_tests, dependency_security, system_tests) re-check their `crewline run` records,
 so a record made before the repair is stale. `--rerun` executes the recorded command again first; never for system tests,
@@ -25,7 +26,7 @@ from . import (branch, branch_env, change_scope, ci_coverage, coding_standards, 
                onboarding, requirement_clarity, requirement_fit, robustness, secrets_scan, test_integrity, traceability)
 from .freshness import BOUND, branch_head, checkout_heads, digest, tree_name
 from .gitio import changed_files, head, rename_sources
-from .result import BLOCK, INFO, Result
+from .result import BLOCK, INFO, WARN, Result
 
 def _token_budget(manifest_path: str) -> Result:
     from . import usage
@@ -350,6 +351,8 @@ def refresh(manifest_path: str, state: str | None = None, every: bool = False, r
                             "branched from>")
 
     recorded = {g.get("gate"): g for g in doc.get("gates", [])}
+    keys = (lambda d: [k for k in [(d.get("tracker") or {}).get("key")]
+                       + list((d.get("requirements") or {}).get("story_keys") or []) if k])(doc)
     fresh: dict[str, tuple[str, str, list[str], str]] = {}
     ran: dict[str, Result] = {}
     out_dir = Path(manifest_path).parent / "evidence" / "gates"
@@ -382,6 +385,15 @@ def refresh(manifest_path: str, state: str | None = None, every: bool = False, r
         groups = [(f"{name}:{r.name}", [(r, one)]) for r, one in per_repo] if split else [(name, per_repo)]
         for gate, items in groups:
             one = _worst([o for _, o in items])
+            kept = recorded.get(gate) or {}
+            if one.status != "PASS" and kept.get("status") == "PASS" and name not in REPO_LESS:
+                other = next((w for w in (_not_this_task(r, ctx, cur, keys, kept.get("checked_at_commit") or "")
+                                          for r, _ in items if r) if w), "")
+                if other:
+                    res.add("GAT-006", WARN, f"{gate}: kept the PASS recorded at {(kept.get('checked_at_commit') or '?')[:10]}; "
+                                             f"this refresh read {other}, so its {one.status} is not this task's result",
+                            remediation="refresh from the task's own worktree or with the checkout at the task's commit")
+                    continue
             out_dir.mkdir(parents=True, exist_ok=True)
             out = out_dir / f"{gate.replace(':', '-')}.json"
             out.write_text(one.to_json() + "\n", encoding="utf-8")
@@ -401,6 +413,35 @@ def refresh(manifest_path: str, state: str | None = None, every: bool = False, r
     if not names:
         res.add("GAT-003", INFO, f"no gate belongs to {state} on this template; --all refreshes every gate a command decides")
     return res.finish()
+
+
+def _git_out(path: str, *args: str) -> tuple[int, str]:
+    import subprocess
+    p = subprocess.run(["git", "-C", path, *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return p.returncode, p.stdout.strip()
+
+
+def _not_this_task(r: Repo, ctx: manifest.Ctx, cur: str, keys: list[str], at: str) -> str:
+    """B143: `gates refresh --all` on T3 (PR_CLOSEOUT, committed) and MOSIP-45850 (COMMIT_PR) read the shared checkout
+    holding T2's work and overwrote their PASS records with 587 change_scope BLOCKs. Says what in the checkout is not
+    this task's: uncommitted files once the task is past COMMIT_PR, or commits after the recorded PASS that carry
+    none of the task's keys. Empty when the checkout is the task's, so a real regression is still recorded."""
+    if not (r.path and Path(r.path).is_dir()):
+        return ""
+    if ctx.idx(cur) > ctx.idx("COMMIT_PR") >= 0:
+        _, dirty = _git_out(r.path, "status", "--porcelain", "--untracked-files=no")
+        if dirty:
+            return f"{len(dirty.splitlines())} uncommitted file(s) in {r.path} after the task was committed"
+    if at:
+        code, _ = _git_out(r.path, "merge-base", "--is-ancestor", at, "HEAD")
+        if code != 0:
+            return f"a checkout whose HEAD is not on the recorded commit {at[:10]}"
+        _, log = _git_out(r.path, "log", "--format=%h %s", f"{at}..HEAD")
+        pats = [branch.key_pattern(k) for k in keys]
+        foreign = [line for line in log.splitlines() if line and not any(p.search(line) for p in pats)]
+        if foreign and pats:
+            return f"{len(foreign)} commit(s) after it from other work ({foreign[0][:60]})"
+    return ""
 
 
 def _open_blocks(items) -> list:

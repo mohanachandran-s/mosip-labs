@@ -34,6 +34,8 @@ Rules: ASB-001, ASB-002. A task with `scope.as_built_commit` enters IMPLEMENTATI
 
 Rules: USE-014, USE-015, USE-019. Do not start a subagent or a long run when the remaining token budget cannot cover that call's reserve, or the remaining wall clock cannot cover `reserve_min`. When the budget is already exceeded, the task waits: an attributed `token_budget` exception, a split, or a stop. An exception without `--budget-limit` covers the spend when it was recorded plus one more per-task budget; past that, ask the person again. When a forward transition returns USE-019, stop and ask the person to type `/compact`, then repeat the transition.
 
+A run that can outlast a few minutes (a full unit or system suite, a regression) starts from the main session as a background command: a subagent does not get the completion notification, so it either polls or gives up on the run (B139). Give a subagent bounded commands only, and pass it the run record when the run ends.
+
 ## H. One audit row per decision
 
 The audit log sits beside the task directory. Do not copy it into the task, delete it, or rewrite it. An approval row keeps the manifest path, the reason, and the timestamp. A gate row keeps the status and the rationale. Do not put a secret, a token, an email address, or a phone number in a reason, a commit message, a log, or a packet.

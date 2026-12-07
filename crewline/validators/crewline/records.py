@@ -515,16 +515,26 @@ def tracker_preview(path: str) -> Result:
     return res.finish()
 
 
-def tracker_link(path: str, key: str, url: str, confirmed_by: str) -> Result:
+def tracker_link(path: str, key: str, url: str, confirmed_by: str, title: str | None = None) -> Result:
+    """`--title` records the ticket's title (B148: MOSIP-45835 kept T3's title copied from its manifest, and no command
+    wrote tracker.title). A re-link with only --title keeps the recorded key and URL."""
     res = Result("tracker-link", inputs={"manifest": path, "key": key})
     if _is_agent(confirmed_by):
         res.add("MAN-010", BLOCK, f"{confirmed_by!r} is an agent: a person confirms the tracker link")
         return res.finish()
     doc = _load(path)
     t = doc.setdefault("tracker", {})
+    key, url = key or t.get("key") or "", url or t.get("url") or ""
+    if not key:
+        res.add("REC-001", BLOCK, "pass --key: no tracker key is recorded on this task")
+        return res.finish()
+    if t.get("key") and t["key"] != key and title is None:
+        t.pop("title", None)                     # a title belongs to its ticket: do not keep another ticket's
     t.pop("waived", None)
     t.update(key=key, url=url, confirmed_by=confirmed_by, linked_at=_now())
-    return _save(path, doc, res, f"tracker {key}")
+    if title is not None:
+        t["title"] = " ".join(title.split())
+    return _save(path, doc, res, f"tracker {key}" + (f": {t['title'][:60]}" if t.get("title") else ""))
 
 
 def batch_record(path: str, batch_id: str, status: str, files: list[str], containers: list[str],
