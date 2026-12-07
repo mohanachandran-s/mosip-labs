@@ -18,6 +18,8 @@
   GRD-015  a specialist packet written by anything other than the subagent
   GRD-016  the orchestrator edits src or tests in place with sed (sed -i, or a redirect into src/test)
   GRD-017  a command sets CREWLINE_SUBAGENT or CREWLINE_REVIEWER itself (only the hook marks a subagent's call)
+  GRD-018  a command removes the hook's mark (env -u / unset / Remove-Item env: / = $null on CREWLINE_SUBAGENT or
+           CREWLINE_REVIEWER, or env -i before crewline): a subagent's call would pass as the main session's
 
 The Cursor / Claude adapter runs this from a platform hook so the model cannot skip
 `crewline manifest` and still commit. Exit 0 PASS, 1 FAIL, 2 NOT_RUN.
@@ -259,6 +261,20 @@ def _rm_only_scratch(text: str, context: str = "") -> bool:
     return True
 
 
+# B128: a subagent read the hook's mark as an anomaly and ran crewline with `env -u CREWLINE_SUBAGENT ...`
+UNMARK = re.compile(r"(?i)(\benv\b[^\n;&|]*\s-u\s*CREWLINE_(SUBAGENT|REVIEWER)\b|\bunset\b[^\n;&|]*\bCREWLINE_"
+                    r"(SUBAGENT|REVIEWER)\b|remove-item\s+(-path\s+)?['\"]?env:\\?CREWLINE_(SUBAGENT|REVIEWER)\b|"
+                    r"\$env:CREWLINE_(SUBAGENT|REVIEWER)\s*=\s*(\$null|''|\"\")|"
+                    r"\benv\s+(-\w+\s+)*-i\b[^\n;&|]*\bcrewline\b)")
+GIT_CALL = re.compile(r"(?:^|(?<=[\s;&|'\"(]))git(?:\.exe)?\s[^\n;&|]*")
+
+
+def _git_calls(low: str) -> str:
+    """B126: only the git invocations themselves, one per line. A later line's `mvn -f pom.xml clean install` is not a
+    `git clean -f`; a segment can hold several newline-separated commands."""
+    return "\n".join(m.group(0) for m in GIT_CALL.finditer(low))
+
+
 def _classify_one(text: str, context: str = "") -> str:
     raw = _drop_data_heredocs(text).lower()
     if "task-manifest.json" in raw and re.search(MANIFEST_WRITE, raw):
@@ -269,18 +285,20 @@ def _classify_one(text: str, context: str = "") -> str:
     if re.search(r"(^|\s)--no-verify(\s|$)", low):
         return "deny_hooks"
     git = bool(re.search(r"(^|[\s;&|'\"(|])git(\.exe)?\s", low + " ") or low.startswith("git ") or low.startswith("git.exe "))
-    if git and re.search(r"\bpush\b", low) and re.search(r"(^|\s)(-f|--force|--force-with-lease)(=\S*)?(\s|$|['\");])", low):
-        return "deny_force"
-    if git and re.search(r"\breset\b", low) and re.search(r"--hard", low):
-        return "deny_destructive"
-    if git and re.search(r"\bclean\b", low) and re.search(r"(^|\s)-[a-z]*f", low):
-        return "deny_destructive"
-    # B120: `git stash list` / `git stash show` only read; every other stash form (bare, push, save, pop, apply, drop,
-    # clear, branch, create, store) changes someone's work and stays refused.
-    if git and re.search(r"\bstash\b", low) and not re.search(r"\bstash\s+(list|show)\b", low):
-        return "deny_stash"
-    if git and re.search(r"\bbranch\b", low) and re.search(r"(^|\s)-[dD]\b", low):
-        return "deny_delete"
+    calls = [c for c in _git_calls(low).split("\n") if c] if git else []
+    for c in calls:            # B126: each check reads one git invocation, not the whole segment
+        if re.search(r"\bpush\b", c) and re.search(r"(^|\s)(-f|--force|--force-with-lease)(=\S*)?(\s|$|['\");])", c):
+            return "deny_force"
+        if re.search(r"\breset\b", c) and re.search(r"--hard", c):
+            return "deny_destructive"
+        if re.search(r"\bclean\b", c) and re.search(r"(^|\s)-[a-z]*f", c):
+            return "deny_destructive"
+        # B120: `git stash list` / `git stash show` only read; every other stash form (bare, push, save, pop, apply,
+        # drop, clear, branch, create, store) changes someone's work and stays refused.
+        if re.search(r"\bstash\b", c) and not re.search(r"\bstash\s+(list|show)\b", c):
+            return "deny_stash"
+        if re.search(r"\bbranch\b", c) and re.search(r"(^|\s)-[dD]\b", c):
+            return "deny_delete"
     if re.search(r"\bgh(\.exe)?\s+pr\s+merge\b", low):
         return "deny_merge"
     if re.search(r"\b(helm|kubectl)\b", low) and re.search(r"\b(prod|production|live)\b", low):
@@ -445,6 +463,11 @@ def _check_shell(command: str, manifest_path: str | None = None) -> Result:
     if action.startswith("deny_"):
         rule, msg = DENY_RULE[action]
         res.add(rule, BLOCK, msg, evidence=command)
+        return res.finish()
+    if UNMARK.search(command):
+        res.add("GRD-018", BLOCK, "the hook marks a subagent's calls with CREWLINE_SUBAGENT / CREWLINE_REVIEWER; "
+                "removing them would make the call pass as the main session's", evidence=command,
+                remediation="keep them: they are expected in a subagent's shell. Run the command as it is")
         return res.finish()
     if re.search(r"\bCREWLINE_(SUBAGENT|REVIEWER)\s*=", command) and os.environ.get("CREWLINE_SUBAGENT") != "1":
         res.add("GRD-017", BLOCK, "only a subagent's own call carries CREWLINE_SUBAGENT; the main session does not set it",

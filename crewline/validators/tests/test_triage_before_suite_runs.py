@@ -39,3 +39,23 @@ def test_triage_needs_a_failure(tmp_path):
     res = Result("t")
     packets._require_system_tests(manifest, doc, res, to_triage=True)
     assert "SYS-006" in ids(res)
+
+
+def test_module_suite_runner_from_the_repo_root_counts(tmp_path):
+    """B127: `./run-local.sh test` runs the api-test TestRig from the repository root."""
+    from pathlib import Path
+    from crewline import evidence, systest
+    manifest, doc = _setup(tmp_path, 0)
+    repo = tmp_path / "svc"
+    (repo / "run-local.sh").write_text('cd "$ROOT/api-test" && mvn install\njava -jar api-test/target/rig.jar\n',
+                                       encoding="utf-8")
+    (repo / "build.sh").write_text("mvn -f partner/pom.xml test\n", encoding="utf-8")
+    cmd = "bash -c ./run-local.sh init && ./run-local.sh test smokeAndRegression"
+    rec = {"cwd": str(repo), "command": cmd, "report": str(repo / ".local/testrig/testng-report")}
+    assert systest.ran_in(rec, str(repo), "api-test")
+    assert not systest.ran_in({**rec, "report": "", "reports": []}, str(repo), "api-test")     # no TestNG report
+    assert not systest.ran_in({**rec, "command": "bash build.sh"}, str(repo), "api-test")       # does not drive it
+    Path(manifest).write_text(json.dumps(doc), encoding="utf-8")
+    out = str(tmp_path / "task" / "evidence" / "system-tests.json")
+    assert evidence._system_preflight(out, str(repo), cmd) == ""
+    assert "SYS-002" in evidence._system_preflight(out, str(repo), "bash build.sh")

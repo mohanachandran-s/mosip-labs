@@ -88,7 +88,9 @@ records decisions the team has already made and paid for.
 27. **Platform hooks are the same rails.** Cursor `beforeShellExecution` / `preToolUse`, Claude Code `PreToolUse` /
     `permissions.deny`, and generic git `pre-commit` / `pre-push` all call `crewline guard`. A skipped
     `manifest --apply` cannot still commit, push or open a PR. A hook deny is final: never `--no-verify`,
-    never `disableAllHooks`, never uninstall the hook, never wrap the command to hide it.
+    never `disableAllHooks`, never uninstall the hook, never wrap the command to hide it. In a subagent the hook
+    prefixes each command with `export CREWLINE_SUBAGENT=1 CREWLINE_REVIEWER=<agent id>`: that is expected, not an
+    anomaly; never unset or override them (GRD-017 / GRD-018).
 28. **Product pack is swappable.** Core is the gated SDLC (workflow, gates, hooks, adapters). MOSIP knowledge,
     TestRig, CoverageCli and stack tools live in `packs/mosip` (the committed default). A different product uses
     `packs/generic` or a copy under `packs/<id>/` with its own `knowledge:` dirs and `tools.yaml` overlay.

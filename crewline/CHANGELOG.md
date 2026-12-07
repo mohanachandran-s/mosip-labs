@@ -9,6 +9,29 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.25.0
+
+- **B126: the git checks read only the git invocation.** The MOSIP-45835 repair builder's multi-line command had
+  `git diff -- run-local.sh` on one line and `crewline run ... -- mvn -B -f partner/pom.xml clean install` on a later
+  one; GRD-002 refused it as `git clean -f`, because the force-push, hard-reset, clean, stash and branch-delete checks
+  read the whole segment (segments split on `;` and `&&`, not on newlines). Each check now reads each git invocation
+  (from `git` to the end of its line or the next `;`, `&`, `|`). Every real `git clean -f`, `reset --hard`, `push -f`,
+  `stash` and `branch -D` is still refused, on any line.
+- **B127: the module's own suite runner counts as a system-test run.** The MOSIP-45835 suite run
+  `crewline run --kind system -- bash -c "./run-local.sh init && ... && ./run-local.sh test smokeAndRegression"` was
+  refused before it started (EVD-020 / SYS-002): `run-local.sh test` drives the api-test TestRig from the repository
+  root, and only a cwd inside api-test counted. A record now also counts when it ran a repository script whose text
+  names the suite folder and it kept a TestNG report (`testng-results.xml` or `testng-report/`); the preflight accepts
+  such a script. A unit run, or a wrapper without a TestNG report, still does not count.
+
+- **B128: removing the hook's subagent mark is refused (GRD-018).** The MOSIP-45835 system-test subagent saw
+  `CREWLINE_SUBAGENT` / `CREWLINE_REVIEWER` in its shell, took them for an anomaly, and ran crewline with
+  `env -u CREWLINE_SUBAGENT -u CREWLINE_REVIEWER`, so its calls passed as the main session's. GRD-018 refuses
+  `env -u`, `unset`, `Remove-Item env:`, `$env:... = $null` on those two, and `env -i` before crewline. Principle 27
+  now says the hook's prefix is expected in a subagent.
+
+MINOR: new rule GRD-018. B126 and B127 refuse less.
+
 ## 0.24.0
 
 - **B125: `crewline triage` records the failure's class, and the repair loop counts its attempts.** On MOSIP-45835 the

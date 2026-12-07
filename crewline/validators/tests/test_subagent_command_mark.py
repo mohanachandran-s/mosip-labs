@@ -90,3 +90,14 @@ def test_main_session_cannot_set_the_reviewer_id(monkeypatch):
     monkeypatch.delenv("CREWLINE_SUBAGENT", raising=False)
     res = guard.check_shell("export CREWLINE_REVIEWER=me; crewline review record --review implementation_review")
     assert any(f.rule_id == "GRD-017" for f in res.findings)
+
+
+def test_removing_the_hook_mark_is_refused():
+    """B128: a subagent ran crewline with `env -u CREWLINE_SUBAGENT -u CREWLINE_REVIEWER`."""
+    from crewline import guard
+    for c in ("env -u CREWLINE_SUBAGENT -u CREWLINE_REVIEWER crewline run --repo . --out x.json -- ls",
+              "unset CREWLINE_REVIEWER; crewline review record", "Remove-Item Env:CREWLINE_SUBAGENT; crewline status",
+              "$env:CREWLINE_SUBAGENT = $null; crewline status", "env -i PATH=$PATH crewline status"):
+        assert "GRD-018" in {f.rule_id for f in guard.check_shell(c).findings}, c
+    for c in ("env | grep CREWLINE_", "env -u JAVA_HOME mvn -v"):
+        assert "GRD-018" not in {f.rule_id for f in guard.check_shell(c).findings}, c

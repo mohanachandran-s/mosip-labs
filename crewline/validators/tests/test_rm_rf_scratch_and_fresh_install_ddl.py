@@ -79,3 +79,16 @@ def test_read_only_stash_commands_are_allowed():
     for cmd in ("git stash", "git stash push -m x", "git stash pop", "git stash apply", "git stash drop",
                 "git stash clear", "git stash -u", "git stash list; git stash pop"):
         assert guard.classify_shell(cmd) == "deny_stash", cmd
+
+
+def test_git_checks_read_only_the_git_invocation():
+    """B126: a later line's `mvn -f pom.xml clean install` is not `git clean -f`."""
+    from crewline import guard
+    multi = ("git diff -- run-local.sh\n"
+             "crewline run --repo . --out e.json --kind build -- mvn -B -f partner/pom.xml clean install")
+    assert guard.classify_shell(multi) == "other"
+    assert guard.classify_shell("git log; docker compose -f a.yml push") == "other"
+    assert guard.classify_shell("git status\ngit push --force") == "deny_force"
+    assert guard.classify_shell("git -C x clean -xdf") == "deny_destructive"
+    assert guard.classify_shell('bash -c "git reset --hard"') == "deny_destructive"
+    assert guard.classify_shell("git log\ngit stash") == "deny_stash"

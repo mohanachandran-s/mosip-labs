@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import yaml
@@ -63,9 +64,36 @@ def _under(path: str, root: str, project: str) -> bool:
     return bool(path) and (_abs(path) == full or _abs(path).startswith(full + "/"))
 
 
+SCRIPT_ARG = re.compile(r"[\w./\\:-]+\.(?:sh|bash|ps1|cmd|bat)\b")
+
+
+def runner_for(command: str, cwd: str, project: str) -> str:
+    """B127: a repository script the command runs that drives `project` (its text names the folder), e.g. the
+    module's `./run-local.sh test`, which runs the api-test TestRig from the repository root. '' when none."""
+    for arg in SCRIPT_ARG.findall(command or ""):
+        path = Path(arg) if Path(arg).is_absolute() else Path(cwd or ".") / arg
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if re.search(r"(^|[/\\\"'$}\s])" + re.escape(project.strip("/")) + r"([/\\\"'\s]|$)", text, re.M):
+            return arg
+    return ""
+
+
+def _testng_report(rec: dict) -> bool:
+    paths = [str(rec.get("report") or "")] + [str(p) for p in rec.get("reports") or []]
+    return any(re.search(r"(testng-results\.xml|[/\\]testng-report([/\\]|$))", p) for p in paths if p)
+
+
 def ran_in(rec: dict, root: str, project: str) -> bool:
-    """A `crewline run` record ran inside `project` of the repository at `root` (its cwd)."""
-    return _under(str(rec.get("cwd") or ""), root, project)
+    """A `crewline run` record ran inside `project` of the repository at `root` (its cwd), or ran a repository
+    script that drives `project` and kept a TestNG report (B127)."""
+    if _under(str(rec.get("cwd") or ""), root, project):
+        return True
+    cwd = str(rec.get("cwd") or "")
+    return bool(_under(cwd, root, ".") or _abs(cwd) == _abs(root)) and _testng_report(rec) and \
+        bool(runner_for(str(rec.get("command") or ""), cwd, project))
 
 
 def compared(rec: dict, root: str, project: str) -> bool:

@@ -454,7 +454,7 @@ def _only_inert_changes(rec: dict, repo: str) -> list[str]:
     return sorted(paths)
 
 
-def _system_preflight(out: str, cwd: str) -> str:
+def _system_preflight(out: str, cwd: str, command: str = "") -> str:
     """What the system_tests gate (SYS-001/002) would refuse, checked before a long stack run (I55)."""
     outp = Path(out).resolve()
     manifest_path = outp.parent.parent / "task-manifest.json"
@@ -468,7 +468,9 @@ def _system_preflight(out: str, cwd: str) -> str:
         stack = systest.module_stack(doc)
     except Exception:
         return ""
-    if stack["system"] and not any(systest.ran_in({"cwd": str(Path(cwd).resolve())}, root, p) for root, p in stack["system"]):
+    here = str(Path(cwd).resolve())
+    if stack["system"] and not any(systest.ran_in({"cwd": here}, root, p) or systest.runner_for(command, here, p)
+                                   for root, p in stack["system"]):
         names = ", ".join(sorted({p for _, p in stack["system"]}))
         return f"--cwd {cwd} is not inside a system-test suite of the task's repositories ({names}) (SYS-002)"
     return ""
@@ -504,7 +506,7 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
         if hosts.status == "FAIL":
             return res.finish()
     if kind == "system":
-        why = _system_preflight(out, cwd or repo)
+        why = _system_preflight(out, cwd or repo, " ".join(command))
         if why:
             res.add("EVD-020", BLOCK, f"not started: {why}", remediation="fix this first; the run would be refused after it ran")
             return res.finish()
