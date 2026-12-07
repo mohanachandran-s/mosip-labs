@@ -9,6 +9,18 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.23.0
+
+- **B124: a stack that fails before the suite runs can go to FAILURE_TRIAGE.** On MOSIP-45835 `./run-local.sh init`
+  failed its own build after the Boot 4 upgrade (surefire 3.5.6 needs `-Dsurefire.failIfNoSpecifiedTests=false`), so no
+  API suite could run. The person chose to fix it, but SYSTEM_TEST_EXECUTION -> FAILURE_TRIAGE was refused by SYS-002
+  (no record inside the suite): the only repair route was closed by the failure it was meant to repair.
+  - Going to FAILURE_TRIAGE needs a failed system-tests record (the failure to triage), not one inside the suite.
+  - New SYS-006 (BLOCK): going to FAILURE_TRIAGE when every system-tests record passed; there is nothing to triage.
+  - Leaving for QUALITY_GATE is unchanged: SYS-002 / SYS-003 still need the suite itself.
+
+MINOR: new rule SYS-006.
+
 ## 0.22.0
 
 - **B123: an expected-diff approval written from the repository root covers its finding.** On MOSIP-45835 the
