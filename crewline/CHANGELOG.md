@@ -9,6 +9,19 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.27.3
+
+- **B137: `crewline branch --upstream` records the base branch.** No command wrote `scope.repositories[].base_branch`,
+  so `branch_scope` was NOT_RUN on every `gates refresh`, and the MOSIP-45835 session asked the person to hand-edit
+  the manifest. `crewline branch --manifest <m> --upstream <remote>/<branch>` now keeps `base_branch` and
+  `upstream_remote` on the repository entry when they are not set. A different value already recorded stays
+  (REC-007 WARN): a new base is a decision, not a side effect of a check. The NOT_RUN message names the command.
+- **B136: a decide file's `rules: - rule: TIN-009` records the test_change approval it means.** An approvals.yaml
+  rule never clears TIN-009, so MOSIP-45835 applied two such rules, saw `decide: PASS`, and test_integrity still
+  blocked. The file is the person's decision either way. Other rules are unchanged.
+
+PATCH.
+
 ## 0.27.2
 
 - **B135: a blocking gate says what blocks it.** On MOSIP-45835, `gates refresh` printed `test_integrity: FAIL ...

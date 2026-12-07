@@ -181,7 +181,9 @@ def _exception_follow_up(doc: dict, gate: str) -> str:
 def _branch_scope(r: Repo) -> Result:
     remote, target = r.entry.get("upstream_remote") or "upstream", r.entry.get("base_branch")
     if not target:
-        return Result.not_run("branch-scope", "scope.repositories[].base_branch is not recorded")
+        return Result.not_run("branch-scope", "scope.repositories[].base_branch is not recorded; record it once with "
+                              f"`crewline branch --manifest <task-manifest.json> --repo {r.path} --upstream "
+                              f"{remote}/<base branch>` (the branch the PR targets)")
     return branch.run(r.path, f"{remote}/{target}", r.base, branch.manifest_keys(r.manifest), r.entry.get("allow_commits") or [])
 
 

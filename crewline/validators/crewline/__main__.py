@@ -525,6 +525,9 @@ def main(argv: list[str] | None = None) -> int:
                 res = branch.run(repo, upstream, base, keys, a.allow, a.pr_repo, a.pr_base, a.upstream_repo)
                 if a.manifest and res.status in ("PASS", "FAIL"):
                     from . import records
+                    if a.upstream:
+                        kept = records.record_base_branch(a.manifest, repo, a.upstream)
+                        res.findings.extend(kept.findings)       # REC-002 says it was recorded; REC-007 a mismatch
                     stamped = records.stamp_gate(a.manifest, "branch_scope", res.status, "crewline branch")
                     if stamped.status != "FAIL":
                         stamped = records.stamp_gate(a.manifest, "repo_ready", res.status, "crewline branch")

@@ -69,6 +69,29 @@ def stamp_gate(path: str, gate: str, status: str, why: str) -> Result:
     return _save(path, doc, res, f"{gate} = {status} rationale={why}")
 
 
+def record_base_branch(path: str, repo: str, upstream: str) -> Result:
+    """B137: `crewline branch --upstream <remote>/<branch>` names the base branch the person chose; keep it on the
+    repository entry so `gates refresh` can run branch_scope. Nothing else wrote scope.repositories[].base_branch."""
+    res = Result("base-branch", inputs={"manifest": path, "upstream": upstream})
+    remote, _, name = upstream.partition("/")
+    if not name:
+        return res.finish()
+    doc = _load(path)
+    rows = [r for r in (doc.get("scope") or {}).get("repositories") or [] if isinstance(r, dict)]
+    want = str(repo or "").replace("\\", "/").rstrip("/")
+    row = next((r for r in rows if want and str(r.get("path") or "").replace("\\", "/").rstrip("/") == want), None)
+    row = row or next((r for r in rows if r.get("path")), None)
+    if row is None or (row.get("base_branch") == name and (row.get("upstream_remote") or "upstream") == remote):
+        return res.finish()
+    if row.get("base_branch") and row.get("base_branch") != name:
+        res.add("REC-007", WARN, f"base_branch stays {row['base_branch']!r}: --upstream names {name!r}; a different "
+                "base is a new decision, not a side effect of a check")
+        return res.finish()
+    row["base_branch"] = name
+    row["upstream_remote"] = remote
+    return _save(path, doc, res, f"scope.repositories[{row.get('name') or row.get('path')}].base_branch = {remote}/{name}")
+
+
 def _load(path: str) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 

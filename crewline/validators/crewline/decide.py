@@ -63,6 +63,15 @@ def _steps(data: dict, by: str, source: str) -> list[tuple[str, callable]]:
                       lambda p: records.defer_gates(p, list(d.get("gates") or []), str(d.get("to") or ""), by,
                                                     str(d.get("reason") or ""))))
     for rule in data.get("rules") or []:
+        if str(rule.get("rule") or "").upper() == "TIN-009":
+            # B136: an approvals.yaml rule never clears TIN-009 (only a person's test_change approval does), so
+            # MOSIP-45835 recorded two TIN-009 rules, saw PASS, and test_integrity still blocked. The file is the
+            # person's decision either way: record the approval it means.
+            steps.append((f"approval test_change on {rule.get('target')} (TIN-009 is cleared by a test_change "
+                          f"approval, not a rule): {rule.get('reason')}",
+                          lambda p, r=rule: records.approval_add(p, "test_change", by, str(r.get("reason") or ""),
+                                                                 str(r.get("target") or ""))))
+            continue
         steps.append((f"rule approval {rule.get('rule')} on {rule.get('target')}: {rule.get('reason')}",
                       lambda p, r=rule: _add_rule(p, r, by)))
     for apr in data.get("approvals") or []:
