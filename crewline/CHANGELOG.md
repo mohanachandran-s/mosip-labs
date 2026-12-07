@@ -9,6 +9,19 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.22.0
+
+- **B123: an expected-diff approval written from the repository root covers its finding.** On MOSIP-45835 the
+  person's EXP-006 approval named `api-test/src/main/resources/pms/AuditLog/AuditLogOidcClient.yml`, while
+  expected-diff reports the path from the resources root (`pms/AuditLog/AuditLogOidcClient.yml`). The approval never
+  matched, the approved id rename still failed, and nothing said why (the fresh-context reviewer found it, F-2).
+  - A target covers a finding when it equals the finding's `<yml>::<case>` or path, or is a longer path that ends with
+    it at a folder boundary.
+  - New EXP-012 (WARN): an EXP approval in force that covers no finding is reported, with the targets this diff
+    actually reports for that rule.
+
+MINOR: new WARN rule EXP-012.
+
 ## 0.21.0
 
 - **B122: STK-001 checks what a command can start, and only the stack's own config.** On MOSIP-45835 a builder's

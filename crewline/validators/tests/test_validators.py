@@ -455,3 +455,42 @@ def test_linked_change_module_plus_commons(tmp_path):
 def test_attempt_counter_must_match_history(tmp_path):
     doc = base_manifest(repair={"attempt_count": 1, "attempt_history": attempts(2)})
     assert "MAN-003" in {f.rule_id for f in manifest.check(write(tmp_path, doc)).findings}
+
+
+def test_repo_relative_approval_target_covers_the_finding(repo, tmp_path):
+    """B123: a target written from the repository root covers the finding reported from the resources root."""
+    edit(repo, "demo/Create/Create.yml", "TC_demo_Create_01", "TC_demo_Create_02")
+    appr = tmp_path / "approvals.yaml"
+    appr.write_text(textwrap.dedent("""\
+        approvals:
+          - rule_id: EXP-006
+            target: api-test/src/main/resources/demo/Create/Create.yml
+            approver: po.lead
+            reason: MOSIP-1 id clash
+            timestamp: 2026-10-27T10:00:00Z
+        """))
+    res = expected_diff.run(module(repo), "HEAD", str(appr))
+    assert res.status == "PASS" and [f.approved_by for f in res.findings if f.rule_id == "EXP-006"] == ["po.lead"]
+    assert "EXP-012" not in {f.rule_id for f in res.findings}
+
+
+def test_approval_that_covers_nothing_warns_with_the_reported_target(repo, tmp_path):
+    edit(repo, "demo/Create/Create.yml", "TC_demo_Create_01", "TC_demo_Create_02")
+    appr = tmp_path / "approvals.yaml"
+    appr.write_text(textwrap.dedent("""\
+        approvals:
+          - rule_id: EXP-006
+            target: other/Create/Create.yml
+            approver: po.lead
+            reason: r
+            timestamp: 2026-10-27T10:00:00Z
+          - rule_id: ROB-002
+            target: Svc.java:4
+            approver: po.lead
+            reason: r
+            timestamp: 2026-10-27T10:00:00Z
+        """))
+    res = expected_diff.run(module(repo), "HEAD", str(appr))
+    warns = [f for f in res.findings if f.rule_id == "EXP-012"]
+    assert res.status == "FAIL" and len(warns) == 1          # the ROB approval is not this validator's
+    assert "demo/Create/Create.yml::Demo_Create_All_Valid_Smoke_sid" in warns[0].message

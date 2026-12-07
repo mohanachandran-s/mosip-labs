@@ -20,6 +20,10 @@ Rules
   EXP-007  result template (*Result.hbs / error.hbs) changed
   EXP-008  case added to testCaseSkippedList.txt
   EXP-009  role changed (can turn an auth-negative case into a positive one)
+  EXP-012  an approval in force covers no finding (its target names nothing this diff reports)   WARN
+
+B123: a target may name the file from the repository or module root (api-test/src/main/resources/pms/a.yml);
+it covers the finding whose path it ends with at a folder boundary (pms/a.yml).
 """
 from __future__ import annotations
 
@@ -33,6 +37,18 @@ from .apitestrig import Module
 from .result import BLOCK, WARN, Result
 
 RELAX_FLAGS = ("checkErrorsOnlyInResponse", "checkOnlyStatusCodeInResponse")
+
+
+def _covers(target, f) -> bool:
+    """True when an approval target names this finding: exactly, or as a longer path ending in it (B123)."""
+    target = str(target or "").replace("\\", "/").strip()
+    if not target:
+        return False
+    for mine in (f.evidence, f.path):
+        mine = str(mine or "").replace("\\", "/")
+        if mine and (target == mine or target.endswith("/" + mine)):
+            return True
+    return False
 
 
 def _truthy(v) -> bool:
@@ -207,12 +223,24 @@ def run(module: Module, base: str, approvals_file: str | None = None) -> Result:
     except (OSError, ValueError) as e:
         res.add("EXP-011", BLOCK, str(e), path=approvals_file or "")
         return res.finish()
+    findings = list(res.findings)
     for appr in approvals:
         if str(appr.get("status", "")).upper().startswith(("SUPERSEDED", "REVOKED")):
             continue  # a withdrawn approval never covers a finding
-        for f in res.findings:
-            if f.rule_id == appr.get("rule_id") and appr.get("target") in (f.evidence, f.path) \
+        if not str(appr.get("rule_id", "")).startswith("EXP-"):
+            continue
+        hit = False
+        for f in findings:
+            if f.rule_id == appr.get("rule_id") and _covers(appr.get("target"), f) \
                     and appr.get("approver") and appr.get("reason"):
                 f.approved_by = appr["approver"]
+                hit = True
+        if not hit:
+            same = [f for f in findings if f.rule_id == appr.get("rule_id")]
+            want = f"; this diff reports {appr.get('rule_id')} at: " + ", ".join(
+                sorted({str(f.evidence or f.path) for f in same})[:5]) if same else ""
+            res.add("EXP-012", WARN, f"approval {appr.get('rule_id')} {appr.get('target')!r} covers no finding{want}",
+                    path=approvals_file or "",
+                    remediation="the target is the finding's `<yml>::<case name>` or its file path as reported")
     res.inputs["changed_paths"] = len(changed)
     return res.finish()
