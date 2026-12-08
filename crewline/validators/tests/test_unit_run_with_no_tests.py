@@ -40,3 +40,19 @@ def test_maven_counts_pass(tmp_path):
                            kind="unit")
     assert not any(f.rule_id == "EVD-022" for f in res.findings)
     assert json.loads(out.read_text(encoding="utf-8"))["cases"]["total"] == 2202
+
+
+def test_old_record_without_cases_is_counted_from_its_log(tmp_path):
+    ev = tmp_path / "evidence"
+    ev.mkdir()
+    log = ev / "baseline-unit.log"
+    rec = {"kind": "unit", "exit_code": 0, "log": str(log)}
+    log.write_text("Microsoft Windows banner\n", encoding="utf-8")
+    (ev / "baseline-unit.json").write_text(json.dumps(rec), encoding="utf-8")
+    r = Result("t")
+    packets._baseline_unit(str(tmp_path / "task-manifest.json"), {}, r)
+    assert any(f.rule_id == "BLN-001" and "0 tests" in f.message for f in r.findings)
+    log.write_text("[WARNING] Tests run: 2202, Failures: 0, Errors: 0, Skipped: 9\n", encoding="utf-8")
+    r = Result("t")
+    packets._baseline_unit(str(tmp_path / "task-manifest.json"), {}, r)
+    assert not any(f.rule_id == "BLN-001" for f in r.findings)

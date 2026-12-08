@@ -314,9 +314,15 @@ def _baseline_unit(manifest_path: str, doc: dict, res: Result) -> None:
                 remediation="crewline run --role baseline --kind unit --out <task>/evidence/baseline-unit.json -- <unit tests>")
     if rec.get("exit_code") not in (0, "0"):
         res.add("BLN-001", BLOCK, "baseline-unit.json did not pass")
-    elif "cases" in rec and not (rec.get("cases") or {}).get("total"):
-        res.add("BLN-001", BLOCK, "baseline-unit.json ran 0 tests (B159)",
-                remediation="re-run the baseline so the log shows `Tests run: N`")
+    else:
+        cases = rec.get("cases")
+        if cases is None and rec.get("log"):
+            # a record from before B159 has no `cases`: count from its log, so it need not be re-run
+            from .evidence import case_counts
+            cases = case_counts(Path(rec["log"]), None) if Path(rec["log"]).is_file() else None
+        if cases is not None and not cases.get("total"):
+            res.add("BLN-001", BLOCK, "baseline-unit.json ran 0 tests (B159)",
+                    remediation="re-run the baseline so the log shows `Tests run: N`")
     bases = []
     scope = doc.get("scope") or {}
     if scope.get("base_commit"):
