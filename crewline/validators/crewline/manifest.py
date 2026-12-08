@@ -930,6 +930,8 @@ def transition(manifest_path: str, to_state: str) -> Result:
         _review_moved(doc, res)
     if src == "DESIGN" and ctx.idx(to_state) > ctx.idx(src):               # clashes are design decisions (I63)
         _consolidation(doc, res)
+    if src == "INPUT_VALIDATION" and ctx.idx(to_state) > ctx.idx(src):
+        _behaviour_acs(manifest_path, doc, res)
     if to_state == "IMPLEMENTATION_REVIEW" and ctx.idx(src) < ctx.idx(to_state):
         _consolidation_evidence(manifest_path, doc, res)
     if to_state == "COMMIT_PR":
@@ -1299,6 +1301,20 @@ def _consolidation(doc: dict, res: Result) -> None:
     if missing:
         res.add("CON-001", BLOCK, "service-consolidation needs a decision for: " + ", ".join(missing),
                 remediation="crewline decision add --key <item> --value <what was decided>")
+
+
+def _behaviour_acs(manifest_path: str, doc: dict, res: Result) -> None:
+    """B152: REQ-007 ran only as the requirement_clarity gate, whose IMPACT_ANALYSIS guard is skipped when
+    ACCEPTANCE_REVIEW is off the path (refactor, service-consolidation), so their behaviour ACs were never required."""
+    from .systest import BEHAVIOUR_PRESERVING
+    if doc.get("task_type") not in BEHAVIOUR_PRESERVING:
+        return
+    from . import requirement_clarity
+    for f in requirement_clarity.run(manifest_path).findings:
+        if f.severity == BLOCK:
+            res.add(f.rule_id, BLOCK, f"leaving INPUT_VALIDATION: {f.message}",
+                    remediation="crewline ac add --ac AC-N --text \"WHEN ... THE SYSTEM SHALL ...\" [--api] for each "
+                                "behaviour to keep (endpoints, error bodies, auth outcomes, base tests green)")
 
 
 def _consolidation_evidence(manifest_path: str, doc: dict, res: Result) -> None:

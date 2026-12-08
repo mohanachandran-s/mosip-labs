@@ -44,6 +44,11 @@ refuse a move that 0.12.0 allowed:
   gives the key). `tracker link --system github|jira` sets it explicitly. A key that does not fit its system is
   refused (REC-001). **Tasks in progress:** a task stuck on that MAN-017 runs `crewline tracker link --url <issue url>
   --approver <person>`; the bare key is rewritten as `owner/repo#N`, and `#N` still matches commit and PR titles.
+- **B152: a refactor or consolidation must record behaviour ACs before IMPACT_ANALYSIS.** REQ-007 ran only as the
+  `requirement_clarity` gate. Its IMPACT_ANALYSIS guard is skipped when ACCEPTANCE_REVIEW is not on the path, which
+  is true for both types, so a task could leave INPUT_VALIDATION with no acceptance criteria. Leaving
+  INPUT_VALIDATION now runs the check. **Tasks in progress** at INPUT_VALIDATION record the ACs with `crewline ac add`
+  first (stricter: MINOR, in this release).
 
 ## 0.12.0
 

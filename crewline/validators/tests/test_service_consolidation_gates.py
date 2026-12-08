@@ -135,3 +135,17 @@ def test_commit_pr_checks_local_run_only_when_decided(tmp_path):
     assert "LRN-001" in ids(manifest.transition(write(task, d), "COMMIT_PR"))
     d["decisions"][0]["value"] = "not needed"
     assert "LRN-001" not in ids(manifest.transition(write(task, d), "COMMIT_PR"))
+
+
+def test_behaviour_acs_are_required_when_leaving_input_validation(tmp_path):
+    """B152: the requirement_clarity guard is skipped off the ACCEPTANCE_REVIEW path, so REQ-007 never ran."""
+    d = doc(task_type="service-consolidation", risk_tier="L3", current_state="INPUT_VALIDATION",
+            tracker={"system": "github", "key": "#1384", "confirmed_by": "mohan"})
+    assert "REQ-007" in ids(manifest.transition(write(tmp_path, d), "IMPACT_ANALYSIS"))
+    d["requirements"]["acceptance_criteria"] = [
+        {"id": "AC-1", "text": "WHEN any old endpoint is called THE SYSTEM SHALL return the same status, error body "
+                               "and auth outcome as before, and the base tests stay green"}]
+    assert "REQ-007" not in ids(manifest.transition(write(tmp_path, d), "IMPACT_ANALYSIS"))
+    d["task_type"], d["risk_tier"] = "feature", "L2"
+    d["requirements"]["acceptance_criteria"] = []
+    assert "REQ-007" not in ids(manifest.transition(write(tmp_path, d), "IMPACT_ANALYSIS"))
