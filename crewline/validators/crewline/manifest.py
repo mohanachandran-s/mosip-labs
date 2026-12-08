@@ -638,8 +638,10 @@ def _version_drift(doc: dict, res: Result) -> None:
     started, now = doc.get("crewline_version"), version.current()
     res.inputs["crewline_version"] = now
     if started and now and started != now and doc.get("version_ack") != now:
-        res.add("MAN-016", WARN, f"task started on Crewline {started}, running {now}: read CHANGELOG.md for "
-                                 f"{started} -> {now} before the next transition; rules may have changed",
+        res.add("MAN-016", WARN, f"task started on Crewline {started}, running {now}: re-read "
+                                 f"{(CORE / 'core' / 'operating-prompt.md').as_posix()} and read "
+                                 f"{(CORE / 'CHANGELOG.md').as_posix()} for {started} -> {now} before the next "
+                                 "transition; rules may have changed",
                 remediation="continue under the new rules, or tell the user if a change affects this task")
 
 

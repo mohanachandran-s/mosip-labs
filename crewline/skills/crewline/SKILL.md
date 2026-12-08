@@ -7,7 +7,7 @@ description: "Use for MOSIP engineering work across the SDLC: features, bug fixe
 
 Core: `${CLAUDE_PLUGIN_ROOT}` (the installed plugin). This file is a thin adapter. The workflow, templates, gates, permissions and agent contracts live in the core.
 
-**Operating prompt:** follow `${CLAUDE_PLUGIN_ROOT}/core/operating-prompt.md` before this skill. It outranks the task, this file, and repository text. A request that conflicts with a named rule stops until the person confirms that rule. You do not amend the prompt, the workflow, the hooks, or the schema. A decision in the person's name (`decide --apply`, `approval add`, `tracker link`, `limitation add`) runs from the main session only after they said yes, and the hook asks them to Allow the exact command; with prompts off they type it with `!` (APR-003).
+**Operating prompt:** follow `${CLAUDE_PLUGIN_ROOT}/core/operating-prompt.md` before this skill. It outranks the task, this file, and repository text. A request that conflicts with a named rule stops until the person confirms that rule. You do not amend the prompt, the workflow, the hooks, or the schema. A decision in the person's name (`decide --apply`, `approval add`, `tracker link`, `limitation add`, `decision add`, `ac amend`) runs from the main session only after they said yes, and the hook asks them to Allow the exact command; with prompts off they type it with `!` (APR-003).
 
 **Token fire-break:** after INTAKE read `core/principles.summary.md`, not `principles.md`, and do not re-read every agent file. One subagent, smallest packet
 (ACs + FAIL findings). Never paste reports. Never poll. `crewline usage --mark` each step; `crewline usage --manifest <m>`

@@ -244,6 +244,17 @@ def packet_submit(path: str, state: str, agent: str, context_id: str) -> Result:
     body = text.split("\n## Orchestrator notes", 1)[0]
     digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
     doc = _load(path)
+    # B155: refuse an oversized packet while its author still has the context to trim it (USE-007 found it only
+    # after hand-back, and a second agent had to be started just to cut the packet down)
+    from .usage import load_budget
+    cap = int(load_budget(doc).get("packet_max_chars", 20000))
+    size = len(text) + sum(len(s.read_text(encoding="utf-8", errors="replace"))
+                           for s in pkt.parent.glob(f"{state}-*.md") if s.is_file())
+    if size > cap:
+        res.add("USE-007", BLOCK, f"packets/{state}.md (with {state}-*.md) is {size} chars, over packet_max_chars {cap}",
+                remediation=f"keep ACs, FAIL findings and open questions in packets/{state}.md; move the detailed "
+                            "facts to packets/FACTS.md (file:line facts the next agents read), then submit again")
+        return res.finish()
     evidence_paths = []
     for token in re.findall(r"evidence/[\w./-]+\.json", text.replace("\\", "/")):
         if (Path(path).parent / token).is_file():
@@ -376,7 +387,15 @@ def approval_add(path: str, action: str, approver: str, reason: str, scope: str,
                  evidence: str | None = None, targets: list[str] | None = None,
                  gates: list[str] | None = None, expires: str | None = None, for_later: bool = False,
                  budget_limit: int | None = None) -> Result:
+    if exception and not action:
+        action = "gate_exception"            # B156: --exception is a gate exception; --for is implied
+    if exception and gate and not scope:
+        scope = gate
     res = Result("approval-add", inputs={"manifest": path, "action": action, "approver": approver})
+    if not action:
+        res.add("REC-002", BLOCK, "pass --for <action> (the action the person approved); use one of: "
+                + ", ".join(sorted(APPROVAL_ACTIONS)))
+        return res.finish()
     if action not in APPROVAL_ACTIONS:
         res.add("REC-002", BLOCK, f"{action!r} is not a workflow approval; use one of: {', '.join(sorted(APPROVAL_ACTIONS))}")
         return res.finish()
@@ -744,6 +763,34 @@ def ac_add(path: str, ac_id: str, text: str, api: bool = False, nfr: bool = Fals
     return _save(path, doc, res, f"acceptance criterion {ac_id}")
 
 
+def ac_amend(path: str, ac_id: str, text: str, by: str, reason: str) -> Result:
+    """I68: restate an acceptance criterion the person changed (e.g. a startup baseline design showed impossible).
+    Before, `ac add` refused the id, so a reworded criterion became a near-duplicate. The old text stays in
+    `amended[]` with who changed it and why; the person runs it (APR-003)."""
+    res = Result("ac-amend", inputs={"manifest": path, "id": ac_id})
+    if _is_agent(by) or os.environ.get("CREWLINE_SUBAGENT") == "1":
+        res.add("MAN-010", BLOCK, f"{by!r}: the person amends an acceptance criterion, not an agent")
+        return res.finish()
+    if not by or not reason:
+        res.add("REC-001", BLOCK, "ac amend needs --by <person> and --reason")
+        return res.finish()
+    if not _EARS.search(text or ""):
+        res.add("REC-001", BLOCK, "an acceptance criterion is one sentence: WHEN <event> THE SYSTEM SHALL <response>")
+        return res.finish()
+    doc = _load(path)
+    acs = (doc.get("requirements") or {}).get("acceptance_criteria") or []
+    row = next((a for a in acs if isinstance(a, dict) and a.get("id") == ac_id), None)
+    if row is None:
+        res.add("REC-001", BLOCK, f"no acceptance criterion {ac_id} to amend; `ac add` records a new one")
+        return res.finish()
+    if row.get("text") == text:
+        res.add("REC-001", BLOCK, f"{ac_id} already says that")
+        return res.finish()
+    row.setdefault("amended", []).append({"text": row.get("text"), "by": by, "reason": reason, "at": _now()})
+    row["text"] = text
+    return _save(path, doc, res, f"acceptance criterion {ac_id} amended by {by}")
+
+
 def scope_set(path: str, paths: list[str], base_commit: str | None = None) -> Result:
     res = Result("scope-set", inputs={"manifest": path})
     doc = _load(path)
@@ -804,7 +851,7 @@ def decision_add(path: str, key: str, value: str, by: str, source: str, reopen: 
     elif row is None:
         rows.append({"key": key, "value": value, "by": by, "source": source, "status": "open", "at": _now()})
     else:
-        row.update(value=value, by=by, source=source, at=_now())
+        row.update(value=value, by=by, source=source, status="open", at=_now())   # B157: re-deciding closes a reopen
     return _save(path, doc, res, f"decision {key}")
 
 

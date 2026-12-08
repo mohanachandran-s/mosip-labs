@@ -412,11 +412,13 @@ _DECISION_VERBS = (
     (re.compile(r"^tracker\s+(?:link|waive)\b"), "tracker link/waive"),
     (re.compile(r"^limitation\s+add\b"), "limitation add"),
     (re.compile(r"^regression-decision\b"), "regression-decision"),
+    (re.compile(r"^decision\s+(?:add|reopen)\b"), "decision add/reopen"),
+    (re.compile(r"^ac\s+amend\b"), "ac amend"),
 )
 
 
 _ANY_VERB = re.compile(r"(?:^|[\s'\"])(decide\s[^\n;|&]*--apply\b|approval\s+add\b|tracker\s+(?:link|waive)\b"
-                       r"|limitation\s+add\b|regression-decision\b)")
+                       r"|limitation\s+add\b|regression-decision\b|decision\s+(?:add|reopen)\b|ac\s+amend\b)")
 
 
 def person_decision(command: str) -> str:

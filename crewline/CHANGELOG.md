@@ -57,8 +57,29 @@ refuse a move that 0.12.0 allowed:
   runs `approval add` from their terminal", so a session that started on 0.10.0 refused a command the person had pasted
   and sent it back to be typed with `!`. The agent runs it from the main session after the person's yes; the hook asks
   them to Allow the exact command.
+- **I66/I71: a version change mid-task names the files to re-read.** The SessionStart hook and MAN-016 said "read
+  CHANGELOG.md" with no path, and nothing said the operating prompt had changed. A resumed session kept the 0.10.0
+  prompt it read at INTAKE (that is how I70 happened) and looked for a CHANGELOG in a plugin-cache folder that did not
+  exist. Both now name the running copy's `core/operating-prompt.md`, to re-read, and its `CHANGELOG.md`.
+- **B155: `packet submit` refuses a packet over `packet_max_chars` (USE-007).** The impact analyst submitted a
+  35,842-char packet (cap 20,000) with PASS. USE-007 caught it only at the next `usage`, after the analyst's context was
+  gone, so the orchestrator planned a second agent just to trim it. Submit now blocks and says to move the detailed
+  facts to `packets/FACTS.md`, which the next agents read and which is outside the cap.
 - **B154: USE-013 asks for `/compact` only for the main session's context.** It took the highest peak of any agent,
   so a subagent's 281k context told the main session to compact. A subagent's peak stays USE-012.
+- **B156: `approval add --exception --gate <g>` no longer needs `--for`.** Without it the command failed with
+  `'' is not a workflow approval`, and the README's own token_budget example left `--for` out. An exception implies
+  `--for gate_exception` and scope `<g>`; a plain approval with no `--for` now says to pass it.
+- **B157: `decision add` after `decision reopen` marks the decision open again.** It kept `status: reopened`
+  although the person had decided again.
+- **I68: `ac amend` restates an acceptance criterion the person changed.** `ac add` refused an existing id, so a
+  reworded criterion became a near-duplicate (AC-4 / AC-8), and a target design showed impossible (AC-9 startup) had
+  no way to change. `crewline ac amend --ac <id> --text <t> --by <person> --reason <r>` keeps the old text in
+  `amended[]`.
+- **I72: `decision add/reopen` and `ac amend` are person decisions (APR-003).** The orchestrator recorded
+  `decision add --by <person>` itself, once with design detail the person had not decided. The hook now asks the
+  person to Allow these commands like `approval add`; the operating prompt says to record only what they said.
+  **Tasks in progress:** recording a decision now shows a permission prompt.
 
 ## 0.12.0
 

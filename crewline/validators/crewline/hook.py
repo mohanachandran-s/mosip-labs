@@ -200,8 +200,12 @@ def handle_plugin(mode: str, payload: dict) -> dict:
                 except (OSError, ValueError):
                     started = None
                 if started and started != now:
-                    text += (f" That task started on Crewline {started}: read CHANGELOG.md ({started} -> {now}) "
-                             "and tell the user if a change affects it.")
+                    from .workspace import CORE
+                    # I66/I71: name the running copy's files; a resumed session still holds the old prompt in context
+                    text += (f" That task started on Crewline {started}: re-read {(CORE / 'core' / 'operating-prompt.md').as_posix()}"
+                             f" (it replaces the one read earlier in this session) and read "
+                             f"{(CORE / 'CHANGELOG.md').as_posix()} ({started} -> {now}), then tell the user if a "
+                             "change affects the task.")
             else:
                 text += " Crewline enabled but not loaded in this session: no active task."
         return {"additional_context": text.strip()}
