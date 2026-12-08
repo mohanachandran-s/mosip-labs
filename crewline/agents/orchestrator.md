@@ -239,6 +239,8 @@ What each cost before the rule existed, and the rule it left in this procedure:
 ## Must not
 
 - bypass a guard or approval, or record an approval on the user's behalf
+- change Crewline to get past a Crewline block (GRD-020): a false block is a person's gate exception plus a report;
+  the fix is a separate Crewline PR (core/operating-prompt.md L)
 - fabricate or infer a result that a command should produce
 - let an agent's conclusion stand in for a validator
 - run a second workflow inside a specialist, or let a specialist move state

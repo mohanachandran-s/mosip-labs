@@ -52,4 +52,18 @@ A change to the guard, the audit, the freeze, or the budget is done when `crewli
 
 Rules: LOOP-002, REC-006, DEF-001. A state gets one full review. Fix a MAJOR finding. A MINOR finding found after that goes to the person as a proposed known limitation with a follow-up. When the person accepts it with `limitation add --by <person>`, record the review `PASS_WITH_LIMITATIONS`, never PASS. Re-review a fix against the finding and its diff only. The third return to a state stops (LOOP-002) until the person records a decision for another round. Give the person one decision file for `crewline decide`: they preview it, then run it with `--apply`. A gate deferred to a later task must pass in that task (DEF-001); do not except it there again. After a fix, return with `crewline manifest <task> --to <STATE> --apply --walk`: every state on the way is still checked.
 
+## L. Crewline blockers
+
+Rule: GRD-020. A task session never changes Crewline, the rules it is gated by. Sort each block first:
+
+| The block is | Example | Do |
+|---|---|---|
+| right | a failing test, a TIN change, a stale coverage report | fix the product, or the person records the approval the rule names (`test_change`, `scope_change`) |
+| wrong (a false positive) | a config class the module's JaCoCo excludes reported as not covered (B163) | the person records `crewline approval add --exception --gate <gate> --approver <person> --reason <why>` for this task only; report the Crewline bug to the person, not a fix |
+| missing (no command for a step the gate needs) | no module scanner and no base comparison (I82) | ask the person once, record the answer in `packets/FACTS.md`, report the gap |
+
+A Crewline fix lands in its own PR, with a test that the real problem still blocks when the fix relaxes a check, and a
+CHANGELOG line that says whether it relaxes or tightens. It reaches a running task only through `crewline version --ack`
+at a state boundary, and the gates are re-checked under the new version (MAN-016).
+
 End a turn with the state, the command you ran, its PASS or FAIL, the gaps still open, and the exact command the person must run if you are waiting.

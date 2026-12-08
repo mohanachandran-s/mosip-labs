@@ -108,7 +108,7 @@ into the chat; poll a long command or PR check; continue past a failed `token_bu
 
 ## Named rails
 
-The operating prompt cites these rule ids. This skill repeats them so a session that loaded only this file still has the id: APR-002, APR-003, MAN-010, GRD-002, GRD-006, TIN-009, ASB-001, ASB-002, USE-014, USE-015, USE-019, LOOP-002, REC-006, DEF-001. Follow `core/operating-prompt.md` for what each one refuses.
+The operating prompt cites these rule ids. This skill repeats them so a session that loaded only this file still has the id: APR-002, APR-003, MAN-010, GRD-002, GRD-006, TIN-009, ASB-001, ASB-002, USE-014, USE-015, USE-019, LOOP-002, REC-006, DEF-001, GRD-020. Follow `core/operating-prompt.md` for what each one refuses.
 
 ## Where Crewline is active and where work goes
 

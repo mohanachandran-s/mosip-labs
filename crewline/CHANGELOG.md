@@ -131,6 +131,14 @@ refuse a move that 0.12.0 allowed:
   (pom.xml:326, the same as its Sonar rule), so every changed config class was DCV-002 "not in any coverage report"
   and needed a gate exception. The excludes of a `jacoco-maven-plugin` in the poms between the file and the root,
   read at the base commit, now give DCV-006 (INFO, not measured). An exclude the branch adds does not count.
+- **I85: a task session does not change Crewline (GRD-020), and the operating prompt says how to handle a Crewline
+  block (section L).** While watching PMS-INTO-ADMIN, Crewline fixes landed in the checkout the task ran from, so the
+  rules changed under a running task. The guard now refuses a Write/Edit, a redirect, `tee`, `sed -i`, `cp` or `mv`
+  into the Crewline checkout or `CLAUDE_PLUGIN_ROOT` from a session with an active task, unless that session itself
+  works in the Crewline checkout. Section L sorts a block into right (fix the product or get the named approval),
+  wrong (the person records a gate exception for this task; the bug is reported) or missing (ask once, record it in
+  FACTS.md). A Crewline fix is its own PR, with a test that the real problem still blocks when the fix relaxes a
+  check, and it reaches a running task only through `crewline version --ack`. Tightens.
 
 ## 0.12.0
 
