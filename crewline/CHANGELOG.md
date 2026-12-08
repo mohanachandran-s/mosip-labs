@@ -80,6 +80,12 @@ refuse a move that 0.12.0 allowed:
   `decision add --by <person>` itself, once with design detail the person had not decided. The hook now asks the
   person to Allow these commands like `approval add`; the operating prompt says to record only what they said.
   **Tasks in progress:** recording a decision now shows a permission prompt.
+- **B158: packet size counts only `<STATE>-*.md` in that exact case.** On Windows `DESIGN-*.md` also matched the
+  designers' working `design-part-*.md` files, so `packet submit` (USE-007) and PKT-001 refused a 17,655-char
+  DESIGN.md as 40,321 chars.
+- **I73: `--next` says who records a review gate.** `NOT gate design_readiness eq 'PASS'` gave no way forward, and
+  the orchestrator read Crewline's source to find one. The line now names the approval it needs first, the agent
+  that records it, and the `review record` command.
 
 ## 0.12.0
 

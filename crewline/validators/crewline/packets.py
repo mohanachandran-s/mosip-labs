@@ -49,6 +49,16 @@ PACKET_FOR = {
 }
 
 
+
+def siblings(folder: Path, state: str) -> list[Path]:
+    """B158: `<STATE>-*.md` next to a packet, matched case-sensitively. Path.glob is case-insensitive on Windows, so
+    `DESIGN-*.md` also took a designer's working `design-part-*.md` files into the USE-007 / PKT-001 size."""
+    try:
+        return sorted(p for p in folder.iterdir()
+                      if p.is_file() and p.name.startswith(f"{state}-") and p.name.endswith(".md"))
+    except OSError:
+        return []
+
 def packet_path(manifest_path: str, state: str) -> Path:
     return Path(manifest_path).resolve().parent / "packets" / f"{state}.md"
 
@@ -73,7 +83,7 @@ def _require_packet(manifest_path: str, need: str, doc: dict, res: Result, *, wh
                     remediation="put later edits under ## Orchestrator notes, or submit the packet again")
     cap = load_budget(doc).get("packet_max_chars", 20000)
     extra = 0
-    for sib in path.parent.glob(f"{need}-*.md"):
+    for sib in siblings(path.parent, need):
         if "decisions" in sib.parts:
             continue
         try:

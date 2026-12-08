@@ -510,6 +510,21 @@ def _guard_text(g: dict) -> str:
     return " ".join(f"{name} {op} {val!r}" for op, val in g.items() if op not in ("gate", "path"))
 
 
+def _producer(g: dict) -> str:
+    """I73: who records a review gate, so `--next` answers it without reading Crewline's source."""
+    if "gate" not in g:
+        return ""
+    try:
+        spec = (yaml.safe_load(GATES.read_text(encoding="utf-8")).get("gates") or {}).get(g["gate"]) or {}
+    except (OSError, yaml.YAMLError):
+        return ""
+    if "review" not in str(spec.get("enforced_by") or "") or not spec.get("agent"):
+        return ""
+    appr = [r.split()[1] for r in spec.get("requires") or [] if str(r).startswith("approval ") and len(str(r).split()) > 1]
+    first = f"after the person's approval `{appr[0]}`, " if appr else ""
+    return f" ({first}{spec['agent']} records it: crewline review record --review {g['gate']} --result PASS --reviewer <context_id>)"
+
+
 def next_report(manifest_path: str) -> Result:
     """`--next`: every legal move and every precondition with its current state, so a move is prepared, not tried."""
     res = Result("manifest-next", inputs={"manifest": manifest_path})
@@ -532,7 +547,7 @@ def next_report(manifest_path: str) -> Result:
     ready = []
     for to in moves:
         guards = ctx.entry_guards(to) if waiting else _guards_for(ctx, src, to)
-        lines = [f"{'ok ' if ctx.holds(g)[0] else 'NOT'} {_guard_text(g)}" for g in guards]
+        lines = [f"ok  {_guard_text(g)}" if ctx.holds(g)[0] else f"NOT {_guard_text(g)}{_producer(g)}" for g in guards]
         if ctx.wf.get("tracker_guard") and ctx.idx(to) > ctx.idx(ctx.wf.get("tracker_guard_after", "INPUT_VALIDATION")):
             lines.append(f"{'ok ' if ctx.holds(ctx.wf['tracker_guard'])[0] else 'NOT'} tracker ticket or waiver")
         need = packets.PACKET_FOR.get(to)

@@ -247,9 +247,10 @@ def packet_submit(path: str, state: str, agent: str, context_id: str) -> Result:
     # B155: refuse an oversized packet while its author still has the context to trim it (USE-007 found it only
     # after hand-back, and a second agent had to be started just to cut the packet down)
     from .usage import load_budget
+    from . import packets
     cap = int(load_budget(doc).get("packet_max_chars", 20000))
     size = len(text) + sum(len(s.read_text(encoding="utf-8", errors="replace"))
-                           for s in pkt.parent.glob(f"{state}-*.md") if s.is_file())
+                           for s in packets.siblings(pkt.parent, state))
     if size > cap:
         res.add("USE-007", BLOCK, f"packets/{state}.md (with {state}-*.md) is {size} chars, over packet_max_chars {cap}",
                 remediation=f"keep ACs, FAIL findings and open questions in packets/{state}.md; move the detailed "
