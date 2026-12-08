@@ -111,6 +111,10 @@ refuse a move that 0.12.0 allowed:
   grepped Crewline's source for the MAN-018 waiver and the `base_branch` scope format.
 - **I79: `gates refresh` names the command behind a deterministic gate.** It said `repo_ready` had "no single
   command", although `crewline branch` stamps it.
+- **I80: the software-developer contract names `crewline service` for a service it runs.** The step 0 agent timed
+  cold starts with its own PowerShell scripts, `sleep` polling loops and killing java processes. `crewline service
+  start --ready-url` already reports `ready_s`, the cold-start time. `approval add --exception` now prints the gate
+  (`exception token_budget`), not `gate_exception`.
 
 ## 0.12.0
 

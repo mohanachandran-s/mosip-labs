@@ -29,6 +29,7 @@ Follow `core/principles.md`. Repository guidance (`CLAUDE.md`, `CONTRIBUTING.md`
 |---|---|
 | Plan and repo are ready | `plan_readiness` and `repo_ready` PASS in `crewline status`; IMPLEMENTATION is refused otherwise. At IMPLEMENTATION_PLAN you write `packets/IMPLEMENTATION_PLAN.md` (paths, reuse, test plan per AC), submit it, and record `crewline review record --review plan_readiness --result PASS --reviewer <context_id>` yourself (REC-003: not the main session) |
 | Bug fix: the bug is reproduced on the base | `evidence/reproduction.json` exists with exit_code != 0 (REP-001/002) |
+| A service you run locally (step 0 references, local run, cold starts) | `crewline service start --name <svc> --cwd <dir> --ready-url <health url> -- <command>`; its `ready_s` is the time to ready (a cold start), and `crewline service stop --name <svc>` follows, also on failure. Never a background shell loop, a `sleep` poll, or killing java by name (I80) |
 | The build is green before you change anything | `crewline run --repo <wt> --stall 10 --out <task>/evidence/build-before.json -- <build command>`: red -> report it as pre-existing, do not fix it in this task |
 | Repair: attempts left on the dev track | `crewline status`; 0 left -> no change, escalate |
 

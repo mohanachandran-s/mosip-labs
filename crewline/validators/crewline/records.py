@@ -471,7 +471,7 @@ def approval_add(path: str, action: str, approver: str, reason: str, scope: str,
         rec["task_id"] = doc.get("task_id")
     doc.setdefault("exceptions" if exception else "approvals", []).append(rec)
     return _save(path, doc, res,
-                 f"{'exception' if exception else 'approval'} {action} by {approver} "
+                 f"{'exception' if exception else 'approval'} {gate if exception and gate else action} by {approver} "
                  f"file={path} reason={reason} timestamp={rec['timestamp']}")
 
 
