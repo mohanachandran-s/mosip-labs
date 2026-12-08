@@ -49,6 +49,12 @@ refuse a move that 0.12.0 allowed:
   is true for both types, so a task could leave INPUT_VALIDATION with no acceptance criteria. Leaving
   INPUT_VALIDATION now runs the check. **Tasks in progress** at INPUT_VALIDATION record the ACs with `crewline ac add`
   first (stricter: MINOR, in this release).
+- **B153: a subagent that handed back is finished at once.** USE-011 treated a subagent as running until it had been
+  silent for 30 minutes, so `usage` right after a hand-back blocked on an overrun nobody can undo, and the orchestrator
+  told the person only split or abort would clear it. A hand-back (`[Subagent hand-back]`) or a completed, failed or
+  stopped task notification in the main transcript now marks it finished (USE-011 WARN), unless it made calls after.
+- **B154: USE-013 asks for `/compact` only for the main session's context.** It took the highest peak of any agent,
+  so a subagent's 281k context told the main session to compact. A subagent's peak stays USE-012.
 
 ## 0.12.0
 
