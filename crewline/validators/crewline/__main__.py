@@ -281,6 +281,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--role", choices=["baseline", "candidate"], help="baseline: a non-zero exit is INFO, and gates ignore the record")
     p.add_argument("--kind", choices=["build", "unit", "component", "system", "regression", "local-run"],
                    help="which gate this record satisfies when the file name does not say so")
+    p = sub.add_parser("observe", help="watcher session: digest a work session's transcript since the last mark, "
+                                        "wait for it to go quiet, or print the command that opens the watcher")
+    p.add_argument("obs_session", help="session id, or the transcript .jsonl")
+    p.add_argument("--since", dest="obs_since", type=int, help="start at this transcript line (default: the mark)")
+    p.add_argument("--no-mark", dest="obs_no_mark", action="store_true", help="do not move the mark")
+    p.add_argument("--state", dest="obs_state", help="mark file (default ~/.crewline/observe/<session>.json)")
+    p.add_argument("--width", dest="obs_width", type=int, default=1500)
+    p.add_argument("--wait", dest="obs_wait", action="store_true", help="block until new turns have gone quiet")
+    p.add_argument("--follow", dest="obs_follow", action="store_true", help="print a line at each quiet spell")
+    p.add_argument("--quiet", dest="obs_quiet", type=float, default=90, help="seconds without a new turn")
+    p.add_argument("--poll", dest="obs_poll", type=float, default=15)
+    p.add_argument("--start", dest="obs_start", action="store_true", help="print the command that opens the watcher")
     p = sub.add_parser("service", help="start a background service and wait for its ready URL; health; stop; list")
     p.add_argument("svc_action", choices=["start", "health", "stop", "list"])
     p.add_argument("--name", dest="svc_name"); p.add_argument("--cwd", dest="svc_cwd")
@@ -670,6 +682,9 @@ def main(argv: list[str] | None = None) -> int:
         elif a.cmd == "run":
             res = evidence.capture(a.repo, a.out, command, a.report, a.cwd, a.env, a.timeout, a.fail_on,
                                    a.stall, a.role, a.kind, caller=os.getcwd())
+        elif a.cmd == "observe":
+            from .observe import main_observe
+            return main_observe(a)
         elif a.cmd == "service":
             from . import service
             if a.svc_action == "list":

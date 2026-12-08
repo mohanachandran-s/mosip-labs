@@ -139,6 +139,13 @@ refuse a move that 0.12.0 allowed:
   wrong (the person records a gate exception for this task; the bug is reported) or missing (ask once, record it in
   FACTS.md). A Crewline fix is its own PR, with a test that the real problem still blocks when the fix relaxes a
   check, and it reaches a running task only through `crewline version --ack`. Tightens.
+- **I86: `crewline observe` and the `/crewline:observe` skill, the watcher as its own session.** Watching
+  PMS-INTO-ADMIN took ad-hoc transcript scripts and a hand-written monitor. A subagent inside the work session was
+  ruled out: it would spend the task's token budget, the orchestrator could act on its findings mid-task, and it ends
+  when the work session compacts or hits a limit. `crewline observe <session>` prints the turns since the last mark
+  (kept in `~/.crewline/observe/`) with signals first; `--follow` prints a line each time new turns go quiet (a Monitor
+  command); `--start` prints the command that opens the watcher in the Crewline checkout. skills/observe/SKILL.md is
+  the loop: sort each signal with operating prompt L, fix with a test, sign off, push, tell the person what to answer.
 
 ## 0.12.0
 

@@ -958,6 +958,7 @@ flowchart TB
 | `mocks` | MCK-001..002 | a Keycloak-shaped mock needs clients, two JWKS keys, admin endpoints and error codes; each mapping needs a `source:` citation |
 | `split` | SPL-001..002 | a request that is both a refactor and a dependency upgrade, or that names several task types |
 | `deps source` | DEP-010 | copy `group:artifact:version` sources from the local Maven repository |
+| `observe` | OBS-001/002 | watcher session: `observe <session>` digests the work session's turns since the last mark, signals first (BLOCK rule ids, guard denials, crashes, killed runs, questions to the person); `--follow` is the monitor command; `--start` prints the command that opens the watcher (`/crewline:observe <id>`, skills/observe) |
 | `deps compare` | DEP-011/012 | `--base <json> --branch <json>` (Trivy, OWASP dependency-check, osv-scanner): blocks on a HIGH/CRITICAL finding the base scan does not have; record it with `crewline run --out <task>/evidence/dependency-security.json` |
 | `local-dev` | DEV-001 | write `local-dev-setup/` bound to `127.0.0.1` |
 | `fresh-review` | PKT-008 | `packets/FRESH_CONTEXT_REVIEW.md` from finding ids and `git diff --stat`, without resolution prose |
