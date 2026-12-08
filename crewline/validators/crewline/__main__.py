@@ -71,6 +71,14 @@ from .apitestrig import Module, load_profile
 from .result import BLOCK, EXIT, Result
 
 
+def _analysis_out(res: Result, out: str | None) -> Result:
+    """config-merge / beans / mocks --out: keep the result as task evidence (CON-002)."""
+    if out:
+        Path(out).parent.mkdir(parents=True, exist_ok=True)
+        Path(out).write_text(res.to_json(), encoding="utf-8")
+    return res
+
+
 def module_profile(module_root: str, profile: str | None) -> str:
     """The module's own profile unless one is given: <repo top>/.crewline/qa/profile.yaml."""
     if profile:
@@ -223,11 +231,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--old", dest="old_config", action="append", required=True)
     p.add_argument("--merged", required=True)
     p.add_argument("--decision", dest="merge_decision", action="append", default=[])
+    p.add_argument("--out", dest="analysis_out", help="also write the result JSON here (evidence/config-merge.json, CON-002)")
     p = sub.add_parser("beans", help="compare which bean each injection point resolves to")
     p.add_argument("--old", dest="old_tree", required=True)
     p.add_argument("--merged", dest="merged_tree", required=True)
+    p.add_argument("--out", dest="analysis_out", help="also write the result JSON here (evidence/beans.json, CON-002)")
     p = sub.add_parser("mocks", help="Keycloak mock checklist and a source citation on each mapping")
     p.add_argument("--repo", required=True)
+    p.add_argument("--out", dest="analysis_out", help="also write the result JSON here (evidence/mocks.json)")
     p = sub.add_parser("split", help="flag a request that mixes task types")
     p.add_argument("--text", dest="split_text")
     p.add_argument("--file", dest="split_file")
@@ -264,7 +275,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--fail-on", dest="fail_on", metavar="REGEX",
                    help="stop as soon as the log matches, e.g. 'HTTP 401|NotAuthorizedException' for a TestRig login")
     p.add_argument("--role", choices=["baseline", "candidate"], help="baseline: a non-zero exit is INFO, and gates ignore the record")
-    p.add_argument("--kind", choices=["build", "unit", "component", "system", "regression"],
+    p.add_argument("--kind", choices=["build", "unit", "component", "system", "regression", "local-run"],
                    help="which gate this record satisfies when the file name does not say so")
     p = sub.add_parser("service", help="start a background service and wait for its ready URL; health; stop; list")
     p.add_argument("svc_action", choices=["start", "health", "stop", "list"])
@@ -603,13 +614,13 @@ def main(argv: list[str] | None = None) -> int:
             res = compatibility(a.repo, a.ref, a.out, a.retired)
         elif a.cmd == "config-merge":
             from .capabilities import config_merge
-            res = config_merge(a.old_config, a.merged, a.merge_decision)
+            res = _analysis_out(config_merge(a.old_config, a.merged, a.merge_decision), a.analysis_out)
         elif a.cmd == "beans":
             from .capabilities import beans
-            res = beans(a.old_tree, a.merged_tree)
+            res = _analysis_out(beans(a.old_tree, a.merged_tree), a.analysis_out)
         elif a.cmd == "mocks":
             from .capabilities import mocks
-            res = mocks(a.repo)
+            res = _analysis_out(mocks(a.repo), a.analysis_out)
         elif a.cmd == "split":
             from .capabilities import split_lint
             text = a.split_text or ""

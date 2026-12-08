@@ -23,7 +23,8 @@ from pathlib import Path
 import yaml
 
 from . import (branch, branch_env, change_scope, ci_coverage, coding_standards, dco, defect_reports, evidence, integration, manifest, migration,
-               onboarding, requirement_clarity, requirement_fit, robustness, secrets_scan, test_integrity, traceability)
+               onboarding, requirement_clarity, requirement_fit, robustness, secrets_scan, systest, test_integrity,
+               traceability)
 from .freshness import BOUND, branch_head, checkout_heads, digest, tree_name
 from .gitio import changed_files, head, rename_sources
 from .result import BLOCK, INFO, WARN, Result
@@ -73,7 +74,7 @@ class Repo:
 def _test_integrity(r: Repo) -> Result:
     approvals = r.task_dir / "approvals.yaml"
     return test_integrity.run(r.path, r.base, str(approvals) if approvals.is_file() else None,
-                              r.doc.get("task_type") == "refactor", r.manifest)
+                              r.doc.get("task_type") in systest.BEHAVIOUR_PRESERVING, r.manifest)
 
 
 def _coding_standards(r: Repo) -> Result:

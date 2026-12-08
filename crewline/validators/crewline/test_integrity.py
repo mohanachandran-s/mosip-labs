@@ -128,8 +128,9 @@ def run(repo: str, base: str, approvals_file: str | None = None, strict: bool = 
             task_type = json.loads(Path(manifest_path).read_text(encoding="utf-8")).get("task_type")
         except (OSError, ValueError):
             task_type = None
-        if task_type == "refactor":
-            res.add("TIN-008", WARN, "the gate runs strict for a refactor; rerun with --strict")
+        from .systest import BEHAVIOUR_PRESERVING
+        if task_type in BEHAVIOUR_PRESERVING:
+            res.add("TIN-008", WARN, f"the gate runs strict for a {task_type}; rerun with --strict")
     try:
         root = top(repo)
         changed = {p: k for p, k in changed_files(repo, base).items() if TEST_FILE.search(p)}

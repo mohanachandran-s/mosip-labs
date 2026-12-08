@@ -1,6 +1,9 @@
 """Checks that a multi-service change needs and the intake commands around them.
 
-  CON-001   service-consolidation is missing a checklist decision
+  CON-001   service-consolidation is missing a checklist decision (checked leaving DESIGN and at COMMIT_PR)
+  CON-002   service-consolidation has no passing compatibility / config-merge / beans evidence
+  LRN-001   a local_run decision asks for a local run, and no passing, current evidence/local-run*.json exists
+  LRN-002   a local_run decision asks for a local run, and `crewline mocks` blocks on the task repository
   CMP-001   compatibility report written
   CFG-001   a merged key changed and has no decision
   BEAN-001  an injection point resolves to a different bean
@@ -24,8 +27,15 @@ from .result import BLOCK, INFO, WARN, Result
 
 CHECKLIST = (
     "helm_ingress", "both_property_sets", "bean_clash", "swagger", "security_advice",
-    "scheduler", "dockerfiles", "ci_urls", "api_test_urls", "rollback_charts",
+    "scheduler", "dockerfiles", "ci_urls", "api_test_urls", "rollback_charts", "local_run",
 )
+CONSOLIDATION_EVIDENCE = (("compatibility*.json", "crewline compatibility --repo <merged> --ref <base> --out "
+                           "<task>/evidence/compatibility.json --retired <old service name>"),
+                          ("config-merge*.json", "crewline config-merge --old <a.properties> --old <b.properties> "
+                           "--merged <merged.properties> --out <task>/evidence/config-merge.json"),
+                          ("beans*.json", "crewline beans --old <old tree> --merged <merged tree> "
+                           "--out <task>/evidence/beans.json"))
+NO_LOCAL_RUN = re.compile(r"(?i)^\s*(?:no|none|n/?a|not[\s_-]*(?:needed|required|applicable)|skip)\b")
 SCANNERS = ("owasp dependency-check", "osv-scanner", "github dependency graph", "sbom")
 FIELD = re.compile(r"private\s+(?:final\s+)?([A-Z]\w+)\s+\w+\s*;")
 BEAN = re.compile(r"@Bean\b[\s\S]{0,120}?\b([A-Z]\w+)\s+\w+\s*\(")
@@ -37,6 +47,74 @@ def missing_decisions(doc: dict) -> list[str]:
         return []
     have = {str(row.get("key")) for row in doc.get("decisions") or [] if isinstance(row, dict)}
     return [key for key in CHECKLIST if key not in have]
+
+
+def consolidation_evidence(evidence: str | Path) -> list[tuple[str, str]]:
+    """(problem, remediation) for each analysis a service-consolidation has not recorded, or recorded as failing."""
+    folder = Path(evidence)
+    gaps = []
+    for pattern, command in CONSOLIDATION_EVIDENCE:
+        files = sorted(folder.glob(pattern)) if folder.is_dir() else []
+        if not files:
+            gaps.append((f"no evidence/{pattern}", command))
+            continue
+        for path in files:
+            try:
+                rec = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                gaps.append((f"{path.name} is not readable JSON", command))
+                continue
+            status = rec.get("status") if isinstance(rec, dict) else None
+            if status not in (None, "PASS"):          # compatibility.json is a report without a status
+                gaps.append((f"{path.name} is {status}: every changed key / bean needs a decision", command))
+    return gaps
+
+
+def local_run_wanted(doc: dict) -> str:
+    """The local_run decision's value when it asks for a local run, else ""."""
+    row = next((d for d in doc.get("decisions") or [] if isinstance(d, dict) and d.get("key") == "local_run"), None)
+    value = str((row or {}).get("value") or "").strip()
+    return "" if not value or NO_LOCAL_RUN.match(value) else value
+
+
+def local_run_gaps(evidence: str | Path, repos: list[str]) -> list[tuple[str, str, str]]:
+    """(rule, problem, remediation) for a local run that is missing, failed, stale, or whose mocks block."""
+    from .systest import repo_digest, repo_head
+    folder = Path(evidence)
+    run_fix = ("crewline run --kind local-run --out <task>/evidence/local-run.json -- <start the merged service with "
+               "the local profile and mocks, check health and one call per old context path>")
+    records = []
+    for path in sorted(folder.glob("local-run*.json")) if folder.is_dir() else []:
+        try:
+            rec = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(rec, dict) and rec.get("role") != "baseline":
+            records.append((path.name, rec))
+    gaps: list[tuple[str, str, str]] = []
+    if not records:
+        gaps.append(("LRN-001", "no evidence/local-run*.json", run_fix))
+    else:
+        why = []
+        for name, rec in records:
+            repo = rec.get("repo") or ""
+            if rec.get("exit_code") not in (0, "0"):
+                why.append(f"{name} exited {rec.get('exit_code')}")
+            elif not rec.get("commit") or repo_head(repo) != rec.get("commit"):
+                why.append(f"{name} ran at {str(rec.get('commit'))[:12]}, HEAD is {repo_head(repo)[:12] or 'unknown'}")
+            elif rec.get("worktree_digest") and repo_digest(repo) != rec.get("worktree_digest"):
+                why.append(f"{name} ran on other uncommitted changes")
+            else:
+                why = []
+                break
+        if why:
+            gaps.append(("LRN-001", "no passing, current local run: " + "; ".join(why), run_fix))
+    for repo in repos:
+        for f in mocks(repo).findings:
+            if f.severity == BLOCK:
+                gaps.append(("LRN-002", f"{Path(repo).name}: {f.message}",
+                             "fix the mock files `crewline mocks --repo <repo>` names"))
+    return gaps
 
 
 def coverage_gap(manifest_path: str, doc: dict) -> str:

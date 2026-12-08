@@ -321,7 +321,7 @@ def enforce(manifest_path: str, to_state: str, doc: dict, res: Result) -> None:
     src = doc.get("current_state")
     if src == "IMPACT_ANALYSIS":
         _open_questions(manifest_path, doc, res)
-    if to_state == "IMPLEMENTATION" and (doc.get("task_type") or "") == "refactor":
+    if to_state == "IMPLEMENTATION" and (doc.get("task_type") or "") in systest.BEHAVIOUR_PRESERVING:
         _baseline_unit(manifest_path, doc, res)
     if src == "DESIGN":
         _require_packet(manifest_path, "DESIGN", doc, res, why="leaving DESIGN")

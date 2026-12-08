@@ -9,6 +9,32 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.13.0
+
+MINOR. `service-consolidation` now proves at least what `refactor` proves. Found when it was picked for the PMS →
+admin-service merge (admin-services #1384).
+
+### Tasks in progress
+
+A `service-consolidation` task started before 0.13.0 now follows the refactor path and gates. Tell the user. These can
+refuse a move that 0.12.0 allowed:
+
+- The template requires refactor's gates: design, build, unit, diff coverage, component, coding standards,
+  robustness, strict test integrity, system tests, branch environment and defect reports. Its path adds
+  UNIT_INTEGRATION_TEST, FRESH_CONTEXT_REVIEW, SYSTEM_TEST_EXECUTION, FAILURE_TRIAGE and KNOWLEDGE_UPDATE.
+  IMPLEMENTATION needs `test_plan.environment` (B149).
+- `system_tests` and `full_regression` can no longer be NOT_APPLICABLE without an attributed exception (MAN-015,
+  B150). Before this, `full_regression` NOT_APPLICABLE passed COMMIT_PR, and REG-007 skipped consolidations.
+- A consolidation is behaviour-preserving everywhere a refactor is: `test_integrity` runs strict, IMPLEMENTATION
+  needs `evidence/baseline-unit.json` (BLN-001), INPUT_VALIDATION needs behaviour ACs (REQ-007), and the
+  role-negative smoke check applies.
+- CON-001 is checked when leaving DESIGN, not only at COMMIT_PR. The checklist adds `local_run` (I63).
+- CON-002 (new): IMPLEMENTATION_REVIEW and COMMIT_PR need `evidence/compatibility*.json`, `config-merge*.json` and
+  `beans*.json`, and the last two must PASS. `crewline config-merge`, `beans` and `mocks` take `--out` (I63).
+- LRN-001 / LRN-002 (new, any task type): when a person's `local_run` decision asks for a local run, COMMIT_PR needs
+  a passing `evidence/local-run*.json` from `crewline run --kind local-run` at the current HEAD, and `crewline mocks`
+  clean on each task repository. A decision of "not needed" (or no, n/a, skip) turns the check off (I64).
+
 ## 0.12.0
 
 MINOR. Everything since 0.11.0, from the partner-management-services runs (MOSIP-45850, MOSIP-45836, MOSIP-45835, T3).

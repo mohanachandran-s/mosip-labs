@@ -41,7 +41,7 @@ def _refactor_behaviour(doc: dict, res: Result) -> Result:
     text = " ".join(str(ac.get("text") or "") for ac in acs).lower()
     missing = [word for word in ("endpoint", "error", "auth") if word not in text]
     if not acs or missing or not re.search(r"\b(?:green|pass(?:ed|es|ing)?)\b", text):
-        res.add("REQ-007", BLOCK, "refactor needs behaviour-preservation ACs: same endpoints, error bodies, auth outcomes, "
+        res.add("REQ-007", BLOCK, f"{doc.get('task_type') or 'refactor'} needs behaviour-preservation ACs: same endpoints, error bodies, auth outcomes, "
                 "and the base tests stay green",
                 remediation="record those ACs before leaving INPUT_VALIDATION")
     return res.finish()
@@ -54,7 +54,8 @@ def run(manifest_path: str) -> Result:
     except (OSError, ValueError) as e:
         return Result.not_run("requirement-clarity", str(e))
     task_type = doc.get("task_type") or "test-automation"
-    if task_type == "refactor":
+    from .systest import BEHAVIOUR_PRESERVING
+    if task_type in BEHAVIOUR_PRESERVING:
         return _refactor_behaviour(doc, res)
     if task_type not in STORY_TASKS:
         return res.finish()

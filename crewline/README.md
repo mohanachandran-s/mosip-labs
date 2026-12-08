@@ -517,7 +517,7 @@ flowchart LR
 | `documentation` | L2 | 16 | docs-only change in a module repo (e.g. publishing reviewed `.crewline/development/`/`.crewline/qa/`); one independent review; `full_regression` not applicable (template `not_applicable_gates`) | deterministic, secrets, change scope |
 | `dev-tooling` | L1 | 13 | scripts, compose and docs; smoke checks, not the feature acceptance loop | secrets, change scope, token budget |
 | `bug-fix-fast` | L1 | 12 | confirmed root cause: failing test, fix, one review. A wider fix uses `bug-fix` | reproduction, unit, secrets, change scope, token budget |
-| `service-consolidation` | L3 | 15 | two services into one deployable; a decision for each clash (Helm, beans, properties, schedulers, URLs, rollback) before the PR | secrets, change scope, token budget, deterministic |
+| `service-consolidation` | L3 | 21 | two services into one deployable with no behaviour change: everything `refactor` proves, plus a decision for each clash (Helm, beans, properties, schedulers, URLs, rollback, local run) when leaving DESIGN, `compatibility` / `config-merge` / `beans` evidence, and a local run with mocks when `local_run` asks for one | design, build, unit, diff coverage, component, deterministic, coding standards, test integrity, full regression, system tests, secrets, change scope |
 
 A request that mixes types takes the stricter template or is split (`crewline split` flags a refactor plus a dependency upgrade). The risk tier comes from the template
 and can only be raised (MAN-013).

@@ -904,6 +904,10 @@ def transition(manifest_path: str, to_state: str) -> Result:
                     remediation=fix)
     if src == "FRESH_CONTEXT_REVIEW" and to_state == "SYSTEM_TEST_EXECUTION":
         _review_moved(doc, res)
+    if src == "DESIGN" and ctx.idx(to_state) > ctx.idx(src):               # clashes are design decisions (I63)
+        _consolidation(doc, res)
+    if to_state == "IMPLEMENTATION_REVIEW" and ctx.idx(src) < ctx.idx(to_state):
+        _consolidation_evidence(manifest_path, doc, res)
     if to_state == "COMMIT_PR":
         _required_gates(ctx, res)
         from . import freshness
@@ -918,6 +922,8 @@ def transition(manifest_path: str, to_state: str) -> Result:
         _approval_targets(doc, res)
         _http_contract(manifest_path, doc, res)
         _consolidation(doc, res)
+        _consolidation_evidence(manifest_path, doc, res)
+        _local_run(manifest_path, doc, res)
         _helm_rendered(manifest_path, doc, res)
         _practice(doc, res, manifest_path)
         _deferred_here(manifest_path, doc, res)
@@ -1271,6 +1277,26 @@ def _consolidation(doc: dict, res: Result) -> None:
                 remediation="crewline decision add --key <item> --value <what was decided>")
 
 
+def _consolidation_evidence(manifest_path: str, doc: dict, res: Result) -> None:
+    """CON-002: the clash analyses ran on the merged tree, and their findings each have a decision (I63)."""
+    if doc.get("task_type") != "service-consolidation":
+        return
+    from .capabilities import consolidation_evidence
+    for problem, command in consolidation_evidence(Path(manifest_path).parent / "evidence"):
+        res.add("CON-002", BLOCK, f"service-consolidation: {problem}", remediation=command)
+
+
+def _local_run(manifest_path: str, doc: dict, res: Result) -> None:
+    """LRN-001/002: a person's local_run decision asks for a local run without the environment (I64)."""
+    from .capabilities import local_run_gaps, local_run_wanted
+    if not local_run_wanted(doc):                  # the person can reopen the decision as "not needed"
+        return
+    repos = [e.get("path") for e in (doc.get("scope") or {}).get("repositories") or []
+             if e.get("path") and Path(e["path"]).is_dir()]
+    for rule, problem, fix in local_run_gaps(Path(manifest_path).parent / "evidence", repos):
+        res.add(rule, BLOCK, f"local_run decision: {problem}", remediation=fix)
+
+
 def _helm_rendered(manifest_path: str, doc: dict, res: Result) -> None:
     from .capabilities import helm_gap
     evidence = str(Path(manifest_path).parent / "evidence")
@@ -1340,7 +1366,8 @@ def _fix_proof(manifest_path: str, doc: dict, res: Result) -> None:
 
 def _refactor_smoke(manifest_path: str, doc: dict, res: Result) -> None:
     """A refactor that waives the suite and touches security or exception handling still needs a role-negative smoke."""
-    if doc.get("task_type") != "refactor" or not _waived_suite_gates(doc):
+    from .systest import BEHAVIOUR_PRESERVING
+    if doc.get("task_type") not in BEHAVIOUR_PRESERVING or not _waived_suite_gates(doc):
         return
     touched = False
     for entry in (doc.get("scope") or {}).get("repositories") or []:
