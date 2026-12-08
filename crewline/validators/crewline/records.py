@@ -341,6 +341,13 @@ def approval_list(path: str) -> Result:
         doc = _load(path)
         res = Result("approval-list", inputs={"manifest": path})
     open_rows = [r for r in doc.get("approval_requests") or [] if r.get("status") == "open"]
+    # I74: also what is recorded, so "did my approval save?" is one command, not a search of the manifest and audit log
+    for kind in ("approvals", "exceptions"):
+        for r in doc.get(kind) or []:
+            if isinstance(r, dict):
+                what = r.get("gate") if kind == "exceptions" else r.get("action")
+                res.add("REC-002", INFO, f"recorded {kind[:-1]} {what} by {r.get('approver')} at {r.get('timestamp')}"
+                        + (" (used)" if r.get("consumed_by") else ""))
     if not open_rows:
         res.summary = "no open approval requests"
         return res.finish()

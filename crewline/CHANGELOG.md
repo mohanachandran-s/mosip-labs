@@ -86,6 +86,11 @@ refuse a move that 0.12.0 allowed:
 - **I73: `--next` says who records a review gate.** `NOT gate design_readiness eq 'PASS'` gave no way forward, and
   the orchestrator read Crewline's source to find one. The line now names the approval it needs first, the agent
   that records it, and the `review record` command.
+- **I74: `approval list` shows what is recorded.** It printed only open requests, so after the person said "approved,
+  recorded", the orchestrator searched the manifest JSON and the audit log to find that nothing had been saved. It now
+  lists each recorded approval and exception, with who recorded it and when.
+- **I75: the PreCompact resume note names a wait mark only while the task is waiting on it.** It repeated
+  `wait: tracker.system for #1384` from INTAKE at every compact in DESIGN.
 
 ## 0.12.0
 
