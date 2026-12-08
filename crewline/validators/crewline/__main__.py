@@ -338,7 +338,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-ticket", dest="no_ticket", help="for new: reason there is no ticket")
     p.add_argument("--inherit", dest="inherit_from", help="for new: copy the base-branch and worktree approvals from this task id (nothing else)")
     p = sub.add_parser("status", help="state, repair attempts left, legal moves, open approvals")
-    p.add_argument("task_id", nargs="?", help="default: the active task")
+    p.add_argument("status_task", nargs="?", help="task id or manifest path; default: the active task")
+    task_arg(p)                           # B161: `status --id X` / `--manifest m` work like every other task command
     p = sub.add_parser("review", help="review record: write a review result without hand-editing the manifest")
     p.add_argument("action", choices=["record"]); task_arg(p)
     p.add_argument("--review", required=True,
@@ -732,9 +733,14 @@ def main(argv: list[str] | None = None) -> int:
                        "fresh-review", "as-built",
                        "results", "impl", "triage", "input-readiness", "quality-gate", "paths", "batch", "test-plan"):
             from . import records
+            if a.cmd == "status" and getattr(a, "status_task", None):
+                if Path(a.status_task).is_file():
+                    a.manifest = a.manifest or a.status_task
+                else:
+                    a.task_id = a.task_id or a.status_task
             path = _task_manifest(getattr(a, "manifest", None), a.task_id)
             closed = False
-            if not path and a.cmd == "status":
+            if not path and a.cmd == "status" and not a.task_id:
                 path, closed = _latest_manifest(), True
             if not path:
                 if a.task_id:

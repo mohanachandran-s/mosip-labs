@@ -33,6 +33,7 @@ needs no guess of the total run time. The record says `stopped` and why.
   EVD-020  pre-flight: a system run that the system_tests gate would refuse       BLOCK (before the stack starts)
   EVD-021  a test run that ignores test failures or skips tests                   WARN when recorded, BLOCK in the
            unit_tests / component_tests gate (B112)
+  EVD-022  a unit run that exits 0 with no tests in its log or reports (B159)           BLOCK
 Inert files: `*.md`, `*.adoc`, `docs/**`, LICENSE, NOTICE, `.crewline-work/**`, plus `evidence.inert` in module.yaml. A record
 made before 0.12.0 has no `dirty_paths`, so for it any change is stale, as before.
 """
@@ -651,6 +652,21 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
         if not ran:
             res.add("EVD-012", BLOCK, "system-test record has no parsed report or 0 executed cases",
                     remediation="keep the TestNG or Surefire report; a runner that exits 0 with no cases is not a pass")
+    elif kind == "unit" and rec["exit_code"] == 0 and not stopped:
+        # B159: `cmd /c "..."` under Git Bash became `cmd C:/` and exited 0 in 1s with no Maven run; the record
+        # looked like a passing baseline. A unit run that exits 0 must show the tests it ran.
+        kept_dir = outp.resolve().parent / "reports" / outp.stem
+        counts = case_counts(log, str(kept_dir) if kept_dir.is_dir() else None)
+        if counts:
+            rec["cases"] = counts
+            outp.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
+            res.add("EVD-017", INFO, "cases: " + ", ".join(f"{k}={v}" for k, v in counts.items()))
+        if not counts.get("total"):
+            rec["cases"] = {"total": 0}
+            outp.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
+            res.add("EVD-022", BLOCK, f"unit run exited 0 in {rec['duration_s']}s but its log shows no tests run",
+                    remediation="the command did not reach the tests (check the shell: under Git Bash write `cmd //c`, "
+                                "or call `mvn.cmd` directly); a run with 0 tests is not a unit result")
     return res.finish()
 
 

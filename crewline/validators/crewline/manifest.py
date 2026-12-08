@@ -838,7 +838,7 @@ def _own_gates_on_exit(ctx: Ctx, src: str, to_state: str, guards: list[dict], re
             seen.append(g)
             ok, why = ctx.holds(g)
             if not ok:
-                res.add("TRN-004", BLOCK, f"leaving {src}: {why} ({later} needs it; {src} owns the gate)")
+                res.add("TRN-004", BLOCK, f"leaving {src}: {why} ({later} needs it; {src} owns the gate){_producer(g)}")
 
 
 def manifest_digest(path: Path) -> str:

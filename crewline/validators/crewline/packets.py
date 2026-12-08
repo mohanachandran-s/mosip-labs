@@ -314,6 +314,9 @@ def _baseline_unit(manifest_path: str, doc: dict, res: Result) -> None:
                 remediation="crewline run --role baseline --kind unit --out <task>/evidence/baseline-unit.json -- <unit tests>")
     if rec.get("exit_code") not in (0, "0"):
         res.add("BLN-001", BLOCK, "baseline-unit.json did not pass")
+    elif "cases" in rec and not (rec.get("cases") or {}).get("total"):
+        res.add("BLN-001", BLOCK, "baseline-unit.json ran 0 tests (B159)",
+                remediation="re-run the baseline so the log shows `Tests run: N`")
     bases = []
     scope = doc.get("scope") or {}
     if scope.get("base_commit"):

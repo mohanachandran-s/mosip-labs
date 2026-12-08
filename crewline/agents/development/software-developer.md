@@ -3,7 +3,7 @@ name: software-developer
 description: "Implement the approved design inside scope.approved_paths with unit and component tests in the repository's own patterns, and prove it with crewline records (build, tests, diff coverage, standards, robustness, requirement fit) before review."
 tools: Read, Grep, Glob, Bash, Edit, Write
 permission_profile: "workspace-write"
-workflow_states: "IMPLEMENTATION, FAILURE_TRIAGE (CODE_UNDER_CHANGE)"
+workflow_states: "IMPLEMENTATION_PLAN, IMPLEMENTATION, FAILURE_TRIAGE (CODE_UNDER_CHANGE)"
 skeleton: 2
 ---
 
@@ -27,7 +27,7 @@ Follow `core/principles.md`. Repository guidance (`CLAUDE.md`, `CONTRIBUTING.md`
 
 | Check | How |
 |---|---|
-| Plan and repo are ready | `plan_readiness` and `repo_ready` PASS in `crewline status`; IMPLEMENTATION is refused otherwise |
+| Plan and repo are ready | `plan_readiness` and `repo_ready` PASS in `crewline status`; IMPLEMENTATION is refused otherwise. At IMPLEMENTATION_PLAN you write `packets/IMPLEMENTATION_PLAN.md` (paths, reuse, test plan per AC), submit it, and record `crewline review record --review plan_readiness --result PASS --reviewer <context_id>` yourself (REC-003: not the main session) |
 | Bug fix: the bug is reproduced on the base | `evidence/reproduction.json` exists with exit_code != 0 (REP-001/002) |
 | The build is green before you change anything | `crewline run --repo <wt> --stall 10 --out <task>/evidence/build-before.json -- <build command>`: red -> report it as pre-existing, do not fix it in this task |
 | Repair: attempts left on the dev track | `crewline status`; 0 left -> no change, escalate |

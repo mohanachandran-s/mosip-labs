@@ -303,6 +303,7 @@ def report(manifest_path: str, transcripts: list[str], out: str | None = None) -
     overall, by_stage, by_step, by_agent, peak, session_peak = _bucket(), {}, {}, {}, {}, {}
     last_at: dict[str, float] = {}
     last_session: dict[str, str] = {}
+    last_ctx: dict[str, int] = {}
     seen_models: set[str] = set()
     for c in calls(transcripts):
         if not start <= c["at"] <= end:
@@ -320,11 +321,14 @@ def report(manifest_path: str, transcripts: list[str], out: str | None = None) -
         peak[c["source"]] = max(peak.get(c["source"], 0), ctx)
         session_key = (c["source"], c.get("session") or "")
         session_peak[session_key] = max(session_peak.get(session_key, 0), ctx)
-        last_at[c["source"]] = c["at"]
+        if c["at"] >= last_at.get(c["source"], float("-inf")):
+            last_ctx[c["source"]] = ctx
+        last_at[c["source"]] = max(c["at"], last_at.get(c["source"], c["at"]))
         last_session[c["source"]] = c.get("session") or ""
     back = handed_back(transcripts)
     for src, b in by_agent.items():
         b["peak_context"] = peak.get(src, 0)
+        b["last_context"] = last_ctx.get(src, 0)
         b["finished"] = _finished(src, last_at, last_session, back)
     if not overall["calls"]:
         if transcripts:
@@ -353,6 +357,9 @@ def report(manifest_path: str, transcripts: list[str], out: str | None = None) -
             for sid, reached in peaks:
                 fix = ("/compact or resume in a new session (crewline task resume)" if src == "main"
                        else "smaller batch; start a fresh subagent with a packet instead of SendMessage")
+                if src == "main" and b["last_context"] <= budget["context_warn"]:
+                    # B160: after /compact the peak is history; asking again for /compact sent the person in a loop
+                    fix = f"now {b['last_context']:,} after a compact; no action"
                 which = f"main session {sid}" if src == "main" else src
                 res.add("USE-012", WARN, f"{which}: context reached {reached:,} "
                         f"(context_warn {budget['context_warn']:,}); every call re-reads it: {fix}")
@@ -718,9 +725,11 @@ def compact_hint(manifest_path: str) -> str:
     budget = data.get("budget") or {}
     cap = int(budget.get("context_warn") or 0)
     # B154: only the main session compacts; a subagent's peak is USE-012 (start a fresh one), not a reason to /compact
-    peak = int(((data.get("by_agent") or {}).get("main") or {}).get("peak_context") or 0)
+    main = (data.get("by_agent") or {}).get("main") or {}
+    # B160: the context now, not the peak before the last /compact (older reports have no last_context)
+    peak = int(main.get("last_context") if main.get("last_context") is not None else main.get("peak_context") or 0)
     if cap and peak > cap:
-        return f"USE-013 compact now: main session peak context {peak:,} exceeds context_warn {cap:,}"
+        return f"USE-013 compact now: main session context {peak:,} exceeds context_warn {cap:,}"
     return ""
 
 

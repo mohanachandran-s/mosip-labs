@@ -91,6 +91,7 @@ gates:
   plan_readiness:
     state: IMPLEMENTATION_PLAN
     enforced_by: review
+    agent: software-developer
     requires: [files/modules to change listed as scope.approved_paths, existing patterns and commons reuse cited, test plan per AC, $ID chain for TestRig cases]
     note: >-
       IMPLEMENTATION is refused when scope.approved_paths is empty. The plan stamp is not a file list.

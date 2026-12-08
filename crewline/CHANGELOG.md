@@ -91,6 +91,18 @@ refuse a move that 0.12.0 allowed:
   lists each recorded approval and exception, with who recorded it and when.
 - **I75: the PreCompact resume note names a wait mark only while the task is waiting on it.** It repeated
   `wait: tracker.system for #1384` from INTAKE at every compact in DESIGN.
+- **B159: a unit run that exits 0 without running tests is refused (EVD-022).** Under Git Bash, `cmd /c "mvn …"`
+  became an interactive `cmd` that printed its banner and exited 0 in one second. The record looked like a passing
+  `baseline-unit.json`, and BLN-001 would have accepted it; the orchestrator caught it only because it was fast.
+  A unit run now stores `cases` from the Maven `Tests run:` line or the kept Surefire reports and blocks when none ran;
+  BLN-001 refuses a baseline with 0 tests.
+- **B160: USE-012 and USE-013 use the main session's context now, not its peak before `/compact`.** After a compact,
+  `usage` still said "context reached 160,341 … /compact", and each transition would have asked again.
+- **B161: `crewline status` takes `--id`, `--manifest` or a manifest path.** `status --id X` was refused, and
+  `status <manifest path>` reported an in-progress task as "(closed, no active task)".
+- **I76: `plan_readiness` has an owner.** No contract said who writes the plan or records the gate, and the
+  orchestrator grepped Crewline's source for it. The software-developer writes `packets/IMPLEMENTATION_PLAN.md` and
+  records `plan_readiness`; `--next` (I73) and `gates refresh` name it.
 
 ## 0.12.0
 

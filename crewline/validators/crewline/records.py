@@ -947,6 +947,10 @@ def status(path: str, closed: bool = False) -> Result:
         if saved.status != "PASS":
             return saved
         doc = _load(path)
+    if closed and doc.get("current_state") != "DONE":
+        closed = False                    # B161: the newest task is still open; report it in full, not as "closed"
+        res.add("STS-003", INFO, f"no active task; showing the most recent, {doc.get('task_id')} "
+                f"(`crewline task activate --id {doc.get('task_id')}` makes it the default)")
     if closed or doc.get("current_state") == "DONE":
         wsp = doc.get("workspace") or {}
         open_trees = [w.get("path") for w in wsp.get("worktrees") or [] if not w.get("removed_at")]

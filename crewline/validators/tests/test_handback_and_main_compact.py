@@ -43,4 +43,8 @@ def test_compact_hint_reads_only_the_main_session(tmp_path):
     assert usage.compact_hint(str(m)) == ""
     data["by_agent"]["main"]["peak_context"] = 200000
     (tmp_path / "usage.json").write_text(json.dumps(data), encoding="utf-8")
-    assert "main session peak context 200,000" in usage.compact_hint(str(m))
+    assert "main session context 200,000" in usage.compact_hint(str(m))
+    # B160: after /compact the latest context is what counts, not the old peak
+    data["by_agent"]["main"]["last_context"] = 60000
+    (tmp_path / "usage.json").write_text(json.dumps(data), encoding="utf-8")
+    assert usage.compact_hint(str(m)) == ""
