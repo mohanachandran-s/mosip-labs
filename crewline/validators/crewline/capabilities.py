@@ -15,6 +15,8 @@
   REF-004   a reference path is missing locally and in the upstream tree
   HELM-001  helm/** changed without evidence/helm-template.json (helm template and ct lint)
   DEP-010   sources jar copied, or the Maven path it was looked up at
+  DEP-011   deps compare: the branch scan has a HIGH/CRITICAL finding the base scan does not
+  DEP-012   deps compare: counts per side
 """
 from __future__ import annotations
 
@@ -36,7 +38,7 @@ CONSOLIDATION_EVIDENCE = (("compatibility*.json", "crewline compatibility --repo
                           ("beans*.json", "crewline beans --old <old tree> --merged <merged tree> "
                            "--out <task>/evidence/beans.json"))
 NO_LOCAL_RUN = re.compile(r"(?i)^\s*(?:no|none|n/?a|not[\s_-]*(?:needed|required|applicable)|skip)\b")
-SCANNERS = ("owasp dependency-check", "osv-scanner", "github dependency graph", "sbom")
+SCANNERS = ("owasp dependency-check", "osv-scanner", "trivy", "github dependency graph", "sbom")
 FIELD = re.compile(r"private\s+(?:final\s+)?([A-Z]\w+)\s+\w+\s*;")
 BEAN = re.compile(r"@Bean\b[\s\S]{0,120}?\b([A-Z]\w+)\s+\w+\s*\(")
 COMPONENT = re.compile(r"@(?:Component|Service|Configuration)\b[\s\S]{0,80}?class\s+([A-Z]\w+)")
@@ -336,6 +338,47 @@ def deps_source(gav: str, out: str) -> Result:
     return res.finish()
 
 
+def _scan_findings(doc) -> set[tuple[str, str, str]]:
+    """(id, package, severity) from a Trivy, OWASP dependency-check or osv-scanner JSON report."""
+    out: set[tuple[str, str, str]] = set()
+    if not isinstance(doc, dict):
+        return out
+    for r in doc.get("Results") or []:                       # Trivy
+        for v in (r or {}).get("Vulnerabilities") or []:
+            out.add((str(v.get("VulnerabilityID")), str(v.get("PkgName")), str(v.get("Severity") or "").upper()))
+    for d in doc.get("dependencies") or []:                  # OWASP dependency-check
+        for v in (d or {}).get("vulnerabilities") or []:
+            out.add((str(v.get("name")), str(d.get("fileName")), str(v.get("severity") or "").upper()))
+    for r in doc.get("results") or []:                       # osv-scanner
+        for p in (r or {}).get("packages") or []:
+            name = str(((p or {}).get("package") or {}).get("name"))
+            for v in p.get("vulnerabilities") or []:
+                sev = str(((v.get("database_specific") or {}).get("severity")) or "").upper()
+                out.add((str(v.get("id")), name, sev))
+    return out
+
+
+def deps_compare(base: str, branch: str, severities: str = "HIGH,CRITICAL") -> Result:
+    """DEP-011: the branch scan has a finding at these severities that the base scan does not (I82)."""
+    res = Result("deps-compare", inputs={"base": base, "branch": branch, "severity": severities})
+    want = {s.strip().upper() for s in severities.split(",") if s.strip()}
+    docs = []
+    for p in (base, branch):
+        try:
+            docs.append(json.loads(Path(p).read_text(encoding="utf-8-sig")))
+        except (OSError, ValueError) as e:
+            return Result.not_run("deps-compare", f"cannot read scanner JSON {p}: {e}")
+    old, new = (_scan_findings(d) for d in docs)
+    old_ids = {(i, pkg) for i, pkg, _ in old}
+    added = sorted(f for f in new if f[2] in want and (f[0], f[1]) not in old_ids)
+    for vid, pkg, sev in added:
+        res.add("DEP-011", BLOCK, f"new {sev} {vid} in {pkg} (not in the base scan)")
+    gone = len({(i, p) for i, p, s in old if s in want} - {(i, p) for i, p, _ in new})
+    res.add("DEP-012", INFO, f"{severities}: base {sum(1 for f in old if f[2] in want)}, branch "
+                             f"{sum(1 for f in new if f[2] in want)}, new {len(added)}, fixed {gone}")
+    return res.finish()
+
+
 def scaffold(dest: str) -> Result:
     res = Result("local-dev", inputs={"dest": dest})
     root = Path(dest) / "local-dev-setup"
@@ -357,7 +400,7 @@ def onboarding_notes(doc: dict, facts: dict) -> list[tuple[str, str, str]]:
     notes = []
     recorded = str(facts.get("dependency_scanner") or "").lower()
     if recorded not in SCANNERS:
-        notes.append(("ONB-009", WARN, "record dependency_scanner on discovery: OWASP dependency-check, osv-scanner, "
+        notes.append(("ONB-009", WARN, "record dependency_scanner on discovery: OWASP dependency-check, osv-scanner, trivy, "
                                         "GitHub dependency graph, or SBOM"))
     repos = [Path(r["path"]) for r in (doc.get("scope") or {}).get("repositories") or [] if r.get("path")]
     if repos and not any((p / "local-dev-setup" / "docker-compose.yml").is_file() for p in repos):

@@ -9,7 +9,7 @@ path: [S0_BOOTSTRAP_CHECK, INTAKE, INPUT_VALIDATION, IMPACT_ANALYSIS, DESIGN, IM
        KNOWLEDGE_UPDATE, FINAL_REPORT, DONE]
 subtasks: [implementation, testing, review, pr]
 # A superset of refactor.yaml: a consolidation is a refactor across two deployables, never a lighter one (B149).
-required_gates: [design_readiness, build, unit_tests, diff_coverage, component_tests, deterministic_validation, coding_standards, robustness, test_integrity, full_regression, secrets, change_scope, system_tests, branch_environment, defect_reports, token_budget]
+required_gates: [design_readiness, build, unit_tests, diff_coverage, component_tests, deterministic_validation, coding_standards, robustness, test_integrity, full_regression, secrets, dependency_security, change_scope, system_tests, branch_environment, defect_reports, token_budget]
 no_silent_na: [system_tests, full_regression]      # skipping needs an attributed exception (MAN-015, B150)
 entry_guards:
   IMPLEMENTATION:

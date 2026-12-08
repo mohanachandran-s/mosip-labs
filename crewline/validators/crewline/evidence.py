@@ -187,11 +187,38 @@ def _fail_on_hit(pattern: re.Pattern[str], text: str) -> str:
 class _Tree:
     """B129: every process the run starts, so a stop takes all of them. On Windows a Job Object (Git Bash children lose
     their Windows parent link, so `taskkill /T` missed `bash -> run-local.sh -> docker compose` and the orphaned
-    `docker compose down` blocked the next run); elsewhere a process group. The job is not kill-on-close: a stack the
-    command starts on purpose (run-local.sh start) outlives a normal exit."""
+    `docker compose down` blocked the next run); elsewhere a process group. I83: the job is kill-on-close while the
+    command runs, so when crewline itself is killed (Claude Code reaping a background shell on low memory) Windows
+    takes mvn and its surefire fork with it. close() clears the flag first: a stack the command starts on purpose
+    (run-local.sh start) still outlives a normal exit."""
+
+    KILL_ON_CLOSE = 0x2000                                  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
 
     def __init__(self) -> None:
         self.job = None
+
+    @staticmethod
+    def _limits(job, flags: int) -> bool:
+        import ctypes
+        from ctypes import wintypes
+
+        class Basic(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class Extended(ctypes.Structure):
+            _fields_ = [("BasicLimitInformation", Basic), ("IoInfo", ctypes.c_uint64 * 6),
+                        ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                        ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        info = Extended()
+        info.BasicLimitInformation.LimitFlags = flags
+        k32 = ctypes.windll.kernel32
+        k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        return bool(k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)))  # 9: extended
 
     def popen_kwargs(self) -> dict:
         if os.name == "nt":
@@ -208,6 +235,7 @@ class _Tree:
             job = k32.CreateJobObjectW(None, None)
             if job and k32.AssignProcessToJobObject(job, handle):
                 self.job = job
+                self._limits(job, self.KILL_ON_CLOSE)
         finally:
             nt.NtResumeProcess(handle)                       # always resume, in a job or not
 
@@ -225,6 +253,7 @@ class _Tree:
     def close(self) -> None:
         if self.job is not None:
             import ctypes
+            self._limits(self.job, 0)                        # a normal exit: what the command left running stays
             ctypes.windll.kernel32.CloseHandle(self.job)
             self.job = None
 
@@ -236,13 +265,14 @@ def _watch(argv: list[str], cwd: str, env: dict, log: Path, timeout_min: float |
     pattern = re.compile(fail_on) if fail_on else None
     deadline = time.monotonic() + timeout_min * 60 if timeout_min else None
     with log.open("w", encoding="utf-8", errors="replace") as fh:
-        if not pattern and not deadline and not stall_min:
-            proc = subprocess.Popen(argv, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT, shell=False, env=env)
-            return proc.wait(), ""
         tree = _Tree()
         proc = subprocess.Popen(argv, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT, shell=False, env=env,
                                 **tree.popen_kwargs())
         tree.adopt(proc)
+        if not pattern and not deadline and not stall_min:
+            code = proc.wait()
+            tree.close()
+            return code, ""
         pos, why = 0, ""
         size, grew = -1, time.monotonic()
         while proc.poll() is None:

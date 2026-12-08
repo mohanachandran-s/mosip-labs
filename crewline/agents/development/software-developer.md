@@ -64,7 +64,9 @@ Follow `core/principles.md`. Repository guidance (`CLAUDE.md`, `CONTRIBUTING.md`
    `crewline robustness --repo <wt> --base <base> --manifest <m>`,
    `crewline requirement-fit --repo <wt> --base <base> --manifest <m>`,
    `crewline test-integrity --repo <wt> --base <base>`.
-   A new or changed dependency also needs the module's scanner via `crewline run --out <task>/evidence/dependency-security.json`.
+   A new or changed dependency also needs the module's scanner on the base and the branch build, then
+   `crewline run --out <task>/evidence/dependency-security.json -- crewline deps compare --base <task>/evidence/scans/base.json --branch <task>/evidence/scans/branch.json`.
+   The module names no scanner: stop and ask the person which one (core/tools.yaml `dependency_scanner`); do not pick one.
 7. **Repairs** (CODE_UNDER_CHANGE): one evidence-based change per attempt, `track: dev`, at most three; re-run the failing
    test on the branch build; set the defect `fixed` with `fix_commit`.
 8. Stack notes: Java/Spring - constructor injection, the existing exception handler and error constants, no new

@@ -49,7 +49,7 @@ Stop with NEEDS_INPUT on the first that fails.
 2. **Endpoints.** Every new or changed endpoint: authentication, role checks, object-level authorization (can user A
    read user B's data?).
 3. **Input and output.** Validation, output encoding, PII or secrets in logs, error messages that leak internals.
-4. **Scanners.** `crewline run --repo <wt> --out <task>/evidence/dependency-security.json -- <module-named scanner>`
+4. **Scanners.** The module-named scanner on the base and the branch build (JSON), then `crewline run --repo <wt> --out <task>/evidence/dependency-security.json -- crewline deps compare --base <task>/evidence/scans/base.json --branch <task>/evidence/scans/branch.json`
    and `crewline secrets <changed files>`. A new HIGH / CRITICAL blocks unless the user records an exception.
 5. **Classify** a real vulnerability as SECURITY: it escalates now and is reported privately, never in a public issue.
 6. **Always, including a refactor:** input validation, config values that change behaviour, and outbound clients (TLS,

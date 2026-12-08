@@ -115,6 +115,18 @@ refuse a move that 0.12.0 allowed:
   cold starts with its own PowerShell scripts, `sleep` polling loops and killing java processes. `crewline service
   start --ready-url` already reports `ready_s`, the cold-start time. `approval add --exception` now prints the gate
   (`exception token_budget`), not `gate_exception`.
+- **B162: a service-consolidation needs the dependency-security record.** A merge moves Spring Boot, springdoc and
+  kernel versions in the poms, and the developer contract already asked for the scan, but the workflow did not
+  require `dependency_security` and DEPSEC-001 did not check consolidation tasks. Both now do.
+- **I82: `crewline deps compare` and a rule for a module with no scanner.** The gate asks for "no new HIGH/CRITICAL
+  finding", which needs the base. `deps compare --base <json> --branch <json>` reads Trivy, OWASP dependency-check
+  or osv-scanner JSON and blocks (DEP-011) only on a HIGH/CRITICAL finding the base scan does not have. When the
+  module names no scanner, the agent asks the person once and records the choice in
+  `.crewline/development/local-context.md`. `trivy` counts as a recorded scanner (ONB-009).
+- **I83: a killed `crewline run` takes its process tree with it.** Claude Code stopped a background unit run on low
+  memory; `mvn` and its surefire fork (3.8 GB) kept running with 328 MB free. On Windows the run's job object is now
+  kill-on-close while the command runs, and a run with no `--timeout`/`--stall`/`--fail-on` is in a job too. A normal
+  exit clears the flag first, so a stack the command starts on purpose still outlives it (B129).
 
 ## 0.12.0
 

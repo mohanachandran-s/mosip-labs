@@ -242,10 +242,14 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("split", help="flag a request that mixes task types")
     p.add_argument("--text", dest="split_text")
     p.add_argument("--file", dest="split_file")
-    p = sub.add_parser("deps", help="deps source: copy a resolved sources jar out of the local Maven repo")
-    p.add_argument("action", choices=["source"])
-    p.add_argument("gav")
-    p.add_argument("--out", required=True)
+    p = sub.add_parser("deps", help="deps source: copy a sources jar out of ~/.m2; deps compare: new HIGH/CRITICAL "
+                                     "findings in a branch scanner report against the base report")
+    p.add_argument("action", choices=["source", "compare"])
+    p.add_argument("gav", nargs="?")
+    p.add_argument("--out")
+    p.add_argument("--base", dest="deps_base", help="compare: base scanner JSON (Trivy, OWASP dependency-check, osv-scanner)")
+    p.add_argument("--branch", dest="deps_branch", help="compare: branch scanner JSON from the same scanner")
+    p.add_argument("--severity", dest="deps_severity", default="HIGH,CRITICAL")
     p = sub.add_parser("local-dev", help="scaffold local-dev-setup so the module suite can run locally")
     p.add_argument("--dest", required=True)
     p = sub.add_parser("practice", help="generic checks: smoke tags, URL paths, auth status, packaged secrets, actuator exposure")
@@ -633,8 +637,15 @@ def main(argv: list[str] | None = None) -> int:
                 text = Path(a.split_file).read_text(encoding="utf-8")
             res = split_lint(text)
         elif a.cmd == "deps":
-            from .capabilities import deps_source
-            res = deps_source(a.gav, a.out)
+            from .capabilities import deps_compare, deps_source
+            if a.action == "compare":
+                if not (a.deps_base and a.deps_branch):
+                    ap.error("deps compare needs --base and --branch")
+                res = deps_compare(a.deps_base, a.deps_branch, a.deps_severity)
+            else:
+                if not (a.gav and a.out):
+                    ap.error("deps source needs <group:artifact:version> and --out")
+                res = deps_source(a.gav, a.out)
         elif a.cmd == "local-dev":
             from .capabilities import scaffold
             res = scaffold(a.dest)

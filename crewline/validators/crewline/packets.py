@@ -36,7 +36,7 @@ from . import systest
 from .result import BLOCK, INFO, WARN, Result
 from .usage import DUMP_RX, load_budget
 
-DEPSEC_TYPES = {"feature", "dependency-upgrade"}
+DEPSEC_TYPES = {"feature", "dependency-upgrade", "service-consolidation"}   # a merge changes the poms (B162)
 # states whose specialist writes packets/<STATE>.md on the way out (code task types)
 SPECIALIST_STATES = ("REQUIREMENT_ANALYSIS", "ACCEPTANCE_REVIEW", "IMPACT_ANALYSIS", "TESTCASE_DESIGN", "TESTCASE_REVIEW")
 APPROVAL_FIELDS = ("approver", "reason", "scope", "timestamp")
@@ -134,7 +134,9 @@ def _require_depsec(manifest_path: str, doc: dict, res: Result) -> None:
         res.add("DEPSEC-001", BLOCK,
                 "IMPLEMENTATION_REVIEW needs evidence/dependency-security.json "
                 "(crewline run of the module-named scanner; do not invent one)",
-                path=str(path), remediation="record the OWASP/CodeQL/module scanner via crewline run")
+                path=str(path), remediation="scan base and branch with the module's scanner (none named: ask the person, "
+                "core/tools.yaml dependency_scanner), then crewline run --out <that file> -- crewline deps compare "
+                "--base <task>/evidence/scans/base.json --branch <task>/evidence/scans/branch.json")
         return
     try:
         rec = json.loads(path.read_text(encoding="utf-8"))
