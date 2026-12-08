@@ -152,7 +152,8 @@ gates:
     note: >-
       Feature and dependency-upgrade IMPLEMENTATION_REVIEW fails DEPSEC-001/002 without that record.
       Use the scanner the module names in `.crewline/development/`. Do not invent a parallel one. If it names none,
-      ask the person once and record their choice there (core/tools.yaml dependency_scanner). "New" is against the
+      ask the person once and record their choice in packets/FACTS.md; the module file needs a scope_change
+      (core/tools.yaml dependency_scanner). "New" is against the
       base: scan base and branch with the same scanner, then record `crewline deps compare --base <task>/evidence/scans/base.json --branch <task>/evidence/scans/branch.json`
       through crewline run (I82).
 

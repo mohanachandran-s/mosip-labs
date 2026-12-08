@@ -121,8 +121,8 @@ refuse a move that 0.12.0 allowed:
 - **I82: `crewline deps compare` and a rule for a module with no scanner.** The gate asks for "no new HIGH/CRITICAL
   finding", which needs the base. `deps compare --base <json> --branch <json>` reads Trivy, OWASP dependency-check
   or osv-scanner JSON and blocks (DEP-011) only on a HIGH/CRITICAL finding the base scan does not have. When the
-  module names no scanner, the agent asks the person once and records the choice in
-  `.crewline/development/local-context.md`. `trivy` counts as a recorded scanner (ONB-009).
+  module names no scanner, the agent asks the person once and records the choice in the task `packets/FACTS.md`;
+  writing it into `.crewline/development/local-context.md` is a module change and needs a `scope_change`. `trivy` counts as a recorded scanner (ONB-009).
 - **I83: a killed `crewline run` takes its process tree with it.** Claude Code stopped a background unit run on low
   memory; `mvn` and its surefire fork (3.8 GB) kept running with 328 MB free. On Windows the run's job object is now
   kill-on-close while the command runs, and a run with no `--timeout`/`--stall`/`--fail-on` is in a job too. A normal
