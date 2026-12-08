@@ -913,7 +913,7 @@ flowchart TB
 | `clip` | CLIP-001..002 | digest of a log (`--file`) or of a command (`clip -- <cmd>`); cap `clip_max_chars` |
 | `change-scope` | SCP-001..003 | changed files inside `scope.approved_paths`; CI/build/deploy/config files always need `scope_change` |
 | `test-integrity` | TIN-001..009 | JUnit/TestNG and Jest/Vitest/Mocha: removed, disabled or focused tests, fewer assertions, deleted files; `--strict` for refactors. The first clean pass freezes the test tree (TIN-009), including an empty map |
-| `diff-coverage` | DCV-001..004 | JaCoCo XML or lcov.info + git diff: share of changed lines tested, missing files, stale reports |
+| `diff-coverage` | DCV-001..006 | JaCoCo XML or lcov.info + git diff: share of changed lines tested, missing files, stale reports; a class the module's JaCoCo excludes leave out at the base is DCV-006 (not measured) |
 | `trace` | TRC-001..010 | AC to code to test to result; `depends_on.task` also reads that task's `test_results` (TRC-010) |
 | `coding-standards` | STD-001..005 | repo's own spotless/checkstyle/eslint/prettier must have a fresh `crewline run` record; production diff must not add debug leftovers; blocks review |
 | `robustness` | ROB-001..007 | empty/swallowed catch (`Exception`, `RuntimeException`, `Throwable`, `Error`, or a multi-catch with one of them), raw throws Exception, sleep on the hot path; `implementation.robustness` (handler reuse + hot-path notes); api AC error-path test PASS. A finding the user accepted is APPROVED from the task's `approvals.yaml` (`crewline approval add --rule ROB-002 --target <file>:<line> [--ac AC-1]`), so the gate passes and the task can leave DETERMINISTIC_VALIDATION; an approval naming an AC not on the task is not honoured (ROB-007) |

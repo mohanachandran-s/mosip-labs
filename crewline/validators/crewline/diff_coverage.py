@@ -15,6 +15,7 @@ it is covered when at least one instruction ran (ci > 0).
   DCV-004  report older than the newest changed source file (stale run)      BLOCK
   DCV-005  nothing measured: 0 lines is never a silent pass. --include missed the changed source BLOCK; no source changed or
            no changed line is executable WARN
+  DCV-006  a changed file the module's jacoco-maven-plugin <excludes> leave out, read from the poms at the base (B163) INFO
 
 Untested changed lines are the usual hiding place for a fix that only works on the happy path.
 """
@@ -134,6 +135,31 @@ def _cobertura(cov: dict[str, dict[int, bool]], path: str) -> dict[int, bool] | 
     return cov[max(hits, key=len)] if hits else None
 
 
+_JACOCO_PLUGIN = re.compile(r"<plugin>(?:(?!</plugin>).)*?<artifactId>\s*jacoco-maven-plugin\s*</artifactId>.*?</plugin>", re.S)
+_EXCLUDE = re.compile(r"<exclude>\s*([^<]+?)\s*</exclude>")
+
+
+def _base_excluded(repo: str, base: str, path: str) -> str:
+    """B163: the `<excludes>` of a jacoco-maven-plugin in a pom.xml between the file and the repository root, read at
+    the base commit, so a branch cannot add an exclude to leave its own lines unmeasured. Returns `pom:pattern`."""
+    p = path.replace("\\", "/")
+    marker = "/src/main/java/"
+    if marker not in "/" + p or not p.endswith((".java", ".kt")):
+        return ""
+    cls = ("/" + p).split(marker, 1)[1].rsplit(".", 1)[0] + ".class"
+    parts = p.split("/")[:-1]
+    for n in range(len(parts), -1, -1):
+        pom = "/".join(parts[:n] + ["pom.xml"])
+        text = git(repo, "show", f"{base}:{pom}", check=False)
+        if not text:
+            continue
+        for block in _JACOCO_PLUGIN.findall(text):
+            for pat in _EXCLUDE.findall(block):
+                if fnmatch.fnmatchcase(cls, pat) or fnmatch.fnmatchcase("/" + cls, pat):
+                    return f"{pom}: {pat}"
+    return ""
+
+
 def run(repo: str, base: str, jacoco: str, threshold: float = 80.0, include: str | None = None) -> Result:
     res = Result("diff-coverage", inputs={"repo": repo, "base": base, "jacoco": jacoco, "threshold": threshold})
     try:
@@ -158,7 +184,12 @@ def run(repo: str, base: str, jacoco: str, threshold: float = 80.0, include: str
             report = _cobertura(cov, path)
         if report is None:
             if lines:
-                res.add("DCV-002", BLOCK, f"{path}: not in any coverage report (tests not run with coverage?)", path=path)
+                why = _base_excluded(repo, base, path)
+                if why:
+                    res.add("DCV-006", INFO, f"{path}: left out of coverage by the module's JaCoCo config at the base "
+                                             f"({why}); not measured", path=path)
+                else:
+                    res.add("DCV-002", BLOCK, f"{path}: not in any coverage report (tests not run with coverage?)", path=path)
             continue
         execl = sorted(l for l in lines if l in report)
         hit = [l for l in execl if report[l]]

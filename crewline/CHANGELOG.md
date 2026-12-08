@@ -127,6 +127,10 @@ refuse a move that 0.12.0 allowed:
   memory; `mvn` and its surefire fork (3.8 GB) kept running with 328 MB free. On Windows the run's job object is now
   kill-on-close while the command runs, and a run with no `--timeout`/`--stall`/`--fail-on` is in a job too. A normal
   exit clears the flag first, so a stack the command starts on purpose still outlives it (B129).
+- **B163: `diff-coverage` honours the module's JaCoCo excludes.** PMS leaves `**/config/**` out of JaCoCo
+  (pom.xml:326, the same as its Sonar rule), so every changed config class was DCV-002 "not in any coverage report"
+  and needed a gate exception. The excludes of a `jacoco-maven-plugin` in the poms between the file and the root,
+  read at the base commit, now give DCV-006 (INFO, not measured). An exclude the branch adds does not count.
 
 ## 0.12.0
 
