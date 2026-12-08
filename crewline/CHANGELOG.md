@@ -53,6 +53,10 @@ refuse a move that 0.12.0 allowed:
   silent for 30 minutes, so `usage` right after a hand-back blocked on an overrun nobody can undo, and the orchestrator
   told the person only split or abort would clear it. A hand-back (`[Subagent hand-back]`) or a completed, failed or
   stopped task notification in the main transcript now marks it finished (USE-011 WARN), unless it made calls after.
+- **I70: the skill text agreed with the operating prompt on who runs `approval add`.** SKILL.md still said "the person
+  runs `approval add` from their terminal", so a session that started on 0.10.0 refused a command the person had pasted
+  and sent it back to be typed with `!`. The agent runs it from the main session after the person's yes; the hook asks
+  them to Allow the exact command.
 - **B154: USE-013 asks for `/compact` only for the main session's context.** It took the highest peak of any agent,
   so a subagent's 281k context told the main session to compact. A subagent's peak stays USE-012.
 
