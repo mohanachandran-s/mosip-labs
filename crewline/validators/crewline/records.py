@@ -515,7 +515,8 @@ def tracker_preview(path: str) -> Result:
     return res.finish()
 
 
-def tracker_link(path: str, key: str, url: str, confirmed_by: str, title: str | None = None) -> Result:
+def tracker_link(path: str, key: str, url: str, confirmed_by: str, title: str | None = None,
+                 system: str | None = None) -> Result:
     """`--title` records the ticket's title (B148: MOSIP-45835 kept T3's title copied from its manifest, and no command
     wrote tracker.title). A re-link with only --title keeps the recorded key and URL."""
     res = Result("tracker-link", inputs={"manifest": path, "key": key})
@@ -525,13 +526,23 @@ def tracker_link(path: str, key: str, url: str, confirmed_by: str, title: str | 
     doc = _load(path)
     t = doc.setdefault("tracker", {})
     key, url = key or t.get("key") or "", url or t.get("url") or ""
+    system, key = manifest.tracker_identity(url, key, system or t.get("system") or "")   # B151: link sets the system
     if not key:
         res.add("REC-001", BLOCK, "pass --key: no tracker key is recorded on this task")
         return res.finish()
-    if t.get("key") and t["key"] != key and title is None:
+    if system not in manifest.TRACKER_KEY:
+        res.add("REC-001", BLOCK, f"cannot tell whether {key!r} is a GitHub or Jira item: pass --system github|jira "
+                "or the item's --url")
+        return res.finish()
+    if not manifest.TRACKER_KEY[system].match(key):
+        res.add("REC-001", BLOCK, f"{key!r} is not a {system} key "
+                f"({'owner/repo#N or #N' if system == 'github' else 'PROJ-123'})")
+        return res.finish()
+    if t.get("key") and t["key"] != key and title is None and \
+            manifest.tracker_identity(t.get("url") or "", t["key"], system)[1] != key:
         t.pop("title", None)                     # a title belongs to its ticket: do not keep another ticket's
     t.pop("waived", None)
-    t.update(key=key, url=url, confirmed_by=confirmed_by, linked_at=_now())
+    t.update(system=system, key=key, url=url, confirmed_by=confirmed_by, linked_at=_now())
     if title is not None:
         t["title"] = " ".join(title.split())
     return _save(path, doc, res, f"tracker {key}" + (f": {t['title'][:60]}" if t.get("title") else ""))

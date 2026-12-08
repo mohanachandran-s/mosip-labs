@@ -35,6 +35,16 @@ refuse a move that 0.12.0 allowed:
   a passing `evidence/local-run*.json` from `crewline run --kind local-run` at the current HEAD, and `crewline mocks`
   clean on each task repository. A decision of "not needed" (or no, n/a, skip) turns the check off (I64).
 
+### Fixes
+
+- **B151: a GitHub tracker link sets `tracker.system`.** `task new --tracker-url <github issue>` wrote `key: "1384"`
+  with no system, and `tracker link` never set one either. MAN-017 then blocked INTAKE → INPUT_VALIDATION, and the
+  only way round it was a hand edit of the manifest, which MAN-023 reports as tampering. Both commands now work out
+  the system from the URL (`github.com/<owner>/<repo>/issues|pull/N` gives `owner/repo#N`, a Jira `/browse/KEY-1`
+  gives the key). `tracker link --system github|jira` sets it explicitly. A key that does not fit its system is
+  refused (REC-001). **Tasks in progress:** a task stuck on that MAN-017 runs `crewline tracker link --url <issue url>
+  --approver <person>`; the bare key is rewritten as `owner/repo#N`, and `#N` still matches commit and PR titles.
+
 ## 0.12.0
 
 MINOR. Everything since 0.11.0, from the partner-management-services runs (MOSIP-45850, MOSIP-45836, MOSIP-45835, T3).

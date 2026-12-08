@@ -80,6 +80,28 @@ TRACKER_KEY = {
     "github": re.compile(r"^([\w.-]+/[\w.-]+)?#\d+$"),       # owner/repo#12, or #12 on the primary upstream repo
     "jira": re.compile(r"^[A-Z][A-Z0-9]+-\d+$"),             # INJIVER-1386
 }
+GITHUB_ITEM_URL = re.compile(r"github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+)", re.I)
+JIRA_ITEM_URL = re.compile(r"/browse/([A-Z][A-Z0-9]+-\d+)\b")
+
+
+def tracker_identity(url: str = "", key: str = "", system: str = "") -> tuple[str, str]:
+    """(system, key) for a tracker link (B151). A GitHub issue / PR URL gives `owner/repo#N`; a Jira /browse/ URL or a
+    PROJ-123 key gives jira. A bare `1384` or `#1384` with a GitHub URL takes the URL's repository. An explicit
+    system wins; "" when nothing says which."""
+    key, url, system = (key or "").strip(), (url or "").strip(), (system or "").strip().lower()
+    gh, jira = GITHUB_ITEM_URL.search(url), JIRA_ITEM_URL.search(url)
+    if not system:
+        system = "github" if gh or re.fullmatch(r"([\w.-]+/[\w.-]+)?#\d+", key) else \
+                 "jira" if jira or TRACKER_KEY["jira"].match(key) else ""
+    if system == "github":
+        bare = re.fullmatch(r"#?(\d+)", key)
+        if gh and (not key or (bare and bare.group(1) == gh.group(2))):
+            key = f"{gh.group(1)}#{gh.group(2)}"
+        elif bare:
+            key = f"#{bare.group(1)}"
+    elif system == "jira" and not key and jira:
+        key = jira.group(1)
+    return system, key
 
 
 def _get(doc: dict, path: str):
@@ -328,7 +350,9 @@ def _tracker(doc: dict, res: Result, agents: set[str]) -> None:
         res.add("MAN-017", BLOCK, f"tracker has both key {key} and a waiver: keep the one that is true")
     if key:
         if system not in TRACKER_KEY:
-            res.add("MAN-017", BLOCK, f"tracker.key {key} without tracker.system github|jira")
+            res.add("MAN-017", BLOCK, f"tracker.key {key} without tracker.system github|jira",
+                    remediation="crewline tracker link --key <key> --url <issue url> [--system github|jira] "
+                                "--approver <the person>")
         elif not TRACKER_KEY[system].match(key):
             res.add("MAN-017", BLOCK, f"tracker.key {key!r} is not a {system} key "
                                       f"({'owner/repo#N or #N' if system == 'github' else 'PROJ-123'})")
