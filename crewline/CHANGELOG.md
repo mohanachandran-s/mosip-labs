@@ -104,6 +104,13 @@ refuse a move that 0.12.0 allowed:
 - **I76: `plan_readiness` has an owner.** No contract said who writes the plan or records the gate, and the
   orchestrator grepped Crewline's source for it. The software-developer writes `packets/IMPLEMENTATION_PLAN.md` and
   records `plan_readiness`; `--next` (I73) and `gates refresh` name it.
+- **I77: `--help` on a decision command needs no Allow.** `crewline approval add --help` showed the person the APR-003
+  prompt for a command that records nothing.
+- **I78: `--next` says how to clear what it lists.** A missing approval names its `approval add` command, and a
+  blocking finding carries its remediation (e.g. MAN-018 → `tracker waive --subtasks`). Before, the orchestrator
+  grepped Crewline's source for the MAN-018 waiver and the `base_branch` scope format.
+- **I79: `gates refresh` names the command behind a deterministic gate.** It said `repo_ready` had "no single
+  command", although `crewline branch` stamps it.
 
 ## 0.12.0
 

@@ -421,6 +421,9 @@ _ANY_VERB = re.compile(r"(?:^|[\s'\"])(decide\s[^\n;|&]*--apply\b|approval\s+add
                        r"|limitation\s+add\b|regression-decision\b|decision\s+(?:add|reopen)\b|ac\s+amend\b)")
 
 
+_HELP = re.compile(r"(?:^|\s)(?:-h|--help)(?=\s|$)")
+
+
 def person_decision(command: str) -> str:
     """The decision command this shell line runs (e.g. "decide --apply"), or "" when it records nothing for a person.
 
@@ -434,11 +437,15 @@ def person_decision(command: str) -> str:
     for m in PERSON_DECISION.finditer(text):
         rest = text[m.end():].split("\n", 1)[0]
         rest = re.split(r"\s(?:&&|\|\||;|\|)\s", rest, maxsplit=1)[0]
+        if _HELP.search(rest):
+            continue                      # I77: `--help` records nothing; it needs no Allow
         for rx, label in _DECISION_VERBS:
             if rx.search(rest):
                 return label
     if "crewline" in text.lower():
         m = _ANY_VERB.search(text)
+        if m and _HELP.search(re.split(r"\s(?:&&|\|\||;|\|)\s|\n", text[m.start():], maxsplit=1)[0]):
+            m = None
         if m:
             verb = m.group(1)
             for rx, label in _DECISION_VERBS:

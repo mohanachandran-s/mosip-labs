@@ -407,7 +407,8 @@ def _subtask_guard(ctx: Ctx, src: str | None, to_state: str, res: Result) -> Non
             res.add("MAN-018", BLOCK, f"no subtask under {t.get('key') or 'the ticket'} for: {', '.join(missing)} "
                                       f"({to_state} from {src})",
                     remediation="GITHUB_PLANNING: link existing subtasks, or draft them (templates/subtask-template.md) and "
-                                "create them on approval create_tracker_subtasks; or record the user's tracker.subtasks_waived")
+                                "create them on approval create_tracker_subtasks; or, on the person's yes, "
+                                "`crewline tracker waive --subtasks --approver <person> --reason <r>`")
     if src == "FINAL_REPORT" and to_state == "DONE":
         for s in subs:
             if (s.get("closure") or {}).get("status") not in ("posted", "declined"):
@@ -525,6 +526,15 @@ def _producer(g: dict) -> str:
     return f" ({first}{spec['agent']} records it: crewline review record --review {g['gate']} --result PASS --reviewer <context_id>)"
 
 
+def _approval_hint(g: dict) -> str:
+    """I78: the command a missing approval guard needs (run by the agent after the person's yes; APR-003)."""
+    if "approval" not in g:
+        return ""
+    extra = {"base_branch": ' --scope "<upstream>/<branch>" (or "existing PR owner/repo#N")'}.get(g["approval"], " --scope <what>")
+    return (f" (after the person's yes: crewline approval add --for {g['approval']}{extra} --approver <person> "
+            "--reason <r>)")
+
+
 def next_report(manifest_path: str) -> Result:
     """`--next`: every legal move and every precondition with its current state, so a move is prepared, not tried."""
     res = Result("manifest-next", inputs={"manifest": manifest_path})
@@ -547,7 +557,8 @@ def next_report(manifest_path: str) -> Result:
     ready = []
     for to in moves:
         guards = ctx.entry_guards(to) if waiting else _guards_for(ctx, src, to)
-        lines = [f"ok  {_guard_text(g)}" if ctx.holds(g)[0] else f"NOT {_guard_text(g)}{_producer(g)}" for g in guards]
+        lines = [f"ok  {_guard_text(g)}" if ctx.holds(g)[0] else f"NOT {_guard_text(g)}{_producer(g)}{_approval_hint(g)}"
+                 for g in guards]
         if ctx.wf.get("tracker_guard") and ctx.idx(to) > ctx.idx(ctx.wf.get("tracker_guard_after", "INPUT_VALIDATION")):
             lines.append(f"{'ok ' if ctx.holds(ctx.wf['tracker_guard'])[0] else 'NOT'} tracker ticket or waiver")
         need = packets.PACKET_FOR.get(to)
@@ -555,7 +566,9 @@ def next_report(manifest_path: str) -> Result:
             lines.append(f"{'ok ' if packets.packet_path(manifest_path, need).is_file() else 'NOT'} packets/{need}.md")
         t = transition(manifest_path, to)
         fresh = [f for f in t.findings if f.severity == BLOCK and not f.approved_by and (f.rule_id, f.message) not in known]
-        lines += [f"NOT {f.rule_id}: {f.message}" for f in fresh if f.rule_id != "TRN-002" and not f.message.startswith("no tracker")]
+        # I78: say how to clear it, so the orchestrator does not read Crewline's source for the command
+        lines += [f"NOT {f.rule_id}: {f.message}" + (f" -> {f.remediation}" if f.remediation else "")
+                  for f in fresh if f.rule_id != "TRN-002" and not f.message.startswith("no tracker")]
         verdict = "READY" if not fresh else "not ready"
         if not fresh:
             ready.append(to)

@@ -491,6 +491,10 @@ def _who(name: str) -> str:
     g = yaml.safe_load(manifest.GATES.read_text(encoding="utf-8"))["gates"].get(name) or {}
     if g.get("agent"):
         return f"its result comes from {g['agent']}"
+    if g.get("commands"):
+        # I79: repo_ready is stamped by `crewline branch`; "no single command" sent the orchestrator to the yaml
+        cmds = [c if str(c).startswith("crewline ") else f"crewline {c}" for c in g["commands"]]
+        return "its result comes from `" + "` / `".join(str(c) for c in cmds) + "`"
     return f"no single command here decides it ({g.get('enforced_by') or 'a person'}); see core/quality-gates.yaml"
 
 
