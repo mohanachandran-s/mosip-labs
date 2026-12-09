@@ -10,12 +10,15 @@ session, so your tokens stay out of the task's budget and the work session never
 
 ## Start
 
-1. The argument is the work session id (or its transcript `.jsonl`). `crewline observe <id> --since 1 --no-mark` once
-   for orientation: task, state, what has run. Then `crewline observe <id>` sets the mark.
+1. The argument is the work session id (or its transcript `.jsonl`). For orientation, `crewline observe <id> --since <N>
+   --no-mark` from a recent line (a long session runs to thousands of lines, and the digest prints every turn): task,
+   state, what has run. Then `crewline observe <id>` sets the mark.
 2. Watch with a monitor: `crewline observe <id> --follow` prints a line each time new turns go quiet. Re-arm it when it
    expires. Do not poll the transcript yourself.
 3. On each line: `crewline observe <id>`. It prints only the turns since the mark, with signals first (a Crewline
-   BLOCK by rule id, a guard denial, a crash, a killed run, a denied permission, a question to the person).
+   BLOCK by rule id, a guard denial, a crash, a killed or failed run, a usage limit, a denied permission, `source
+   <file>.py` when the agent opened Crewline's own code, a question to the person). A question is printed whole; other
+   turns are cut, so read a cut one with `--since <line> --no-mark --width 20000`.
 
 ## Sort what you see (core/operating-prompt.md L)
 

@@ -14,8 +14,9 @@ work session from changing Crewline. See skills/observe/SKILL.md for the loop.
   OBS-002  the turns read, the new mark and the signals found                         INFO
 
 Signals are what a watcher looks at first: a Crewline BLOCK by rule id, a guard denial, a crash (Traceback,
-SyntaxError, NOT_RUN), a background run that was killed, a denied permission, and a turn that ends on a question to
-the person. A signal is a place to read, not a finding: the watcher sorts it with core/operating-prompt.md L.
+SyntaxError, NOT_RUN), a background run or subagent that was killed or failed, a usage limit, a denied permission,
+the agent opening Crewline's own source (`source <file>.py`), and a turn that ends on a question to the person,
+which is printed whole. A signal is a place to read, not a finding: the watcher sorts it with core/operating-prompt.md L.
 """
 from __future__ import annotations
 
@@ -33,7 +34,8 @@ SIGNALS = (
     ("block", re.compile(r"\bBLOCK\s+([A-Z]{2,5}-\d{3})")),
     ("guard", re.compile(r"Crewline guard:?\s*(GRD-\d{3})")),
     ("crash", re.compile(r"(Traceback \(most recent call last\)|SyntaxError|\[NOT_RUN\][^\n]{0,80})")),
-    ("killed", re.compile(r"(was stopped because[^\n]{0,60}|status>killed<)")),
+    ("killed", re.compile(r"(was stopped because[^\n]{0,60}|status>killed<|status>failed<)")),
+    ("limit", re.compile(r"(hit your [\w-]+ limit[^\n]{0,40})")),
     ("denied", re.compile(r"(Permission to use \S+ (?:has been )?denied|doesn't want to proceed)")),
 )
 
@@ -90,6 +92,10 @@ def _cut(text: str, width: int) -> str:
     return text if len(text) <= width else text[:width] + f" ...[{len(text) - width} more chars]"
 
 
+# I88: the agent opening Crewline's own source means a message or --next did not tell it what to run (operating prompt L)
+SOURCE = re.compile(r"validators[/\\]+crewline[/\\]+(\w+\.py)")
+
+
 def _signals(text: str, n: int, tally: dict[str, list[int]]) -> None:
     for name, rx in SIGNALS:
         for m in rx.finditer(text):
@@ -123,13 +129,20 @@ def digest(session: str, since: int | None = None, mark: bool = True, state: str
             kind = b.get("type")
             if kind == "text":
                 text = b.get("text", "")
-                out.append(f"{n} {ts} {who}: {_cut(text, width)}")
+                # I88: a question to the person is what the watcher reports; never cut it
+                whole = who == "assistant" and text.rstrip().endswith("?")
+                out.append(f"{n} {ts} {who}: {text.strip() if whole else _cut(text, width)}")
                 if who == "assistant":
                     last_assistant = text
                 else:
                     _signals(text, n, tally)            # task notifications and hook messages arrive as user text
             elif kind == "tool_use":
-                out.append(f"{n} {ts} tool: {_cut(json.dumps(b.get('input'), ensure_ascii=False), width // 3)}")
+                call = json.dumps(b.get("input"), ensure_ascii=False)
+                out.append(f"{n} {ts} tool: {_cut(call, width // 3)}")
+                for m in SOURCE.finditer(call):
+                    at = tally.setdefault(f"source {m.group(1)}", [])
+                    if n not in at:
+                        at.append(n)
             elif kind == "tool_result":
                 text = _result_text(b)
                 out.append(f"{n} {ts} result: {_cut(text, width // 2)}")
@@ -145,7 +158,8 @@ def digest(session: str, since: int | None = None, mark: bool = True, state: str
     if mark:
         write_mark(tp, len(lines), state)
     res.inputs.update(transcript=str(tp), start=start, end=len(lines), signals=sorted(tally))
-    res.add("OBS-002", INFO, f"read lines {start + 1}..{len(lines)}; {len(tally)} signal(s)"
+    res.add("OBS-002", INFO, f"read lines {start + 1}..{len(lines)}; {len(tally)} signal(s); "
+            f"{len(asks)} question(s) to the person"
             + ("; mark moved" if mark else "; mark kept"))
     return "\n".join(head + [""] + out), res.finish()
 

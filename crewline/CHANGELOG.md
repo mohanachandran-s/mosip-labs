@@ -158,6 +158,11 @@ refuse a move that 0.12.0 allowed:
   DCV-002 on `pms/partner` files that only PMS's report covers, with no hint. The remediation now names the module:
   pass a `--jacoco` directory that also holds its report, or measure one module at a time with
   `--include '<module>/**'`. The file still blocks until it is measured.
+- **I88: `crewline observe` from its first real run.** On PMS-INTO-ADMIN the question to the person (2,300 chars) was
+  cut at 1,500, and a subagent that failed on a usage limit and the agent reading `test_integrity.py` were not
+  signals. A question is now printed whole; `status>failed<`, a usage limit and `source <file>.py` (the agent opened
+  Crewline's own code: a message or `--next` did not say what to run) are signals; OBS-002 counts the questions. The
+  skill orients from a recent line rather than line 1 and says how to read a cut turn.
 
 ## 0.12.0
 
