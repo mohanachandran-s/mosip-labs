@@ -10,7 +10,7 @@
 Covers JUnit 4/5 and TestNG Java under src/test/; Jest/Vitest/Mocha (`__tests__/`, `*.test.*`, `*.spec.*`);
 pytest (`test_*.py`, `*_test.py`, `tests/*.py`); Go (`*_test.go`). Every BLOCK except TIN-009 can be covered by an
 approval record in the expected-diff format: {rule_id, target: <path>[::<method>], approver, reason, timestamp}.
-TIN-009 needs a person test_change approval that names the file.
+TIN-009 needs a person test_change approval that names the file. TIN-010 (INFO) says the first clean pass froze the tests.
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from pathlib import Path
 
 from .expected_diff import load_approvals
 from .gitio import changed_files, git, rename_sources, show, top
-from .result import BLOCK, WARN, Result
+from .result import BLOCK, INFO, WARN, Result
 
 TEST_FILE = re.compile(
     r"(^|/)src/test/.*\.java$|(^|/)__tests__/.*\.[cm]?[jt]sx?$|\.(test|spec)\.[cm]?[jt]sx?$"
@@ -118,6 +118,11 @@ def _freeze(root: Path, manifest_path: str | None, res: Result) -> None:
     err = append_or_restore(manifest_path, "test-freeze", f"{len(now)} test file(s) frozen", saved)
     if err:
         res.add("AUD-001", BLOCK, f"audit log could not be written: {err}")
+    else:
+        # I89: say the freeze happened; PMS-INTO-ADMIN read _freeze's source to find out
+        res.add("TIN-010", INFO, f"test tree frozen ({len(now)} file(s)): a later new, changed or deleted test is TIN-009",
+                remediation="a person approves each such file: crewline approval add --for test_change --target <file> "
+                            "--reason \"<why>\" --approver <person>")
 
 
 def run(repo: str, base: str, approvals_file: str | None = None, strict: bool = False,

@@ -163,6 +163,10 @@ refuse a move that 0.12.0 allowed:
   signals. A question is now printed whole; `status>failed<`, a usage limit and `source <file>.py` (the agent opened
   Crewline's own code: a message or `--next` did not say what to run) are signals; OBS-002 counts the questions. The
   skill orients from a recent line rather than line 1 and says how to read a cut turn.
+- **I89: test-integrity says when it froze the tests (TIN-010, INFO).** The first clean pass writes
+  `scope.test_freeze`, after which every new, changed or deleted test is TIN-009, but the output said only PASS.
+  PMS-INTO-ADMIN read `_freeze`'s source to learn that 217 files were frozen. The pass now reports the count and the
+  `approval add --for test_change --target <file>` that a later test change needs.
 
 ## 0.12.0
 

@@ -58,3 +58,23 @@ def test_tin005_names_the_rule_approval():
     from crewline import test_integrity
     src = Path(test_integrity.__file__).read_text(encoding="utf-8")
     assert "approval add --rule TIN-005 --target {path}" in src
+
+
+def test_first_clean_pass_says_it_froze_the_tests(tmp_path):
+    """I89: the freeze is reported (TIN-010 INFO); only the first clean pass freezes."""
+    import subprocess
+    from crewline import test_integrity
+
+    repo = tmp_path / "r"
+    (repo / "src/test/java/x").mkdir(parents=True)
+    (repo / "src/test/java/x/ATest.java").write_text("class ATest {}\n", encoding="utf-8")
+    for args in (["init", "-q"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"],
+                 ["add", "-A"], ["commit", "-qm", "base"]):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+    m = _manifest(tmp_path)
+    first = test_integrity.run(str(repo), "HEAD", manifest_path=str(m))
+    assert first.status == "PASS"
+    info = [f for f in first.findings if f.rule_id == "TIN-010"]
+    assert info and "1 file(s)" in info[0].message and "--for test_change --target" in info[0].remediation
+    again = test_integrity.run(str(repo), "HEAD", manifest_path=str(m))
+    assert not [f for f in again.findings if f.rule_id == "TIN-010"]
