@@ -78,3 +78,34 @@ def test_first_clean_pass_says_it_froze_the_tests(tmp_path):
     assert info and "1 file(s)" in info[0].message and "--for test_change --target" in info[0].remediation
     again = test_integrity.run(str(repo), "HEAD", manifest_path=str(m))
     assert not [f for f in again.findings if f.rule_id == "TIN-010"]
+
+
+def test_an_approval_covers_the_change_it_saw_not_later_ones(tmp_path, monkeypatch):
+    """B167: one test_change used to cover every later edit to that file for the rest of the task."""
+    import subprocess
+    from crewline import test_integrity
+
+    monkeypatch.delenv("CREWLINE_SUBAGENT", raising=False)
+    repo = tmp_path / "r"
+    t = repo / "src/test/java/x/ATest.java"
+    t.parent.mkdir(parents=True)
+    t.write_text("class ATest {}\n", encoding="utf-8")
+    for args in (["init", "-q"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"],
+                 ["add", "-A"], ["commit", "-qm", "base"]):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+    m = _manifest(tmp_path)
+
+    def tin009():
+        return [f for f in test_integrity.run(str(repo), "HEAD", manifest_path=str(m)).findings if f.rule_id == "TIN-009"]
+
+    assert not tin009()                                               # freezes
+    t.write_text("class ATest { int a; }\n", encoding="utf-8")
+    assert tin009()
+    assert records.approval_add(str(m), "test_change", "mohan", "rename", "src/test/java/x/ATest.java").status == "PASS"
+    assert not tin009()                                               # approved: accepted and re-frozen
+    assert [r.get("consumed_by", "").startswith("test-integrity") for r in _test_changes(m)] == [True]
+    assert not tin009()                                               # no change since: still clean
+    t.write_text("class ATest { int b; }\n", encoding="utf-8")
+    assert tin009()                                                   # a further edit needs a new yes
+    t.unlink()
+    assert tin009()                                                   # so does removing it

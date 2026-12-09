@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from pathlib import Path
 
 from .expected_diff import load_approvals
@@ -70,8 +71,8 @@ def _tree(root: Path) -> dict[str, str]:
     return files
 
 
-def _named(doc: dict, path: str, files: dict[str, str]) -> bool:
-    """A basename approves a file only when that name belongs to exactly one test file."""
+def _approval(doc: dict, path: str, files: dict[str, str]) -> dict | None:
+    """The unused test_change record naming this file. A basename counts only when it belongs to one test file."""
     base = Path(path).name
     unique = sum(Path(name).name == base for name in files) == 1
     for rec in doc.get("approvals") or []:
@@ -79,8 +80,25 @@ def _named(doc: dict, path: str, files: dict[str, str]) -> bool:
             continue
         scope = str(rec.get("scope") or "")
         if scope == path or (scope == base and unique):
-            return True
-    return False
+            return rec
+    return None
+
+
+def _named(doc: dict, path: str, files: dict[str, str]) -> bool:
+    return _approval(doc, path, files) is not None
+
+
+def _write(manifest_path: str, doc: dict, kind: str, summary: str, res: Result) -> bool:
+    from .audit import append_or_restore, snapshot
+    from .manifest import stamp_manifest
+    target = Path(manifest_path)
+    saved = snapshot([target, target.with_name(target.name + ".sha256")])
+    target.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    stamp_manifest(manifest_path)
+    err = append_or_restore(manifest_path, kind, summary, saved)
+    if err:
+        res.add("AUD-001", BLOCK, f"audit log could not be written: {err}")
+    return not err
 
 
 def _freeze(root: Path, manifest_path: str | None, res: Result) -> None:
@@ -96,29 +114,44 @@ def _freeze(root: Path, manifest_path: str | None, res: Result) -> None:
     if isinstance(freeze, dict):
         frozen = freeze.get("files") if isinstance(freeze.get("files"), dict) else {}
         known = {name: "" for name in list(frozen) + list(now)}
+        used: list[tuple[dict, str, str | None]] = []           # (approval, path, digest now; None = removed)
         for path, digest in now.items():
-            if frozen.get(path) != digest and not _named(doc, path, known):
-                res.add("TIN-009", BLOCK, f"test changed after it was accepted: {path}", path=path, evidence=path,
-                        remediation=f"a person approves this test change: crewline approval add --for test_change --target {path} --reason \"<why>\" --approver <person>")
+            if frozen.get(path) != digest:
+                rec = _approval(doc, path, known)
+                if rec is None:
+                    res.add("TIN-009", BLOCK, f"test changed after it was accepted: {path}", path=path, evidence=path,
+                            remediation=f"a person approves this test change: crewline approval add --for test_change --target {path} --reason \"<why>\" --approver <person>")
+                else:
+                    used.append((rec, path, digest))
         for path in frozen:
-            if path not in now and not _named(doc, path, known):
-                res.add("TIN-009", BLOCK, f"accepted test removed: {path}", path=path, evidence=path,
-                        remediation=f"a person approves this test change: crewline approval add --for test_change --target {path} --reason \"<why>\" --approver <person>")
+            if path not in now:
+                rec = _approval(doc, path, known)
+                if rec is None:
+                    res.add("TIN-009", BLOCK, f"accepted test removed: {path}", path=path, evidence=path,
+                            remediation=f"a person approves this test change: crewline approval add --for test_change --target {path} --reason \"<why>\" --approver <person>")
+                else:
+                    used.append((rec, path, None))
+        if used:
+            # B167: an approval covers the file as it is now. Re-freeze it and use the approval up, so a later edit to the
+            # same file needs a new yes (before, one test_change covered every later edit for the rest of the task).
+            stamp = f"test-integrity {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}"
+            for rec, path, digest in used:
+                if digest is None:
+                    frozen.pop(path, None)
+                else:
+                    frozen[path] = digest
+                rec["consumed_by"] = stamp
+                rec["consumed_digest"] = digest or "removed"
+            freeze["files"] = frozen
+            if _write(manifest_path, doc, "test-freeze", f"{len(used)} approved test change(s) re-frozen: "
+                      + ", ".join(p for _, p, _ in used), res):
+                res.add("TIN-010", INFO, f"{len(used)} approved test change(s) accepted and re-frozen; a further edit "
+                        "to those files needs a new test_change approval")
         return
     if any(f.severity == BLOCK and not f.approved_by for f in res.findings):
         return
     doc.setdefault("scope", {})["test_freeze"] = {"files": now}
-    target = Path(manifest_path)
-    side = target.with_name(target.name + ".sha256")
-    from .audit import append_or_restore, snapshot
-    from .manifest import stamp_manifest
-    saved = snapshot([target, side])
-    target.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    stamp_manifest(manifest_path)
-    err = append_or_restore(manifest_path, "test-freeze", f"{len(now)} test file(s) frozen", saved)
-    if err:
-        res.add("AUD-001", BLOCK, f"audit log could not be written: {err}")
-    else:
+    if _write(manifest_path, doc, "test-freeze", f"{len(now)} test file(s) frozen", res):
         # I89: say the freeze happened; PMS-INTO-ADMIN read _freeze's source to find out
         res.add("TIN-010", INFO, f"test tree frozen ({len(now)} file(s)): a later new, changed or deleted test is TIN-009",
                 remediation="a person approves each such file: crewline approval add --for test_change --target <file> "

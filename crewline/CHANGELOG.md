@@ -171,6 +171,15 @@ refuse a move that 0.12.0 allowed:
   `data-flow-records` and `queue-operation` lines into the main transcript, so the watcher's Monitor fired every
   minute or two with "1 new lines" and nothing to read. It now fires only when a user or assistant turn arrived after
   the last wake, and says how many.
+- **B167: a test_change approval covers the change it was given for, not every later one.** After the freeze, an
+  approval named only the file and was never used up, so one yes covered every later edit to that test for the rest
+  of the task. test-integrity now accepts an approved change at its next run: it re-freezes that file's hash, marks
+  the approval used (`consumed_by`, `consumed_digest`) and reports TIN-010. A further edit or removal is TIN-009
+  again. Tightens. **Tasks in progress:** ask for test approvals once a batch's tests are final; an approval given
+  earlier is used up by the first test-integrity run that sees the file changed.
+- **I90: USE-007 on FACTS.md says to condense it.** The packet advice ("send ACs + FAIL findings, not the repo") did
+  not fit the running fact sheet. It now says to keep the file:line facts the remaining batches need and drop facts
+  of finished batches. It still blocks.
 
 ## 0.12.0
 
