@@ -190,7 +190,9 @@ refuse a move that 0.12.0 allowed:
   when `baseline-unit.json` exists for the repository, a unit record that ran fewer tests blocks, and the remediation
   names the baseline's command and how to keep a targeted run out of the gate (`targeted-<batch>.json`, no
   `--kind unit`). `case_counts` also sums the per-module Maven summaries: it took the largest single line, which was
-  one module (2,202 of 3,308). Tightens. **Tasks in progress:** the unit gate blocks until a full-suite record is the
+  one module (2,202 of 3,308). Maven's summaries also win over the kept XML reports, which missed modules (the
+  full run recorded `cases.total` 2,993 against 3,437 in its log); a log with no Maven summary still counts the XML.
+  Tightens. **Tasks in progress:** the unit gate blocks until a full-suite record is the
   newest.
 
 ## 0.12.0

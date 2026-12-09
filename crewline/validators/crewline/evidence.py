@@ -743,16 +743,18 @@ def case_counts(log: Path, report: str | None) -> dict[str, int]:
     if lines:
         t, p, f, s = (int(x) for x in lines[-1])
         return {"total": t, "passed": p, "failed": f, "skipped": s}
+    # B168: Maven's own module summaries before the kept XML, which can miss a module (PMS-INTO-ADMIN full run:
+    # reports 2993, log 3437)
+    plain = ANSI.sub("", log_text)
+    modules = MAVEN_SUMMARY.findall(plain)
     junit = [m.group(0) for text in texts for m in re.finditer(r"<testsuite\b[^>]*>", text)]
-    if junit:
+    if junit and not modules:
         total = sum(_attr(t, "tests") or 0 for t in junit)
         failed = sum((_attr(t, "failures") or 0) + (_attr(t, "errors") or 0) for t in junit)
         skipped = sum(_attr(t, "skipped") or 0 for t in junit)
         return {"total": total, "passed": max(total - failed - skipped, 0), "failed": failed, "skipped": skipped}
     # B168: a multi-module Maven build prints one summary per module ("Tests run: N, Failures: F, Errors: E,
     # Skipped: S" with no "Time elapsed"); the largest single line was one module (admin 2202 of a ~3300 baseline).
-    plain = ANSI.sub("", log_text)
-    modules = MAVEN_SUMMARY.findall(plain)
     if modules:
         total, fail, err, skipped = (sum(int(m[i]) for m in modules) for i in range(4))
         return {"total": total, "passed": max(total - fail - err - skipped, 0), "failed": fail + err, "skipped": skipped,

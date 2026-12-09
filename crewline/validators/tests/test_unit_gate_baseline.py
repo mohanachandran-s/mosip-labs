@@ -57,3 +57,15 @@ def test_no_baseline_or_another_repo_is_not_compared(tmp_path):
             repo=str(tmp_path / "other"))
     gates._below_baseline(tmp_path, run, res)
     assert not res.findings
+
+
+def test_maven_log_beats_partial_reports(tmp_path):
+    """The full run's kept reports held 2993 of 3437 cases; the record's `cases` must match Maven's summaries."""
+    log = _log(tmp_path / "u.log", (2226, 0, 0, 9), (1160, 0, 0, 2))
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    (reports / "TEST-a.xml").write_text('<testsuite tests="2000" failures="0" errors="0" skipped="0"/>', encoding="utf-8")
+    assert evidence.case_counts(log, str(reports))["total"] == 3386
+    plain = tmp_path / "p.log"
+    plain.write_text("no maven here\n", encoding="utf-8")
+    assert evidence.case_counts(plain, str(reports))["total"] == 2000      # no Maven summary: the XML still counts
