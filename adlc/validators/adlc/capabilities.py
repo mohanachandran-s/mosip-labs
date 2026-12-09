@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 from pathlib import Path
@@ -263,11 +264,21 @@ def beans(old: str, merged: str) -> Result:
     return res.finish()
 
 
+# B169: the task folder holds this check's own evidence (mocks.json, mocks-pre.stdout), which it then flagged as mocks
+# without a citation; build output, git internals and installed packages are not the repository's mocks either.
+MOCK_SKIP = {"target", ".adlc-work", ".adlc-work", ".git", "node_modules"}
+
+
 def mocks(repo: str) -> Result:
     res = Result("mocks", inputs={"repo": repo})
     root = Path(repo)
-    files = [p for p in root.rglob("*") if p.is_file() and "mock" in p.relative_to(root).as_posix().lower()
-             and "target" not in p.relative_to(root).parts]
+    files = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in MOCK_SKIP]      # never descend into a skipped tree
+        for name in filenames:
+            p = Path(dirpath) / name
+            if "mock" in p.relative_to(root).as_posix().lower():
+                files.append(p)
     if not files:
         res.add("MCK-001", INFO, "no mock files")
         return res.finish()
