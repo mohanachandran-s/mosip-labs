@@ -66,3 +66,19 @@ def test_first_run_signals(tmp_path):
     assert "source test_integrity.py at 2" in text
     assert ask in text and "more chars" not in text
     assert "1 question(s) to the person" in res.findings[0].message
+
+
+def test_follow_wakes_on_turns_not_records(tmp_path, capsys):
+    """B166: a subagent writes data-flow-records lines into the main transcript; --follow fired on each one."""
+    f = _transcript(tmp_path)
+    state = str(tmp_path / "mark.json")
+    observe.digest(str(f), state=state)                          # mark at the end
+    with f.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"type": "data-flow-records", "records": []}) + "\n")
+        fh.write(json.dumps({"type": "queue-operation", "operation": "enqueue"}) + "\n")
+    observe.wait(str(f), quiet_s=0, poll_s=0.01, state=state, timeout_s=0.1)
+    assert capsys.readouterr().out == ""
+    with f.open("a", encoding="utf-8") as fh:
+        fh.write(_line("assistant", [{"type": "text", "text": "Batch 11 done."}]) + "\n")
+    observe.wait(str(f), quiet_s=0, poll_s=0.01, state=state, timeout_s=0.1)
+    assert "1 new turn(s)" in capsys.readouterr().out

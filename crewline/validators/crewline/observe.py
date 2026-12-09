@@ -164,10 +164,15 @@ def digest(session: str, since: int | None = None, mark: bool = True, state: str
     return "\n".join(head + [""] + out), res.finish()
 
 
-def _count(tp: Path) -> tuple[int, int]:
+def _is_turn(raw: str) -> bool:
+    return '"type":"user"' in raw or '"type":"assistant"' in raw or '"type": "user"' in raw or '"type": "assistant"' in raw
+
+
+def _count(tp: Path, after: int = 0) -> tuple[int, int, int]:
+    """(turns, lines, turns after line `after`). B166: only a turn wakes the watcher, not a data-flow or queue line."""
     lines = _lines(tp)
-    return sum(1 for raw in lines if '"type":"user"' in raw or '"type":"assistant"' in raw
-               or '"type": "user"' in raw or '"type": "assistant"' in raw), len(lines)
+    turns = [n for n, raw in enumerate(lines, 1) if _is_turn(raw)]
+    return len(turns), len(lines), sum(1 for n in turns if n > after)
 
 
 def wait(session: str, quiet_s: float = 90, poll_s: float = 15, follow: bool = False,
@@ -179,15 +184,15 @@ def wait(session: str, quiet_s: float = 90, poll_s: float = 15, follow: bool = F
         return 2
     start = time.monotonic()
     seen_at = read_mark(tp, state)
-    count, total = _count(tp)
+    count, total, _ = _count(tp)
     last_change = time.monotonic()
     while True:
         time.sleep(poll_s)
-        now_count, now_total = _count(tp)
+        now_count, now_total, new_turns = _count(tp, seen_at)
         if now_count != count:
             count, total, last_change = now_count, now_total, time.monotonic()
-        elif now_total > seen_at and time.monotonic() - last_change >= quiet_s:
-            print(f"{tp.stem[:8]} quiet at line {now_total} ({now_total - seen_at} new lines since the mark at "
+        elif new_turns and time.monotonic() - last_change >= quiet_s:
+            print(f"{tp.stem[:8]} quiet at line {now_total} ({new_turns} new turn(s) since line "
                   f"{seen_at}): run `crewline observe {tp.stem}`", flush=True)
             if not follow:
                 return 0

@@ -167,6 +167,10 @@ refuse a move that 0.12.0 allowed:
   `scope.test_freeze`, after which every new, changed or deleted test is TIN-009, but the output said only PASS.
   PMS-INTO-ADMIN read `_freeze`'s source to learn that 217 files were frozen. The pass now reports the count and the
   `approval add --for test_change --target <file>` that a later test change needs.
+- **B166: `observe --follow` wakes on a new turn, not on any new line.** A running subagent writes
+  `data-flow-records` and `queue-operation` lines into the main transcript, so the watcher's Monitor fired every
+  minute or two with "1 new lines" and nothing to read. It now fires only when a user or assistant turn arrived after
+  the last wake, and says how many.
 
 ## 0.12.0
 
