@@ -383,7 +383,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("action", choices=["add", "remove", "request", "list", "session"]); task_arg(p)
     p.add_argument("--for", dest="for_action", help="the action approved, e.g. commit_pr")
     p.add_argument("--rule", help="rule id to record in approvals.yaml, e.g. TIN-005")
-    p.add_argument("--target", help="path or evidence the rule applies to")
+    p.add_argument("--target", help="path or evidence the rule applies to; with --for test_change, the test file "
+                                    "(several comma-separated: one record each, one command)")
     p.add_argument("--ac", help="with --rule: the acceptance criterion the decision belongs to (e.g. AC-3)")
     p.add_argument("--file", dest="approvals_file", help="approvals.yaml to update (default: <task>/approvals.yaml)")
     p.add_argument("--approver"); p.add_argument("--reason"); p.add_argument("--scope", default="")
@@ -861,10 +862,21 @@ def main(argv: list[str] | None = None) -> int:
                     targets = [t for t in (a.targets or "").split(",") if t]
                     gates = [g for g in (a.gates or "").split(",") if g]
                     # B165: --target names the object as --scope does (TIN-009's remediation says --target)
-                    res = records.approval_add(path, a.for_action or "", a.approver, a.reason, a.scope or a.target or "",
-                                               a.gate, a.exception,
-                                               a.follow_up, a.no_follow_up, a.human_evidence, targets, gates, a.expires,
-                                               a.for_later, budget_limit=a.budget_limit)
+                    scopes = [a.scope or a.target or ""]
+                    if a.for_action == "test_change" and "," in scopes[0]:
+                        # I91: a batch's test files in one command (one Allow prompt), one record per file
+                        scopes = [s.strip() for s in scopes[0].split(",") if s.strip()] or [""]
+                    results = [records.approval_add(path, a.for_action or "", a.approver, a.reason, scope,
+                                                    a.gate, a.exception,
+                                                    a.follow_up, a.no_follow_up, a.human_evidence, targets, gates,
+                                                    a.expires, a.for_later, budget_limit=a.budget_limit)
+                               for scope in scopes]
+                    res = results[0]
+                    for more in results[1:]:
+                        res.findings.extend(more.findings)
+                    if len(results) > 1:
+                        res.summary = ""
+                        res.finish()
             else:
                 res = records.limitation_add(path, a.lim, a.text, a.ref, a.follow_up, a.no_follow_up, a.lim_by)
         elif a.cmd == "ci-coverage":

@@ -180,6 +180,9 @@ refuse a move that 0.12.0 allowed:
 - **I90: USE-007 on FACTS.md says to condense it.** The packet advice ("send ACs + FAIL findings, not the repo") did
   not fit the running fact sheet. It now says to keep the file:line facts the remaining batches need and drop facts
   of finished batches. It still blocks.
+- **I91: one `approval add --for test_change` for a batch of test files.** PMS-INTO-ADMIN asked for 7 commands, so
+  7 Allow prompts, for one batch's tests. `--target a,b,c` now writes one record per file in one command; each is
+  still used up by its own change (B167), and a target with no file is still refused.
 
 ## 0.12.0
 

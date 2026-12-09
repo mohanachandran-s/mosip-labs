@@ -109,3 +109,15 @@ def test_an_approval_covers_the_change_it_saw_not_later_ones(tmp_path, monkeypat
     assert tin009()                                                   # a further edit needs a new yes
     t.unlink()
     assert tin009()                                                   # so does removing it
+
+
+def test_one_command_records_a_batch_of_test_files(tmp_path, monkeypatch):
+    """I91: PMS-INTO-ADMIN needed 7 commands (7 Allow prompts) for one batch's test files."""
+    monkeypatch.delenv("CREWLINE_SUBAGENT", raising=False)
+    path = _manifest(tmp_path)
+    other = "pms/src/test/java/io/mosip/pms/OtherTest.java"
+    assert main(["approval", "add", "--manifest", str(path), "--for", "test_change", "--target", f"{FILE}, {other}",
+                 "--approver", "mohan", "--reason", "batch 12 tests"]) == 0
+    assert sorted(r["scope"] for r in _test_changes(path)) == sorted([FILE, other])
+    assert main(["approval", "add", "--manifest", str(path), "--for", "test_change", "--target", " , ",
+                 "--approver", "mohan", "--reason", "none"]) == 1          # no file named: still refused
