@@ -252,10 +252,48 @@ def _records(gate: str, r: Repo, rerun: bool) -> Result:
             if ignored:
                 res.add("EVD-021", BLOCK, f"{p.name} ran with `{ignored}`: failing tests exit 0, so it proves nothing",
                         path=str(p), remediation="re-record the run without it")
+        if gate == "unit_tests":
+            _below_baseline(folder, p, res)
         if one.status == "NOT_RUN":
             res.status = "NOT_RUN"
             res.summary = one.summary
     return res.finish()
+
+
+def _ran(path: Path, rec: dict) -> int | None:
+    # the Maven log's module summaries first: the kept reports can miss a module (PMS-INTO-ADMIN baseline: log 3308,
+    # reports 2864), and both sides of the comparison must be counted the same way
+    log = Path(rec.get("log") or path.with_suffix(".log"))
+    total = evidence.case_counts(log, None).get("total")
+    kept = path.resolve().parent / "reports" / path.stem
+    if total is None and kept.is_dir():
+        total = evidence.case_counts(log, str(kept)).get("total")
+    if total is None:
+        total = (rec.get("cases") or {}).get("total") if isinstance(rec.get("cases"), dict) else None
+    return total
+
+
+def _below_baseline(folder: Path, record: Path, res: Result) -> None:
+    """B168: the unit gate is the whole suite. PMS-INTO-ADMIN recorded targeted runs as unit-b11/b12.json (35 and 47
+    tests, exit 0) against a 3,308-test baseline; a passing targeted record, if newest, satisfied unit_tests."""
+    base_path = folder / "baseline-unit.json"
+    try:
+        base = json.loads(base_path.read_text(encoding="utf-8"))
+        rec = json.loads(record.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(base, dict) or not isinstance(rec, dict):
+        return
+    same_repo = lambda x: str(Path(x).resolve()).lower() if x else ""      # noqa: E731
+    if base.get("repo") and rec.get("repo") and same_repo(base["repo"]) != same_repo(rec["repo"]):
+        return
+    want, got = _ran(base_path, base), _ran(record, rec)
+    if not want or got is None or got >= want:
+        return
+    res.add("EVD-023", BLOCK, f"{record.name} ran {got} tests, fewer than the {want} of baseline-unit.json: the unit gate "
+                              "needs the whole suite, not a targeted run", path=str(record),
+            remediation=f"re-record the full suite with the baseline's command ({str(base.get('command') or '')[:160]}); "
+                        "keep a targeted run out of the gate by naming it targeted-<batch>.json without --kind unit")
 
 
 def _newest_per_repo(paths: list[Path]) -> tuple[list[Path], list[tuple[Path, Path]]]:

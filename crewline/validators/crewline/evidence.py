@@ -34,6 +34,7 @@ needs no guess of the total run time. The record says `stopped` and why.
   EVD-021  a test run that ignores test failures or skips tests                   WARN when recorded, BLOCK in the
            unit_tests / component_tests gate (B112)
   EVD-022  a unit run that exits 0 with no tests in its log or reports (B159)           BLOCK
+  EVD-023  the unit_tests record ran fewer tests than baseline-unit.json (B168)          BLOCK in the gate
 Inert files: `*.md`, `*.adoc`, `docs/**`, LICENSE, NOTICE, `.crewline-work/**`, plus `evidence.inert` in module.yaml. A record
 made before 0.12.0 has no `dirty_paths`, so for it any change is stale, as before.
 """
@@ -748,8 +749,21 @@ def case_counts(log: Path, report: str | None) -> dict[str, int]:
         failed = sum((_attr(t, "failures") or 0) + (_attr(t, "errors") or 0) for t in junit)
         skipped = sum(_attr(t, "skipped") or 0 for t in junit)
         return {"total": total, "passed": max(total - failed - skipped, 0), "failed": failed, "skipped": skipped}
+    # B168: a multi-module Maven build prints one summary per module ("Tests run: N, Failures: F, Errors: E,
+    # Skipped: S" with no "Time elapsed"); the largest single line was one module (admin 2202 of a ~3300 baseline).
+    plain = ANSI.sub("", log_text)
+    modules = MAVEN_SUMMARY.findall(plain)
+    if modules:
+        total, fail, err, skipped = (sum(int(m[i]) for m in modules) for i in range(4))
+        return {"total": total, "passed": max(total - fail - err - skipped, 0), "failed": fail + err, "skipped": skipped,
+                "modules": len(modules)}
     found = [int(n) for n in re.findall(r"Tests run:\s*(\d+)", log_text + "\n".join(texts))]
     return {"total": max(found)} if found else {}
+
+
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+MAVEN_SUMMARY = re.compile(r"^\[(?:INFO|ERROR|WARNING)\]\s+Tests run:\s*(\d+),\s*Failures:\s*(\d+),\s*Errors:\s*(\d+),"
+                           r"\s*Skipped:\s*(\d+)\s*$", re.M)
 
 
 def _executed_cases(log: Path, report: str | None) -> int | None:

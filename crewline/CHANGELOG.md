@@ -183,6 +183,15 @@ refuse a move that 0.12.0 allowed:
 - **I91: one `approval add --for test_change` for a batch of test files.** PMS-INTO-ADMIN asked for 7 commands, so
   7 Allow prompts, for one batch's tests. `--target a,b,c` now writes one record per file in one command; each is
   still used up by its own change (B167), and a target with no file is still refused.
+- **B168: the unit gate needs the whole suite (EVD-023).** unit_tests took the newest `unit*.json` per repository and
+  checked only its exit code and that some tests ran. PMS-INTO-ADMIN recorded targeted runs as `unit-b11.json` and
+  `unit-b12.json` (35 and 47 tests, exit 0) against a 3,308-test baseline for twelve batches; the first full run then
+  found 119 failures the targeted runs had skipped. A passing targeted record, if newest, satisfied the gate. Now,
+  when `baseline-unit.json` exists for the repository, a unit record that ran fewer tests blocks, and the remediation
+  names the baseline's command and how to keep a targeted run out of the gate (`targeted-<batch>.json`, no
+  `--kind unit`). `case_counts` also sums the per-module Maven summaries: it took the largest single line, which was
+  one module (2,202 of 3,308). Tightens. **Tasks in progress:** the unit gate blocks until a full-suite record is the
+  newest.
 
 ## 0.12.0
 
