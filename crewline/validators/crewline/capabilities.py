@@ -1,6 +1,9 @@
 """Checks that a multi-service change needs and the intake commands around them.
 
-  CON-001   service-consolidation is missing a checklist decision
+  CON-001   service-consolidation is missing a checklist decision (checked leaving DESIGN and at COMMIT_PR)
+  CON-002   service-consolidation has no passing compatibility / config-merge / beans evidence
+  LRN-001   a local_run decision asks for a local run, and no passing, current evidence/local-run*.json exists
+  LRN-002   a local_run decision asks for a local run, and `crewline mocks` blocks on the task repository
   CMP-001   compatibility report written
   CFG-001   a merged key changed and has no decision
   BEAN-001  an injection point resolves to a different bean
@@ -12,6 +15,8 @@
   REF-004   a reference path is missing locally and in the upstream tree
   HELM-001  helm/** changed without evidence/helm-template.json (helm template and ct lint)
   DEP-010   sources jar copied, or the Maven path it was looked up at
+  DEP-011   deps compare: the branch scan has a HIGH/CRITICAL finding the base scan does not
+  DEP-012   deps compare: counts per side
 """
 from __future__ import annotations
 
@@ -24,9 +29,16 @@ from .result import BLOCK, INFO, WARN, Result
 
 CHECKLIST = (
     "helm_ingress", "both_property_sets", "bean_clash", "swagger", "security_advice",
-    "scheduler", "dockerfiles", "ci_urls", "api_test_urls", "rollback_charts",
+    "scheduler", "dockerfiles", "ci_urls", "api_test_urls", "rollback_charts", "local_run",
 )
-SCANNERS = ("owasp dependency-check", "osv-scanner", "github dependency graph", "sbom")
+CONSOLIDATION_EVIDENCE = (("compatibility*.json", "crewline compatibility --repo <merged> --ref <base> --out "
+                           "<task>/evidence/compatibility.json --retired <old service name>"),
+                          ("config-merge*.json", "crewline config-merge --old <a.properties> --old <b.properties> "
+                           "--merged <merged.properties> --out <task>/evidence/config-merge.json"),
+                          ("beans*.json", "crewline beans --old <old tree> --merged <merged tree> "
+                           "--out <task>/evidence/beans.json"))
+NO_LOCAL_RUN = re.compile(r"(?i)^\s*(?:no|none|n/?a|not[\s_-]*(?:needed|required|applicable)|skip)\b")
+SCANNERS = ("owasp dependency-check", "osv-scanner", "trivy", "github dependency graph", "sbom")
 FIELD = re.compile(r"private\s+(?:final\s+)?([A-Z]\w+)\s+\w+\s*;")
 BEAN = re.compile(r"@Bean\b[\s\S]{0,120}?\b([A-Z]\w+)\s+\w+\s*\(")
 COMPONENT = re.compile(r"@(?:Component|Service|Configuration)\b[\s\S]{0,80}?class\s+([A-Z]\w+)")
@@ -37,6 +49,74 @@ def missing_decisions(doc: dict) -> list[str]:
         return []
     have = {str(row.get("key")) for row in doc.get("decisions") or [] if isinstance(row, dict)}
     return [key for key in CHECKLIST if key not in have]
+
+
+def consolidation_evidence(evidence: str | Path) -> list[tuple[str, str]]:
+    """(problem, remediation) for each analysis a service-consolidation has not recorded, or recorded as failing."""
+    folder = Path(evidence)
+    gaps = []
+    for pattern, command in CONSOLIDATION_EVIDENCE:
+        files = sorted(folder.glob(pattern)) if folder.is_dir() else []
+        if not files:
+            gaps.append((f"no evidence/{pattern}", command))
+            continue
+        for path in files:
+            try:
+                rec = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                gaps.append((f"{path.name} is not readable JSON", command))
+                continue
+            status = rec.get("status") if isinstance(rec, dict) else None
+            if status not in (None, "PASS"):          # compatibility.json is a report without a status
+                gaps.append((f"{path.name} is {status}: every changed key / bean needs a decision", command))
+    return gaps
+
+
+def local_run_wanted(doc: dict) -> str:
+    """The local_run decision's value when it asks for a local run, else ""."""
+    row = next((d for d in doc.get("decisions") or [] if isinstance(d, dict) and d.get("key") == "local_run"), None)
+    value = str((row or {}).get("value") or "").strip()
+    return "" if not value or NO_LOCAL_RUN.match(value) else value
+
+
+def local_run_gaps(evidence: str | Path, repos: list[str]) -> list[tuple[str, str, str]]:
+    """(rule, problem, remediation) for a local run that is missing, failed, stale, or whose mocks block."""
+    from .systest import repo_digest, repo_head
+    folder = Path(evidence)
+    run_fix = ("crewline run --kind local-run --out <task>/evidence/local-run.json -- <start the merged service with "
+               "the local profile and mocks, check health and one call per old context path>")
+    records = []
+    for path in sorted(folder.glob("local-run*.json")) if folder.is_dir() else []:
+        try:
+            rec = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(rec, dict) and rec.get("role") != "baseline":
+            records.append((path.name, rec))
+    gaps: list[tuple[str, str, str]] = []
+    if not records:
+        gaps.append(("LRN-001", "no evidence/local-run*.json", run_fix))
+    else:
+        why = []
+        for name, rec in records:
+            repo = rec.get("repo") or ""
+            if rec.get("exit_code") not in (0, "0"):
+                why.append(f"{name} exited {rec.get('exit_code')}")
+            elif not rec.get("commit") or repo_head(repo) != rec.get("commit"):
+                why.append(f"{name} ran at {str(rec.get('commit'))[:12]}, HEAD is {repo_head(repo)[:12] or 'unknown'}")
+            elif rec.get("worktree_digest") and repo_digest(repo) != rec.get("worktree_digest"):
+                why.append(f"{name} ran on other uncommitted changes")
+            else:
+                why = []
+                break
+        if why:
+            gaps.append(("LRN-001", "no passing, current local run: " + "; ".join(why), run_fix))
+    for repo in repos:
+        for f in mocks(repo).findings:
+            if f.severity == BLOCK:
+                gaps.append(("LRN-002", f"{Path(repo).name}: {f.message}",
+                             "fix the mock files `crewline mocks --repo <repo>` names"))
+    return gaps
 
 
 def coverage_gap(manifest_path: str, doc: dict) -> str:
@@ -258,6 +338,47 @@ def deps_source(gav: str, out: str) -> Result:
     return res.finish()
 
 
+def _scan_findings(doc) -> set[tuple[str, str, str]]:
+    """(id, package, severity) from a Trivy, OWASP dependency-check or osv-scanner JSON report."""
+    out: set[tuple[str, str, str]] = set()
+    if not isinstance(doc, dict):
+        return out
+    for r in doc.get("Results") or []:                       # Trivy
+        for v in (r or {}).get("Vulnerabilities") or []:
+            out.add((str(v.get("VulnerabilityID")), str(v.get("PkgName")), str(v.get("Severity") or "").upper()))
+    for d in doc.get("dependencies") or []:                  # OWASP dependency-check
+        for v in (d or {}).get("vulnerabilities") or []:
+            out.add((str(v.get("name")), str(d.get("fileName")), str(v.get("severity") or "").upper()))
+    for r in doc.get("results") or []:                       # osv-scanner
+        for p in (r or {}).get("packages") or []:
+            name = str(((p or {}).get("package") or {}).get("name"))
+            for v in p.get("vulnerabilities") or []:
+                sev = str(((v.get("database_specific") or {}).get("severity")) or "").upper()
+                out.add((str(v.get("id")), name, sev))
+    return out
+
+
+def deps_compare(base: str, branch: str, severities: str = "HIGH,CRITICAL") -> Result:
+    """DEP-011: the branch scan has a finding at these severities that the base scan does not (I82)."""
+    res = Result("deps-compare", inputs={"base": base, "branch": branch, "severity": severities})
+    want = {s.strip().upper() for s in severities.split(",") if s.strip()}
+    docs = []
+    for p in (base, branch):
+        try:
+            docs.append(json.loads(Path(p).read_text(encoding="utf-8-sig")))
+        except (OSError, ValueError) as e:
+            return Result.not_run("deps-compare", f"cannot read scanner JSON {p}: {e}")
+    old, new = (_scan_findings(d) for d in docs)
+    old_ids = {(i, pkg) for i, pkg, _ in old}
+    added = sorted(f for f in new if f[2] in want and (f[0], f[1]) not in old_ids)
+    for vid, pkg, sev in added:
+        res.add("DEP-011", BLOCK, f"new {sev} {vid} in {pkg} (not in the base scan)")
+    gone = len({(i, p) for i, p, s in old if s in want} - {(i, p) for i, p, _ in new})
+    res.add("DEP-012", INFO, f"{severities}: base {sum(1 for f in old if f[2] in want)}, branch "
+                             f"{sum(1 for f in new if f[2] in want)}, new {len(added)}, fixed {gone}")
+    return res.finish()
+
+
 def scaffold(dest: str) -> Result:
     res = Result("local-dev", inputs={"dest": dest})
     root = Path(dest) / "local-dev-setup"
@@ -279,7 +400,7 @@ def onboarding_notes(doc: dict, facts: dict) -> list[tuple[str, str, str]]:
     notes = []
     recorded = str(facts.get("dependency_scanner") or "").lower()
     if recorded not in SCANNERS:
-        notes.append(("ONB-009", WARN, "record dependency_scanner on discovery: OWASP dependency-check, osv-scanner, "
+        notes.append(("ONB-009", WARN, "record dependency_scanner on discovery: OWASP dependency-check, osv-scanner, trivy, "
                                         "GitHub dependency graph, or SBOM"))
     repos = [Path(r["path"]) for r in (doc.get("scope") or {}).get("repositories") or [] if r.get("path")]
     if repos and not any((p / "local-dev-setup" / "docker-compose.yml").is_file() for p in repos):

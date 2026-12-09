@@ -115,7 +115,7 @@ At the start of every session, before any move. Stop with WAITING_FOR_USER on th
    to cover the added change. If the PR is closed/merged, belongs to someone else's fork, or its base is not upstream, stop and
    ask. Tell the user once that mixing unrelated changes in one PR can slow review; follow their choice.
 5. Linked changes (service + shared library, module + apitest-commons): one base-branch approval, worktree, branch, gate set and PR per repo; dependency PR first; record `version_link`.
-6. IMPLEMENTATION_PLAN: get `scope.approved_paths` from the plan (non-empty; IMPLEMENTATION is refused if the list is empty). Any later change outside them -> impact analysis + approval `scope_change` (`crewline change-scope`).
+6. IMPLEMENTATION_PLAN: the software-developer subagent writes `packets/IMPLEMENTATION_PLAN.md` and records `plan_readiness` (REC-003). Get `scope.approved_paths` from the plan (non-empty; IMPLEMENTATION is refused if the list is empty). Any later change outside them -> impact analysis + approval `scope_change` (`crewline change-scope`).
 6b. Before IMPLEMENTATION_REVIEW: `python -m crewline coding-standards --repo <dir> --base <base> --manifest <m>`,
     `python -m crewline robustness --repo <dir> --base <base> --manifest <m>`, and
     `python -m crewline requirement-fit --repo <dir> --base <base> --manifest <m>`. Missing linters, debug leftovers,
@@ -239,6 +239,8 @@ What each cost before the rule existed, and the rule it left in this procedure:
 ## Must not
 
 - bypass a guard or approval, or record an approval on the user's behalf
+- change Crewline to get past a Crewline block (GRD-020): a false block is a person's gate exception plus a report;
+  the fix is a separate Crewline PR (core/operating-prompt.md L)
 - fabricate or infer a result that a command should produce
 - let an agent's conclusion stand in for a validator
 - run a second workflow inside a specialist, or let a specialist move state

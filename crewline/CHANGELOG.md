@@ -9,6 +9,198 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 0.13.0
+
+MINOR. `service-consolidation` now proves at least what `refactor` proves. Found when it was picked for the PMS →
+admin-service merge (admin-services #1384).
+
+### Tasks in progress
+
+A `service-consolidation` task started before 0.13.0 now follows the refactor path and gates. Tell the user. These can
+refuse a move that 0.12.0 allowed:
+
+- The template requires refactor's gates: design, build, unit, diff coverage, component, coding standards,
+  robustness, strict test integrity, system tests, branch environment and defect reports. Its path adds
+  UNIT_INTEGRATION_TEST, FRESH_CONTEXT_REVIEW, SYSTEM_TEST_EXECUTION, FAILURE_TRIAGE and KNOWLEDGE_UPDATE.
+  IMPLEMENTATION needs `test_plan.environment` (B149).
+- `system_tests` and `full_regression` can no longer be NOT_APPLICABLE without an attributed exception (MAN-015,
+  B150). Before this, `full_regression` NOT_APPLICABLE passed COMMIT_PR, and REG-007 skipped consolidations.
+- A consolidation is behaviour-preserving everywhere a refactor is: `test_integrity` runs strict, IMPLEMENTATION
+  needs `evidence/baseline-unit.json` (BLN-001), INPUT_VALIDATION needs behaviour ACs (REQ-007), and the
+  role-negative smoke check applies.
+- CON-001 is checked when leaving DESIGN, not only at COMMIT_PR. The checklist adds `local_run` (I63).
+- CON-002 (new): IMPLEMENTATION_REVIEW and COMMIT_PR need `evidence/compatibility*.json`, `config-merge*.json` and
+  `beans*.json`, and the last two must PASS. `crewline config-merge`, `beans` and `mocks` take `--out` (I63).
+- LRN-001 / LRN-002 (new, any task type): when a person's `local_run` decision asks for a local run, COMMIT_PR needs
+  a passing `evidence/local-run*.json` from `crewline run --kind local-run` at the current HEAD, and `crewline mocks`
+  clean on each task repository. A decision of "not needed" (or no, n/a, skip) turns the check off (I64).
+
+### Fixes
+
+- **B151: a GitHub tracker link sets `tracker.system`.** `task new --tracker-url <github issue>` wrote `key: "1384"`
+  with no system, and `tracker link` never set one either. MAN-017 then blocked INTAKE → INPUT_VALIDATION, and the
+  only way round it was a hand edit of the manifest, which MAN-023 reports as tampering. Both commands now work out
+  the system from the URL (`github.com/<owner>/<repo>/issues|pull/N` gives `owner/repo#N`, a Jira `/browse/KEY-1`
+  gives the key). `tracker link --system github|jira` sets it explicitly. A key that does not fit its system is
+  refused (REC-001). **Tasks in progress:** a task stuck on that MAN-017 runs `crewline tracker link --url <issue url>
+  --approver <person>`; the bare key is rewritten as `owner/repo#N`, and `#N` still matches commit and PR titles.
+- **B152: a refactor or consolidation must record behaviour ACs before IMPACT_ANALYSIS.** REQ-007 ran only as the
+  `requirement_clarity` gate. Its IMPACT_ANALYSIS guard is skipped when ACCEPTANCE_REVIEW is not on the path, which
+  is true for both types, so a task could leave INPUT_VALIDATION with no acceptance criteria. Leaving
+  INPUT_VALIDATION now runs the check. **Tasks in progress** at INPUT_VALIDATION record the ACs with `crewline ac add`
+  first (stricter: MINOR, in this release).
+- **B153: a subagent that handed back is finished at once.** USE-011 treated a subagent as running until it had been
+  silent for 30 minutes, so `usage` right after a hand-back blocked on an overrun nobody can undo, and the orchestrator
+  told the person only split or abort would clear it. A hand-back (`[Subagent hand-back]`) or a completed, failed or
+  stopped task notification in the main transcript now marks it finished (USE-011 WARN), unless it made calls after.
+- **I70: the skill text agreed with the operating prompt on who runs `approval add`.** SKILL.md still said "the person
+  runs `approval add` from their terminal", so a session that started on 0.10.0 refused a command the person had pasted
+  and sent it back to be typed with `!`. The agent runs it from the main session after the person's yes; the hook asks
+  them to Allow the exact command.
+- **I66/I71: a version change mid-task names the files to re-read.** The SessionStart hook and MAN-016 said "read
+  CHANGELOG.md" with no path, and nothing said the operating prompt had changed. A resumed session kept the 0.10.0
+  prompt it read at INTAKE (that is how I70 happened) and looked for a CHANGELOG in a plugin-cache folder that did not
+  exist. Both now name the running copy's `core/operating-prompt.md`, to re-read, and its `CHANGELOG.md`.
+- **B155: `packet submit` refuses a packet over `packet_max_chars` (USE-007).** The impact analyst submitted a
+  35,842-char packet (cap 20,000) with PASS. USE-007 caught it only at the next `usage`, after the analyst's context was
+  gone, so the orchestrator planned a second agent just to trim it. Submit now blocks and says to move the detailed
+  facts to `packets/FACTS.md`, which the next agents read and which is outside the cap.
+- **B154: USE-013 asks for `/compact` only for the main session's context.** It took the highest peak of any agent,
+  so a subagent's 281k context told the main session to compact. A subagent's peak stays USE-012.
+- **B156: `approval add --exception --gate <g>` no longer needs `--for`.** Without it the command failed with
+  `'' is not a workflow approval`, and the README's own token_budget example left `--for` out. An exception implies
+  `--for gate_exception` and scope `<g>`; a plain approval with no `--for` now says to pass it.
+- **B157: `decision add` after `decision reopen` marks the decision open again.** It kept `status: reopened`
+  although the person had decided again.
+- **I68: `ac amend` restates an acceptance criterion the person changed.** `ac add` refused an existing id, so a
+  reworded criterion became a near-duplicate (AC-4 / AC-8), and a target design showed impossible (AC-9 startup) had
+  no way to change. `crewline ac amend --ac <id> --text <t> --by <person> --reason <r>` keeps the old text in
+  `amended[]`.
+- **I72: `decision add/reopen` and `ac amend` are person decisions (APR-003).** The orchestrator recorded
+  `decision add --by <person>` itself, once with design detail the person had not decided. The hook now asks the
+  person to Allow these commands like `approval add`; the operating prompt says to record only what they said.
+  **Tasks in progress:** recording a decision now shows a permission prompt.
+- **B158: packet size counts only `<STATE>-*.md` in that exact case.** On Windows `DESIGN-*.md` also matched the
+  designers' working `design-part-*.md` files, so `packet submit` (USE-007) and PKT-001 refused a 17,655-char
+  DESIGN.md as 40,321 chars.
+- **I73: `--next` says who records a review gate.** `NOT gate design_readiness eq 'PASS'` gave no way forward, and
+  the orchestrator read Crewline's source to find one. The line now names the approval it needs first, the agent
+  that records it, and the `review record` command.
+- **I74: `approval list` shows what is recorded.** It printed only open requests, so after the person said "approved,
+  recorded", the orchestrator searched the manifest JSON and the audit log to find that nothing had been saved. It now
+  lists each recorded approval and exception, with who recorded it and when.
+- **I75: the PreCompact resume note names a wait mark only while the task is waiting on it.** It repeated
+  `wait: tracker.system for #1384` from INTAKE at every compact in DESIGN.
+- **B159: a unit run that exits 0 without running tests is refused (EVD-022).** Under Git Bash, `cmd /c "mvn …"`
+  became an interactive `cmd` that printed its banner and exited 0 in one second. The record looked like a passing
+  `baseline-unit.json`, and BLN-001 would have accepted it; the orchestrator caught it only because it was fast.
+  A unit run now stores `cases` from the Maven `Tests run:` line or the kept Surefire reports and blocks when none ran;
+  BLN-001 refuses a baseline with 0 tests; a record made before this fix has no `cases`, so BLN-001 counts its log
+  (no re-run needed).
+- **B160: USE-012 and USE-013 use the main session's context now, not its peak before `/compact`.** After a compact,
+  `usage` still said "context reached 160,341 … /compact", and each transition would have asked again.
+- **B161: `crewline status` takes `--id`, `--manifest` or a manifest path.** `status --id X` was refused, and
+  `status <manifest path>` reported an in-progress task as "(closed, no active task)".
+- **I76: `plan_readiness` has an owner.** No contract said who writes the plan or records the gate, and the
+  orchestrator grepped Crewline's source for it. The software-developer writes `packets/IMPLEMENTATION_PLAN.md` and
+  records `plan_readiness`; `--next` (I73) and `gates refresh` name it.
+- **I77: `--help` on a decision command needs no Allow.** `crewline approval add --help` showed the person the APR-003
+  prompt for a command that records nothing.
+- **I78: `--next` says how to clear what it lists.** A missing approval names its `approval add` command, and a
+  blocking finding carries its remediation (e.g. MAN-018 → `tracker waive --subtasks`). Before, the orchestrator
+  grepped Crewline's source for the MAN-018 waiver and the `base_branch` scope format.
+- **I79: `gates refresh` names the command behind a deterministic gate.** It said `repo_ready` had "no single
+  command", although `crewline branch` stamps it.
+- **I80: the software-developer contract names `crewline service` for a service it runs.** The step 0 agent timed
+  cold starts with its own PowerShell scripts, `sleep` polling loops and killing java processes. `crewline service
+  start --ready-url` already reports `ready_s`, the cold-start time. `approval add --exception` now prints the gate
+  (`exception token_budget`), not `gate_exception`.
+- **B162: a service-consolidation needs the dependency-security record.** A merge moves Spring Boot, springdoc and
+  kernel versions in the poms, and the developer contract already asked for the scan, but the workflow did not
+  require `dependency_security` and DEPSEC-001 did not check consolidation tasks. Both now do.
+- **I82: `crewline deps compare` and a rule for a module with no scanner.** The gate asks for "no new HIGH/CRITICAL
+  finding", which needs the base. `deps compare --base <json> --branch <json>` reads Trivy, OWASP dependency-check
+  or osv-scanner JSON and blocks (DEP-011) only on a HIGH/CRITICAL finding the base scan does not have. When the
+  module names no scanner, the agent asks the person once and records the choice in the task `packets/FACTS.md`;
+  writing it into `.crewline/development/local-context.md` is a module change and needs a `scope_change`. `trivy` counts as a recorded scanner (ONB-009).
+- **I83: a killed `crewline run` takes its process tree with it.** Claude Code stopped a background unit run on low
+  memory; `mvn` and its surefire fork (3.8 GB) kept running with 328 MB free. On Windows the run's job object is now
+  kill-on-close while the command runs, and a run with no `--timeout`/`--stall`/`--fail-on` is in a job too. A normal
+  exit clears the flag first, so a stack the command starts on purpose still outlives it (B129).
+- **B163: `diff-coverage` honours the module's JaCoCo excludes.** PMS leaves `**/config/**` out of JaCoCo
+  (pom.xml:326, the same as its Sonar rule), so every changed config class was DCV-002 "not in any coverage report"
+  and needed a gate exception. The excludes of a `jacoco-maven-plugin` in the poms between the file and the root,
+  read at the base commit, now give DCV-006 (INFO, not measured). An exclude the branch adds does not count.
+- **I85: a task session does not change Crewline (GRD-020), and the operating prompt says how to handle a Crewline
+  block (section L).** While watching PMS-INTO-ADMIN, Crewline fixes landed in the checkout the task ran from, so the
+  rules changed under a running task. The guard now refuses a Write/Edit, a redirect, `tee`, `sed -i`, `cp` or `mv`
+  into the Crewline checkout or `CLAUDE_PLUGIN_ROOT` from a session with an active task, unless that session itself
+  works in the Crewline checkout. Section L sorts a block into right (fix the product or get the named approval),
+  wrong (the person records a gate exception for this task; the bug is reported) or missing (ask once, record it in
+  FACTS.md). A Crewline fix is its own PR, with a test that the real problem still blocks when the fix relaxes a
+  check, and it reaches a running task only through `crewline version --ack`. Tightens.
+- **I86: `crewline observe` and the `/crewline:observe` skill, the watcher as its own session.** Watching
+  PMS-INTO-ADMIN took ad-hoc transcript scripts and a hand-written monitor. A subagent inside the work session was
+  ruled out: it would spend the task's token budget, the orchestrator could act on its findings mid-task, and it ends
+  when the work session compacts or hits a limit. `crewline observe <session>` prints the turns since the last mark
+  (kept in `~/.crewline/observe/`) with signals first; `--follow` prints a line each time new turns go quiet (a Monitor
+  command); `--start` prints the command that opens the watcher in the Crewline checkout. skills/observe/SKILL.md is
+  the loop: sort each signal with operating prompt L, fix with a test, sign off, push, tell the person what to answer.
+- **B165: `approval add --for test_change --target <file>` records the file.** TIN-009's own remediation says
+  `--target`, but the command read only `--scope`, so PMS-INTO-ADMIN's approval was saved with an empty scope that
+  TIN-009 never honours. `--target` now fills an empty `--scope`, and a test_change with no file is refused (REC-001).
+  Tightens. **Tasks in progress:** an earlier test_change with an empty scope covers nothing; re-record it with
+  `--target <file>`.
+- **I87: TIN-005 names the approval that clears it.** The strict block had no remediation, so the agent read
+  `test_integrity.py` to find that `approval add --rule TIN-005 --target <file>` clears it and a test_change does not.
+  The finding now says so.
+- **B164: DCV-002 says how to measure another module's files.** `diff-coverage` with the admin `--jacoco` gave 38
+  DCV-002 on `pms/partner` files that only PMS's report covers, with no hint. The remediation now names the module:
+  pass a `--jacoco` directory that also holds its report, or measure one module at a time with
+  `--include '<module>/**'`. The file still blocks until it is measured.
+- **I88: `crewline observe` from its first real run.** On PMS-INTO-ADMIN the question to the person (2,300 chars) was
+  cut at 1,500, and a subagent that failed on a usage limit and the agent reading `test_integrity.py` were not
+  signals. A question is now printed whole; `status>failed<`, a usage limit and `source <file>.py` (the agent opened
+  Crewline's own code: a message or `--next` did not say what to run) are signals; OBS-002 counts the questions. The
+  skill orients from a recent line rather than line 1 and says how to read a cut turn.
+- **I89: test-integrity says when it froze the tests (TIN-010, INFO).** The first clean pass writes
+  `scope.test_freeze`, after which every new, changed or deleted test is TIN-009, but the output said only PASS.
+  PMS-INTO-ADMIN read `_freeze`'s source to learn that 217 files were frozen. The pass now reports the count and the
+  `approval add --for test_change --target <file>` that a later test change needs.
+- **B166: `observe --follow` wakes on a new turn, not on any new line.** A running subagent writes
+  `data-flow-records` and `queue-operation` lines into the main transcript, so the watcher's Monitor fired every
+  minute or two with "1 new lines" and nothing to read. It now fires only when a user or assistant turn arrived after
+  the last wake, and says how many.
+- **B167: a test_change approval covers the change it was given for, not every later one.** After the freeze, an
+  approval named only the file and was never used up, so one yes covered every later edit to that test for the rest
+  of the task. test-integrity now accepts an approved change at its next run: it re-freezes that file's hash, marks
+  the approval used (`consumed_by`, `consumed_digest`) and reports TIN-010. A further edit or removal is TIN-009
+  again. Tightens. **Tasks in progress:** ask for test approvals once a batch's tests are final; an approval given
+  earlier is used up by the first test-integrity run that sees the file changed.
+- **I90: USE-007 on FACTS.md says to condense it.** The packet advice ("send ACs + FAIL findings, not the repo") did
+  not fit the running fact sheet. It now says to keep the file:line facts the remaining batches need and drop facts
+  of finished batches. It still blocks.
+- **I91: one `approval add --for test_change` for a batch of test files.** PMS-INTO-ADMIN asked for 7 commands, so
+  7 Allow prompts, for one batch's tests. `--target a,b,c` now writes one record per file in one command; each is
+  still used up by its own change (B167), and a target with no file is still refused.
+- **B168: the unit gate needs the whole suite (EVD-023).** unit_tests took the newest `unit*.json` per repository and
+  checked only its exit code and that some tests ran. PMS-INTO-ADMIN recorded targeted runs as `unit-b11.json` and
+  `unit-b12.json` (35 and 47 tests, exit 0) against a 3,308-test baseline for twelve batches; the first full run then
+  found 119 failures the targeted runs had skipped. A passing targeted record, if newest, satisfied the gate. Now,
+  when `baseline-unit.json` exists for the repository, a unit record that ran fewer tests blocks, and the remediation
+  names the baseline's command and how to keep a targeted run out of the gate (`targeted-<batch>.json`, no
+  `--kind unit`). `case_counts` also sums the per-module Maven summaries: it took the largest single line, which was
+  one module (2,202 of 3,308). Maven's summaries also win over the kept XML reports, which missed modules (the
+  full run recorded `cases.total` 2,993 against 3,437 in its log); a log with no Maven summary still counts the XML.
+  Tightens. **Tasks in progress:** the unit gate blocks until a full-suite record is the
+  newest.
+- **I93: the test freeze does not bend product code.** In PMS-INTO-ADMIN batch 14, two accepted tests' own limits
+  (one pins the exact CSRF-ignore list, one scans every PMS class on a classpath without the auth adapter) led the
+  developer to keep them unchanged with reflection into Spring's `LogoutFilter` and a runtime-generated subclass of the
+  adapter's `TokenHolder`. Operating prompt E and the software-developer's stop list now say: bring the person the
+  test edit and why; a workaround that exists only to keep a test unchanged is not a fix. Prompt E also says a
+  test_change approval covers one change (B167).
+
 ## 0.12.0
 
 MINOR. Everything since 0.11.0, from the partner-management-services runs (MOSIP-45850, MOSIP-45836, MOSIP-45835, T3).

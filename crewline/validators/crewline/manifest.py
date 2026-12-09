@@ -80,6 +80,28 @@ TRACKER_KEY = {
     "github": re.compile(r"^([\w.-]+/[\w.-]+)?#\d+$"),       # owner/repo#12, or #12 on the primary upstream repo
     "jira": re.compile(r"^[A-Z][A-Z0-9]+-\d+$"),             # INJIVER-1386
 }
+GITHUB_ITEM_URL = re.compile(r"github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+)", re.I)
+JIRA_ITEM_URL = re.compile(r"/browse/([A-Z][A-Z0-9]+-\d+)\b")
+
+
+def tracker_identity(url: str = "", key: str = "", system: str = "") -> tuple[str, str]:
+    """(system, key) for a tracker link (B151). A GitHub issue / PR URL gives `owner/repo#N`; a Jira /browse/ URL or a
+    PROJ-123 key gives jira. A bare `1384` or `#1384` with a GitHub URL takes the URL's repository. An explicit
+    system wins; "" when nothing says which."""
+    key, url, system = (key or "").strip(), (url or "").strip(), (system or "").strip().lower()
+    gh, jira = GITHUB_ITEM_URL.search(url), JIRA_ITEM_URL.search(url)
+    if not system:
+        system = "github" if gh or re.fullmatch(r"([\w.-]+/[\w.-]+)?#\d+", key) else \
+                 "jira" if jira or TRACKER_KEY["jira"].match(key) else ""
+    if system == "github":
+        bare = re.fullmatch(r"#?(\d+)", key)
+        if gh and (not key or (bare and bare.group(1) == gh.group(2))):
+            key = f"{gh.group(1)}#{gh.group(2)}"
+        elif bare:
+            key = f"#{bare.group(1)}"
+    elif system == "jira" and not key and jira:
+        key = jira.group(1)
+    return system, key
 
 
 def _get(doc: dict, path: str):
@@ -328,7 +350,9 @@ def _tracker(doc: dict, res: Result, agents: set[str]) -> None:
         res.add("MAN-017", BLOCK, f"tracker has both key {key} and a waiver: keep the one that is true")
     if key:
         if system not in TRACKER_KEY:
-            res.add("MAN-017", BLOCK, f"tracker.key {key} without tracker.system github|jira")
+            res.add("MAN-017", BLOCK, f"tracker.key {key} without tracker.system github|jira",
+                    remediation="crewline tracker link --key <key> --url <issue url> [--system github|jira] "
+                                "--approver <the person>")
         elif not TRACKER_KEY[system].match(key):
             res.add("MAN-017", BLOCK, f"tracker.key {key!r} is not a {system} key "
                                       f"({'owner/repo#N or #N' if system == 'github' else 'PROJ-123'})")
@@ -383,7 +407,8 @@ def _subtask_guard(ctx: Ctx, src: str | None, to_state: str, res: Result) -> Non
             res.add("MAN-018", BLOCK, f"no subtask under {t.get('key') or 'the ticket'} for: {', '.join(missing)} "
                                       f"({to_state} from {src})",
                     remediation="GITHUB_PLANNING: link existing subtasks, or draft them (templates/subtask-template.md) and "
-                                "create them on approval create_tracker_subtasks; or record the user's tracker.subtasks_waived")
+                                "create them on approval create_tracker_subtasks; or, on the person's yes, "
+                                "`crewline tracker waive --subtasks --approver <person> --reason <r>`")
     if src == "FINAL_REPORT" and to_state == "DONE":
         for s in subs:
             if (s.get("closure") or {}).get("status") not in ("posted", "declined"):
@@ -486,6 +511,30 @@ def _guard_text(g: dict) -> str:
     return " ".join(f"{name} {op} {val!r}" for op, val in g.items() if op not in ("gate", "path"))
 
 
+def _producer(g: dict) -> str:
+    """I73: who records a review gate, so `--next` answers it without reading Crewline's source."""
+    if "gate" not in g:
+        return ""
+    try:
+        spec = (yaml.safe_load(GATES.read_text(encoding="utf-8")).get("gates") or {}).get(g["gate"]) or {}
+    except (OSError, yaml.YAMLError):
+        return ""
+    if "review" not in str(spec.get("enforced_by") or "") or not spec.get("agent"):
+        return ""
+    appr = [r.split()[1] for r in spec.get("requires") or [] if str(r).startswith("approval ") and len(str(r).split()) > 1]
+    first = f"after the person's approval `{appr[0]}`, " if appr else ""
+    return f" ({first}{spec['agent']} records it: crewline review record --review {g['gate']} --result PASS --reviewer <context_id>)"
+
+
+def _approval_hint(g: dict) -> str:
+    """I78: the command a missing approval guard needs (run by the agent after the person's yes; APR-003)."""
+    if "approval" not in g:
+        return ""
+    extra = {"base_branch": ' --scope "<upstream>/<branch>" (or "existing PR owner/repo#N")'}.get(g["approval"], " --scope <what>")
+    return (f" (after the person's yes: crewline approval add --for {g['approval']}{extra} --approver <person> "
+            "--reason <r>)")
+
+
 def next_report(manifest_path: str) -> Result:
     """`--next`: every legal move and every precondition with its current state, so a move is prepared, not tried."""
     res = Result("manifest-next", inputs={"manifest": manifest_path})
@@ -508,7 +557,8 @@ def next_report(manifest_path: str) -> Result:
     ready = []
     for to in moves:
         guards = ctx.entry_guards(to) if waiting else _guards_for(ctx, src, to)
-        lines = [f"{'ok ' if ctx.holds(g)[0] else 'NOT'} {_guard_text(g)}" for g in guards]
+        lines = [f"ok  {_guard_text(g)}" if ctx.holds(g)[0] else f"NOT {_guard_text(g)}{_producer(g)}{_approval_hint(g)}"
+                 for g in guards]
         if ctx.wf.get("tracker_guard") and ctx.idx(to) > ctx.idx(ctx.wf.get("tracker_guard_after", "INPUT_VALIDATION")):
             lines.append(f"{'ok ' if ctx.holds(ctx.wf['tracker_guard'])[0] else 'NOT'} tracker ticket or waiver")
         need = packets.PACKET_FOR.get(to)
@@ -516,7 +566,9 @@ def next_report(manifest_path: str) -> Result:
             lines.append(f"{'ok ' if packets.packet_path(manifest_path, need).is_file() else 'NOT'} packets/{need}.md")
         t = transition(manifest_path, to)
         fresh = [f for f in t.findings if f.severity == BLOCK and not f.approved_by and (f.rule_id, f.message) not in known]
-        lines += [f"NOT {f.rule_id}: {f.message}" for f in fresh if f.rule_id != "TRN-002" and not f.message.startswith("no tracker")]
+        # I78: say how to clear it, so the orchestrator does not read Crewline's source for the command
+        lines += [f"NOT {f.rule_id}: {f.message}" + (f" -> {f.remediation}" if f.remediation else "")
+                  for f in fresh if f.rule_id != "TRN-002" and not f.message.startswith("no tracker")]
         verdict = "READY" if not fresh else "not ready"
         if not fresh:
             ready.append(to)
@@ -614,8 +666,10 @@ def _version_drift(doc: dict, res: Result) -> None:
     started, now = doc.get("crewline_version"), version.current()
     res.inputs["crewline_version"] = now
     if started and now and started != now and doc.get("version_ack") != now:
-        res.add("MAN-016", WARN, f"task started on Crewline {started}, running {now}: read CHANGELOG.md for "
-                                 f"{started} -> {now} before the next transition; rules may have changed",
+        res.add("MAN-016", WARN, f"task started on Crewline {started}, running {now}: re-read "
+                                 f"{(CORE / 'core' / 'operating-prompt.md').as_posix()} and read "
+                                 f"{(CORE / 'CHANGELOG.md').as_posix()} for {started} -> {now} before the next "
+                                 "transition; rules may have changed",
                 remediation="continue under the new rules, or tell the user if a change affects this task")
 
 
@@ -797,7 +851,7 @@ def _own_gates_on_exit(ctx: Ctx, src: str, to_state: str, guards: list[dict], re
             seen.append(g)
             ok, why = ctx.holds(g)
             if not ok:
-                res.add("TRN-004", BLOCK, f"leaving {src}: {why} ({later} needs it; {src} owns the gate)")
+                res.add("TRN-004", BLOCK, f"leaving {src}: {why} ({later} needs it; {src} owns the gate){_producer(g)}")
 
 
 def manifest_digest(path: Path) -> str:
@@ -904,6 +958,12 @@ def transition(manifest_path: str, to_state: str) -> Result:
                     remediation=fix)
     if src == "FRESH_CONTEXT_REVIEW" and to_state == "SYSTEM_TEST_EXECUTION":
         _review_moved(doc, res)
+    if src == "DESIGN" and ctx.idx(to_state) > ctx.idx(src):               # clashes are design decisions (I63)
+        _consolidation(doc, res)
+    if src == "INPUT_VALIDATION" and ctx.idx(to_state) > ctx.idx(src):
+        _behaviour_acs(manifest_path, doc, res)
+    if to_state == "IMPLEMENTATION_REVIEW" and ctx.idx(src) < ctx.idx(to_state):
+        _consolidation_evidence(manifest_path, doc, res)
     if to_state == "COMMIT_PR":
         _required_gates(ctx, res)
         from . import freshness
@@ -918,6 +978,8 @@ def transition(manifest_path: str, to_state: str) -> Result:
         _approval_targets(doc, res)
         _http_contract(manifest_path, doc, res)
         _consolidation(doc, res)
+        _consolidation_evidence(manifest_path, doc, res)
+        _local_run(manifest_path, doc, res)
         _helm_rendered(manifest_path, doc, res)
         _practice(doc, res, manifest_path)
         _deferred_here(manifest_path, doc, res)
@@ -1271,6 +1333,40 @@ def _consolidation(doc: dict, res: Result) -> None:
                 remediation="crewline decision add --key <item> --value <what was decided>")
 
 
+def _behaviour_acs(manifest_path: str, doc: dict, res: Result) -> None:
+    """B152: REQ-007 ran only as the requirement_clarity gate, whose IMPACT_ANALYSIS guard is skipped when
+    ACCEPTANCE_REVIEW is off the path (refactor, service-consolidation), so their behaviour ACs were never required."""
+    from .systest import BEHAVIOUR_PRESERVING
+    if doc.get("task_type") not in BEHAVIOUR_PRESERVING:
+        return
+    from . import requirement_clarity
+    for f in requirement_clarity.run(manifest_path).findings:
+        if f.severity == BLOCK:
+            res.add(f.rule_id, BLOCK, f"leaving INPUT_VALIDATION: {f.message}",
+                    remediation="crewline ac add --ac AC-N --text \"WHEN ... THE SYSTEM SHALL ...\" [--api] for each "
+                                "behaviour to keep (endpoints, error bodies, auth outcomes, base tests green)")
+
+
+def _consolidation_evidence(manifest_path: str, doc: dict, res: Result) -> None:
+    """CON-002: the clash analyses ran on the merged tree, and their findings each have a decision (I63)."""
+    if doc.get("task_type") != "service-consolidation":
+        return
+    from .capabilities import consolidation_evidence
+    for problem, command in consolidation_evidence(Path(manifest_path).parent / "evidence"):
+        res.add("CON-002", BLOCK, f"service-consolidation: {problem}", remediation=command)
+
+
+def _local_run(manifest_path: str, doc: dict, res: Result) -> None:
+    """LRN-001/002: a person's local_run decision asks for a local run without the environment (I64)."""
+    from .capabilities import local_run_gaps, local_run_wanted
+    if not local_run_wanted(doc):                  # the person can reopen the decision as "not needed"
+        return
+    repos = [e.get("path") for e in (doc.get("scope") or {}).get("repositories") or []
+             if e.get("path") and Path(e["path"]).is_dir()]
+    for rule, problem, fix in local_run_gaps(Path(manifest_path).parent / "evidence", repos):
+        res.add(rule, BLOCK, f"local_run decision: {problem}", remediation=fix)
+
+
 def _helm_rendered(manifest_path: str, doc: dict, res: Result) -> None:
     from .capabilities import helm_gap
     evidence = str(Path(manifest_path).parent / "evidence")
@@ -1340,7 +1436,8 @@ def _fix_proof(manifest_path: str, doc: dict, res: Result) -> None:
 
 def _refactor_smoke(manifest_path: str, doc: dict, res: Result) -> None:
     """A refactor that waives the suite and touches security or exception handling still needs a role-negative smoke."""
-    if doc.get("task_type") != "refactor" or not _waived_suite_gates(doc):
+    from .systest import BEHAVIOUR_PRESERVING
+    if doc.get("task_type") not in BEHAVIOUR_PRESERVING or not _waived_suite_gates(doc):
         return
     touched = False
     for entry in (doc.get("scope") or {}).get("repositories") or []:

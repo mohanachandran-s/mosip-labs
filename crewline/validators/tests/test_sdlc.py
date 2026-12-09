@@ -2221,6 +2221,7 @@ def test_task_records_version_and_manifest_warns_on_drift(tmp_path, monkeypatch)
     res = manifest.check(str(path))
     drift = [f for f in res.findings if f.rule_id == "MAN-016"]
     assert drift and drift[0].severity == "WARN" and "0.0.1" in drift[0].message
+    assert "core/operating-prompt.md" in drift[0].message and "/CHANGELOG.md" in drift[0].message   # I66/I71
 
 
 def test_version_file_matches_plugin_manifest():

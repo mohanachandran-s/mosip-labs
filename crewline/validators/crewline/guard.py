@@ -20,6 +20,8 @@
   GRD-017  a command sets CREWLINE_SUBAGENT or CREWLINE_REVIEWER itself (only the hook marks a subagent's call)
   GRD-019  a task evidence record (.crewline-work/tasks/<id>/evidence/*.json) written by hand: Write/Edit, or a shell
            redirect / tee / Out-File / Set-Content from anything but crewline (records come from `crewline run`)
+  GRD-020  a task session writes into Crewline itself (Write/Edit, redirect, tee, sed -i, cp/mv); the session that
+           works in the Crewline checkout is not a task session for it
   GRD-018  a command removes the hook's mark (env -u / unset / Remove-Item env: / = $null on CREWLINE_SUBAGENT or
            CREWLINE_REVIEWER, or env -i before crewline): a subagent's call would pass as the main session's
 
@@ -412,11 +414,16 @@ _DECISION_VERBS = (
     (re.compile(r"^tracker\s+(?:link|waive)\b"), "tracker link/waive"),
     (re.compile(r"^limitation\s+add\b"), "limitation add"),
     (re.compile(r"^regression-decision\b"), "regression-decision"),
+    (re.compile(r"^decision\s+(?:add|reopen)\b"), "decision add/reopen"),
+    (re.compile(r"^ac\s+amend\b"), "ac amend"),
 )
 
 
 _ANY_VERB = re.compile(r"(?:^|[\s'\"])(decide\s[^\n;|&]*--apply\b|approval\s+add\b|tracker\s+(?:link|waive)\b"
-                       r"|limitation\s+add\b|regression-decision\b)")
+                       r"|limitation\s+add\b|regression-decision\b|decision\s+(?:add|reopen)\b|ac\s+amend\b)")
+
+
+_HELP = re.compile(r"(?:^|\s)(?:-h|--help)(?=\s|$)")
 
 
 def person_decision(command: str) -> str:
@@ -432,11 +439,15 @@ def person_decision(command: str) -> str:
     for m in PERSON_DECISION.finditer(text):
         rest = text[m.end():].split("\n", 1)[0]
         rest = re.split(r"\s(?:&&|\|\||;|\|)\s", rest, maxsplit=1)[0]
+        if _HELP.search(rest):
+            continue                      # I77: `--help` records nothing; it needs no Allow
         for rx, label in _DECISION_VERBS:
             if rx.search(rest):
                 return label
     if "crewline" in text.lower():
         m = _ANY_VERB.search(text)
+        if m and _HELP.search(re.split(r"\s(?:&&|\|\||;|\|)\s|\n", text[m.start():], maxsplit=1)[0]):
+            m = None
         if m:
             verb = m.group(1)
             for rx, label in _DECISION_VERBS:
@@ -474,6 +485,13 @@ def _check_shell(command: str, manifest_path: str | None = None) -> Result:
     if action.startswith("deny_"):
         rule, msg = DENY_RULE[action]
         res.add(rule, BLOCK, msg, evidence=command)
+        return res.finish()
+    into = _shell_writes_crewline(command) if manifest_path else ""
+    if into:
+        res.add("GRD-020", BLOCK, f"the command writes into Crewline ({into}): a task session does not change the rules "
+                "it is gated by", evidence=command,
+                remediation="a false block: the person records an attributed gate exception; the Crewline fix goes to "
+                "its own PR (core/operating-prompt.md, Crewline blockers)")
         return res.finish()
     hand = _hand_written_evidence(command)
     if hand:
@@ -625,6 +643,56 @@ def check_write(path: str, manifest_path: str | None = None, cwd: str | None = N
     return _name_task(_check_write(path, manifest_path, cwd), manifest_path)
 
 
+def crewline_roots() -> list[Path]:
+    """GRD-020: the Crewline checkout this guard runs from, and the plugin root Claude Code names."""
+    roots = [Path(__file__).resolve().parents[2]]
+    env = os.environ.get("CLAUDE_PLUGIN_ROOT")
+    if env:
+        try:
+            roots.append(Path(env).resolve())
+        except OSError:
+            pass
+    return roots
+
+
+def _in_crewline(path: str, cwd: str | None) -> bool:
+    """A write into Crewline from a task session that does not itself work in the Crewline checkout. A blocked session
+    must not change the rules that block it: a Crewline fix goes to its own PR and reaches a task through
+    `crewline version --ack` (core/operating-prompt.md, Crewline blockers)."""
+    try:
+        p = Path(path) if Path(path).is_absolute() else Path(cwd or ".") / path
+        p = p.resolve()
+        here = Path(cwd).resolve() if cwd else None
+    except OSError:
+        return False
+    for root in crewline_roots():
+        if p.is_relative_to(root) and not (here and here.is_relative_to(root)):
+            return True
+    return False
+
+
+_WRITE_INTO = r"""(?:>>?|\btee\s+(?:-a\s+)?|\bOut-File\s+(?:-FilePath\s+)?|\bSet-Content\s+(?:-Path\s+)?|\bAdd-Content\s+(?:-Path\s+)?)\s*['"]?"""
+
+
+def _shell_writes_crewline(command: str) -> str:
+    """GRD-020 for a shell call: a redirect, tee or *-Content into Crewline, or sed -i / cp / mv naming a Crewline path."""
+    text = command.replace("\\", "/")
+    for root in crewline_roots():
+        forms = {root.as_posix()}
+        r = root.as_posix()
+        if len(r) > 2 and r[1] == ":":
+            forms.add(f"/{r[0].lower()}{r[2:]}")              # Git Bash: D:/x -> /d/x
+        for form in forms:
+            esc = re.escape(form)
+            if re.search(_WRITE_INTO + esc, text, re.I):
+                return form
+            for part in re.split(r"\|\||&&|[;|\n]", text):
+                if re.search(esc, part, re.I) and (re.search(r"\bsed\b.*\s-[a-zA-Z]*i\b", part)
+                                                   or re.search(r"(^|\s)(cp|mv|Copy-Item|Move-Item)\s", part)):
+                    return form
+    return ""
+
+
 SOURCE_PATH = r"(?i)(src/|[/\\]test[/\\]|test/)"
 
 
@@ -754,6 +822,11 @@ def _check_write(path: str, manifest_path: str | None = None, cwd: str | None = 
     if _specialist_packet(path) and os.environ.get("CREWLINE_SUBAGENT") != "1":
         res.add("GRD-015", BLOCK, f"{path} is a specialist packet: the subagent submits it, the orchestrator does not write it",
                 path=path, remediation="the specialist writes the packet, then runs crewline packet submit")
+        return res.finish()
+    if manifest_path and _in_crewline(path, cwd):
+        res.add("GRD-020", BLOCK, f"{path} is Crewline itself: a task session does not change the rules it is gated by",
+                path=path, remediation="a false block: the person records `crewline approval add --exception --gate <gate>`; "
+                "the Crewline fix goes to its own PR (core/operating-prompt.md, Crewline blockers)")
         return res.finish()
     rel = _rel_repo_path(path, cwd)
     if rel == "" or _scratch(path, cwd) or _outside_repos(path, cwd):

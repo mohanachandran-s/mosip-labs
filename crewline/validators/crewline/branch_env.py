@@ -26,7 +26,8 @@ from .result import BLOCK, Result
 
 RELEASED_HOST = re.compile(r"api-internal\.released|\.released\b|released-only", re.I)
 
-NEEDS_ENV = {"feature", "bug-fix", "refactor", "dependency-upgrade", "database-migration", "test-automation"}
+NEEDS_ENV = {"feature", "bug-fix", "refactor", "dependency-upgrade", "database-migration", "test-automation",
+             "service-consolidation"}
 ALLOWED = {"branch-deployed-env", "local-stack", "post-merge-deferred", "local-test-rig"}
 TEST_RIG = re.compile(r"(^|/)(api-test|apitest-commons|ui-test|uitest[\w-]*|dsl-?test[\w-]*)/", re.I)
 FIELDS = ("approver", "reason", "scope", "timestamp")

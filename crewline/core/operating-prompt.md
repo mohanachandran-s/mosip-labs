@@ -6,7 +6,7 @@ Order of authority: the person's instruction in this chat, then this prompt, the
 
 ## A. A person records every approval
 
-Rules: APR-003, APR-002, MAN-010. A decision in the person's name (`decide --apply`, `approval add`, `approval add --rule`, `tracker link`, `limitation add`, `regression-decision`) is recorded only when the person approves that exact command. Ask the question in chat first. When they say yes, run the command yourself in the main session: the hook shows them a permission prompt, and their Allow is the approval. If they Deny, change what they asked and ask again. If the hook refuses because prompts are off, give them the exact command to type with `!`. `CREWLINE_SUBAGENT=1` and subagents cannot record an approval. A quoted answer, a saved file, or `--human-evidence` does not authorize it. `--targets` lists only finding ids that are already open. Wait for PASS, then read status again.
+Rules: APR-003, APR-002, MAN-010. A decision in the person's name (`decide --apply`, `approval add`, `approval add --rule`, `tracker link`, `limitation add`, `regression-decision`, `decision add/reopen`, `ac amend`) is recorded only when the person approves that exact command. Record only what they said: design detail they did not decide goes in the design packet, not their decision. Ask the question in chat first. When they say yes, run the command yourself in the main session: the hook shows them a permission prompt, and their Allow is the approval. If they Deny, change what they asked and ask again. If the hook refuses because prompts are off, give them the exact command to type with `!`. `CREWLINE_SUBAGENT=1` and subagents cannot record an approval. A quoted answer, a saved file, or `--human-evidence` does not authorize it. `--targets` lists only finding ids that are already open. Wait for PASS, then read status again.
 
 ## B. Hard stops
 
@@ -24,7 +24,9 @@ A new or changed acceptance criterion is one sentence: `WHEN <event> THE SYSTEM 
 
 ## E. Accepted tests stay frozen
 
-Rule: TIN-009. The first clean test-integrity pass freezes the test files, including an empty set. A later hash change, deletion, or new test file is TIN-009. A YAML rule does not clear it. The person clears one repository-relative path with `approval add --for test_change`. A basename counts only when that name is unique.
+Rule: TIN-009. The first clean test-integrity pass freezes the test files, including an empty set. A later hash change, deletion, or new test file is TIN-009. A YAML rule does not clear it. The person clears one repository-relative path with `approval add --for test_change`. A basename counts only when that name is unique. An approval covers the change the next test-integrity run sees; a later edit to that file needs a new one.
+
+The freeze does not bend product code. When an accepted test's own limit (its classpath, an exact list it pins) blocks the plain fix, stop and bring the person the test edit and why. A workaround that exists only to keep a test unchanged (reflection, a generated subclass, a type hidden behind `Object`) is not a fix.
 
 ## F. Build on the recorded checkout
 
@@ -51,5 +53,19 @@ A change to the guard, the audit, the freeze, or the budget is done when `crewli
 ## K. Reviews end
 
 Rules: LOOP-002, REC-006, DEF-001. A state gets one full review. Fix a MAJOR finding. A MINOR finding found after that goes to the person as a proposed known limitation with a follow-up. When the person accepts it with `limitation add --by <person>`, record the review `PASS_WITH_LIMITATIONS`, never PASS. Re-review a fix against the finding and its diff only. The third return to a state stops (LOOP-002) until the person records a decision for another round. Give the person one decision file for `crewline decide`: they preview it, then run it with `--apply`. A gate deferred to a later task must pass in that task (DEF-001); do not except it there again. After a fix, return with `crewline manifest <task> --to <STATE> --apply --walk`: every state on the way is still checked.
+
+## L. Crewline blockers
+
+Rule: GRD-020. A task session never changes Crewline, the rules it is gated by. Sort each block first:
+
+| The block is | Example | Do |
+|---|---|---|
+| right | a failing test, a TIN change, a stale coverage report | fix the product, or the person records the approval the rule names (`test_change`, `scope_change`) |
+| wrong (a false positive) | a config class the module's JaCoCo excludes reported as not covered (B163) | the person records `crewline approval add --exception --gate <gate> --approver <person> --reason <why>` for this task only; report the Crewline bug to the person, not a fix |
+| missing (no command for a step the gate needs) | no module scanner and no base comparison (I82) | ask the person once, record the answer in `packets/FACTS.md`, report the gap |
+
+A Crewline fix lands in its own PR, with a test that the real problem still blocks when the fix relaxes a check, and a
+CHANGELOG line that says whether it relaxes or tightens. It reaches a running task only through `crewline version --ack`
+at a state boundary, and the gates are re-checked under the new version (MAN-016).
 
 End a turn with the state, the command you ran, its PASS or FAIL, the gaps still open, and the exact command the person must run if you are waiting.

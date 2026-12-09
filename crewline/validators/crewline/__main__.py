@@ -71,6 +71,14 @@ from .apitestrig import Module, load_profile
 from .result import BLOCK, EXIT, Result
 
 
+def _analysis_out(res: Result, out: str | None) -> Result:
+    """config-merge / beans / mocks --out: keep the result as task evidence (CON-002)."""
+    if out:
+        Path(out).parent.mkdir(parents=True, exist_ok=True)
+        Path(out).write_text(res.to_json(), encoding="utf-8")
+    return res
+
+
 def module_profile(module_root: str, profile: str | None) -> str:
     """The module's own profile unless one is given: <repo top>/.crewline/qa/profile.yaml."""
     if profile:
@@ -223,18 +231,25 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--old", dest="old_config", action="append", required=True)
     p.add_argument("--merged", required=True)
     p.add_argument("--decision", dest="merge_decision", action="append", default=[])
+    p.add_argument("--out", dest="analysis_out", help="also write the result JSON here (evidence/config-merge.json, CON-002)")
     p = sub.add_parser("beans", help="compare which bean each injection point resolves to")
     p.add_argument("--old", dest="old_tree", required=True)
     p.add_argument("--merged", dest="merged_tree", required=True)
+    p.add_argument("--out", dest="analysis_out", help="also write the result JSON here (evidence/beans.json, CON-002)")
     p = sub.add_parser("mocks", help="Keycloak mock checklist and a source citation on each mapping")
     p.add_argument("--repo", required=True)
+    p.add_argument("--out", dest="analysis_out", help="also write the result JSON here (evidence/mocks.json)")
     p = sub.add_parser("split", help="flag a request that mixes task types")
     p.add_argument("--text", dest="split_text")
     p.add_argument("--file", dest="split_file")
-    p = sub.add_parser("deps", help="deps source: copy a resolved sources jar out of the local Maven repo")
-    p.add_argument("action", choices=["source"])
-    p.add_argument("gav")
-    p.add_argument("--out", required=True)
+    p = sub.add_parser("deps", help="deps source: copy a sources jar out of ~/.m2; deps compare: new HIGH/CRITICAL "
+                                     "findings in a branch scanner report against the base report")
+    p.add_argument("action", choices=["source", "compare"])
+    p.add_argument("gav", nargs="?")
+    p.add_argument("--out")
+    p.add_argument("--base", dest="deps_base", help="compare: base scanner JSON (Trivy, OWASP dependency-check, osv-scanner)")
+    p.add_argument("--branch", dest="deps_branch", help="compare: branch scanner JSON from the same scanner")
+    p.add_argument("--severity", dest="deps_severity", default="HIGH,CRITICAL")
     p = sub.add_parser("local-dev", help="scaffold local-dev-setup so the module suite can run locally")
     p.add_argument("--dest", required=True)
     p = sub.add_parser("practice", help="generic checks: smoke tags, URL paths, auth status, packaged secrets, actuator exposure")
@@ -264,8 +279,20 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--fail-on", dest="fail_on", metavar="REGEX",
                    help="stop as soon as the log matches, e.g. 'HTTP 401|NotAuthorizedException' for a TestRig login")
     p.add_argument("--role", choices=["baseline", "candidate"], help="baseline: a non-zero exit is INFO, and gates ignore the record")
-    p.add_argument("--kind", choices=["build", "unit", "component", "system", "regression"],
+    p.add_argument("--kind", choices=["build", "unit", "component", "system", "regression", "local-run"],
                    help="which gate this record satisfies when the file name does not say so")
+    p = sub.add_parser("observe", help="watcher session: digest a work session's transcript since the last mark, "
+                                        "wait for it to go quiet, or print the command that opens the watcher")
+    p.add_argument("obs_session", help="session id, or the transcript .jsonl")
+    p.add_argument("--since", dest="obs_since", type=int, help="start at this transcript line (default: the mark)")
+    p.add_argument("--no-mark", dest="obs_no_mark", action="store_true", help="do not move the mark")
+    p.add_argument("--state", dest="obs_state", help="mark file (default ~/.crewline/observe/<session>.json)")
+    p.add_argument("--width", dest="obs_width", type=int, default=1500)
+    p.add_argument("--wait", dest="obs_wait", action="store_true", help="block until new turns have gone quiet")
+    p.add_argument("--follow", dest="obs_follow", action="store_true", help="print a line at each quiet spell")
+    p.add_argument("--quiet", dest="obs_quiet", type=float, default=90, help="seconds without a new turn")
+    p.add_argument("--poll", dest="obs_poll", type=float, default=15)
+    p.add_argument("--start", dest="obs_start", action="store_true", help="print the command that opens the watcher")
     p = sub.add_parser("service", help="start a background service and wait for its ready URL; health; stop; list")
     p.add_argument("svc_action", choices=["start", "health", "stop", "list"])
     p.add_argument("--name", dest="svc_name"); p.add_argument("--cwd", dest="svc_cwd")
@@ -327,7 +354,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-ticket", dest="no_ticket", help="for new: reason there is no ticket")
     p.add_argument("--inherit", dest="inherit_from", help="for new: copy the base-branch and worktree approvals from this task id (nothing else)")
     p = sub.add_parser("status", help="state, repair attempts left, legal moves, open approvals")
-    p.add_argument("task_id", nargs="?", help="default: the active task")
+    p.add_argument("status_task", nargs="?", help="task id or manifest path; default: the active task")
+    task_arg(p)                           # B161: `status --id X` / `--manifest m` work like every other task command
     p = sub.add_parser("review", help="review record: write a review result without hand-editing the manifest")
     p.add_argument("action", choices=["record"]); task_arg(p)
     p.add_argument("--review", required=True,
@@ -355,7 +383,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("action", choices=["add", "remove", "request", "list", "session"]); task_arg(p)
     p.add_argument("--for", dest="for_action", help="the action approved, e.g. commit_pr")
     p.add_argument("--rule", help="rule id to record in approvals.yaml, e.g. TIN-005")
-    p.add_argument("--target", help="path or evidence the rule applies to")
+    p.add_argument("--target", help="path or evidence the rule applies to; with --for test_change, the test file "
+                                    "(several comma-separated: one record each, one command)")
     p.add_argument("--ac", help="with --rule: the acceptance criterion the decision belongs to (e.g. AC-3)")
     p.add_argument("--file", dest="approvals_file", help="approvals.yaml to update (default: <task>/approvals.yaml)")
     p.add_argument("--approver"); p.add_argument("--reason"); p.add_argument("--scope", default="")
@@ -375,8 +404,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--scope", default="this task"); p.add_argument("--subtasks", action="store_true")
     p.add_argument("--key"); p.add_argument("--url")
     p.add_argument("--title", help="for link: the ticket's title")
-    p = sub.add_parser("ac", help="ac add or import: record acceptance criteria")
-    p.add_argument("action", choices=["add", "import"]); task_arg(p)
+    p.add_argument("--system", dest="tracker_system", choices=["github", "jira"],
+                   help="for link: the tracker; derived from --url (github.com/.../issues/N, .../browse/KEY-1) when left out")
+    p = sub.add_parser("ac", help="ac add, import or amend: record acceptance criteria (amend: the person restates one)")
+    p.add_argument("action", choices=["add", "import", "amend"]); task_arg(p)
+    p.add_argument("--by", dest="ac_by", help="amend: the person who changed the criterion")
+    p.add_argument("--reason", dest="ac_reason", help="amend: why it changed")
     p.add_argument("--ac", dest="ac_id", help="criterion id, e.g. AC-1"); p.add_argument("--text", dest="ac_text")
     p.add_argument("--file", dest="ac_file", help="for import: a packet with AC-N: text lines")
     p.add_argument("--api", action="store_true"); p.add_argument("--nfr", action="store_true")
@@ -603,13 +636,13 @@ def main(argv: list[str] | None = None) -> int:
             res = compatibility(a.repo, a.ref, a.out, a.retired)
         elif a.cmd == "config-merge":
             from .capabilities import config_merge
-            res = config_merge(a.old_config, a.merged, a.merge_decision)
+            res = _analysis_out(config_merge(a.old_config, a.merged, a.merge_decision), a.analysis_out)
         elif a.cmd == "beans":
             from .capabilities import beans
-            res = beans(a.old_tree, a.merged_tree)
+            res = _analysis_out(beans(a.old_tree, a.merged_tree), a.analysis_out)
         elif a.cmd == "mocks":
             from .capabilities import mocks
-            res = mocks(a.repo)
+            res = _analysis_out(mocks(a.repo), a.analysis_out)
         elif a.cmd == "split":
             from .capabilities import split_lint
             text = a.split_text or ""
@@ -617,8 +650,15 @@ def main(argv: list[str] | None = None) -> int:
                 text = Path(a.split_file).read_text(encoding="utf-8")
             res = split_lint(text)
         elif a.cmd == "deps":
-            from .capabilities import deps_source
-            res = deps_source(a.gav, a.out)
+            from .capabilities import deps_compare, deps_source
+            if a.action == "compare":
+                if not (a.deps_base and a.deps_branch):
+                    ap.error("deps compare needs --base and --branch")
+                res = deps_compare(a.deps_base, a.deps_branch, a.deps_severity)
+            else:
+                if not (a.gav and a.out):
+                    ap.error("deps source needs <group:artifact:version> and --out")
+                res = deps_source(a.gav, a.out)
         elif a.cmd == "local-dev":
             from .capabilities import scaffold
             res = scaffold(a.dest)
@@ -643,6 +683,9 @@ def main(argv: list[str] | None = None) -> int:
         elif a.cmd == "run":
             res = evidence.capture(a.repo, a.out, command, a.report, a.cwd, a.env, a.timeout, a.fail_on,
                                    a.stall, a.role, a.kind, caller=os.getcwd())
+        elif a.cmd == "observe":
+            from .observe import main_observe
+            return main_observe(a)
         elif a.cmd == "service":
             from . import service
             if a.svc_action == "list":
@@ -717,9 +760,14 @@ def main(argv: list[str] | None = None) -> int:
                        "fresh-review", "as-built",
                        "results", "impl", "triage", "input-readiness", "quality-gate", "paths", "batch", "test-plan"):
             from . import records
+            if a.cmd == "status" and getattr(a, "status_task", None):
+                if Path(a.status_task).is_file():
+                    a.manifest = a.manifest or a.status_task
+                else:
+                    a.task_id = a.task_id or a.status_task
             path = _task_manifest(getattr(a, "manifest", None), a.task_id)
             closed = False
-            if not path and a.cmd == "status":
+            if not path and a.cmd == "status" and not a.task_id:
                 path, closed = _latest_manifest(), True
             if not path:
                 if a.task_id:
@@ -733,13 +781,15 @@ def main(argv: list[str] | None = None) -> int:
                 from . import decide
                 res = decide.run(path, a.decision_file, a.decide_apply)
             elif a.cmd == "tracker" and a.action == "link":
-                res = records.tracker_link(path, a.key or "", a.url or "", a.approver or "", a.title)
+                res = records.tracker_link(path, a.key or "", a.url or "", a.approver or "", a.title, a.tracker_system)
             elif a.cmd == "tracker" and a.action == "preview":
                 res = records.tracker_preview(path)
             elif a.cmd == "tracker":
                 res = records.tracker_waive(path, a.approver or "", a.reason or "", a.scope, a.subtasks)
             elif a.cmd == "ac" and a.action == "import":
                 res = records.ac_import(path, a.ac_file or "")
+            elif a.cmd == "ac" and a.action == "amend":
+                res = records.ac_amend(path, a.ac_id or "", a.ac_text or "", a.ac_by or "", a.ac_reason or "")
             elif a.cmd == "ac":
                 res = records.ac_add(path, a.ac_id or "", a.ac_text or "", a.api, a.nfr)
             elif a.cmd == "results":
@@ -811,9 +861,22 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     targets = [t for t in (a.targets or "").split(",") if t]
                     gates = [g for g in (a.gates or "").split(",") if g]
-                    res = records.approval_add(path, a.for_action or "", a.approver, a.reason, a.scope, a.gate, a.exception,
-                                               a.follow_up, a.no_follow_up, a.human_evidence, targets, gates, a.expires,
-                                               a.for_later, budget_limit=a.budget_limit)
+                    # B165: --target names the object as --scope does (TIN-009's remediation says --target)
+                    scopes = [a.scope or a.target or ""]
+                    if a.for_action == "test_change" and "," in scopes[0]:
+                        # I91: a batch's test files in one command (one Allow prompt), one record per file
+                        scopes = [s.strip() for s in scopes[0].split(",") if s.strip()] or [""]
+                    results = [records.approval_add(path, a.for_action or "", a.approver, a.reason, scope,
+                                                    a.gate, a.exception,
+                                                    a.follow_up, a.no_follow_up, a.human_evidence, targets, gates,
+                                                    a.expires, a.for_later, budget_limit=a.budget_limit)
+                               for scope in scopes]
+                    res = results[0]
+                    for more in results[1:]:
+                        res.findings.extend(more.findings)
+                    if len(results) > 1:
+                        res.summary = ""
+                        res.finish()
             else:
                 res = records.limitation_add(path, a.lim, a.text, a.ref, a.follow_up, a.no_follow_up, a.lim_by)
         elif a.cmd == "ci-coverage":

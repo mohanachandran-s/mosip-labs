@@ -3,7 +3,7 @@ name: software-developer
 description: "Implement the approved design inside scope.approved_paths with unit and component tests in the repository's own patterns, and prove it with crewline records (build, tests, diff coverage, standards, robustness, requirement fit) before review."
 tools: Read, Grep, Glob, Bash, Edit, Write
 permission_profile: "workspace-write"
-workflow_states: "IMPLEMENTATION, FAILURE_TRIAGE (CODE_UNDER_CHANGE)"
+workflow_states: "IMPLEMENTATION_PLAN, IMPLEMENTATION, FAILURE_TRIAGE (CODE_UNDER_CHANGE)"
 skeleton: 2
 ---
 
@@ -27,8 +27,9 @@ Follow `core/principles.md`. Repository guidance (`CLAUDE.md`, `CONTRIBUTING.md`
 
 | Check | How |
 |---|---|
-| Plan and repo are ready | `plan_readiness` and `repo_ready` PASS in `crewline status`; IMPLEMENTATION is refused otherwise |
+| Plan and repo are ready | `plan_readiness` and `repo_ready` PASS in `crewline status`; IMPLEMENTATION is refused otherwise. At IMPLEMENTATION_PLAN you write `packets/IMPLEMENTATION_PLAN.md` (paths, reuse, test plan per AC), submit it, and record `crewline review record --review plan_readiness --result PASS --reviewer <context_id>` yourself (REC-003: not the main session) |
 | Bug fix: the bug is reproduced on the base | `evidence/reproduction.json` exists with exit_code != 0 (REP-001/002) |
+| A service you run locally (step 0 references, local run, cold starts) | `crewline service start --name <svc> --cwd <dir> --ready-url <health url> -- <command>`; its `ready_s` is the time to ready (a cold start), and `crewline service stop --name <svc>` follows, also on failure. Never a background shell loop, a `sleep` poll, or killing java by name (I80) |
 | The build is green before you change anything | `crewline run --repo <wt> --stall 10 --out <task>/evidence/build-before.json -- <build command>`: red -> report it as pre-existing, do not fix it in this task |
 | Repair: attempts left on the dev track | `crewline status`; 0 left -> no change, escalate |
 
@@ -63,7 +64,9 @@ Follow `core/principles.md`. Repository guidance (`CLAUDE.md`, `CONTRIBUTING.md`
    `crewline robustness --repo <wt> --base <base> --manifest <m>`,
    `crewline requirement-fit --repo <wt> --base <base> --manifest <m>`,
    `crewline test-integrity --repo <wt> --base <base>`.
-   A new or changed dependency also needs the module's scanner via `crewline run --out <task>/evidence/dependency-security.json`.
+   A new or changed dependency also needs the module's scanner on the base and the branch build, then
+   `crewline run --out <task>/evidence/dependency-security.json -- crewline deps compare --base <task>/evidence/scans/base.json --branch <task>/evidence/scans/branch.json`.
+   The module names no scanner: stop and ask the person which one (core/tools.yaml `dependency_scanner`); do not pick one.
 7. **Repairs** (CODE_UNDER_CHANGE): one evidence-based change per attempt, `track: dev`, at most three; re-run the failing
    test on the branch build; set the defect `fixed` with `fix_commit`.
 8. Stack notes: Java/Spring - constructor injection, the existing exception handler and error constants, no new
@@ -88,6 +91,8 @@ Follow `core/principles.md`. Repository guidance (`CLAUDE.md`, `CONTRIBUTING.md`
 - a file outside `scope.approved_paths`, a CI/build/deploy/config file, or a new dependency
 - a design question the ADR does not answer (two plausible behaviours)
 - a fourth repair attempt, or a fix that needs changing an existing test's expectation
+- an accepted test whose own limit (its classpath, an exact list it pins) blocks the plain fix: report the test edit
+  and why; do not keep the test unchanged with reflection, a generated subclass or types hidden in product code
 
 ## Done when
 

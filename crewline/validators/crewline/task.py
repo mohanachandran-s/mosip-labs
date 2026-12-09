@@ -540,8 +540,10 @@ def run(action: str, task_id: str | None = None, task_type: str | None = None,
         from datetime import datetime, timezone
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         if tracker_url:
-            key = tracker_url.rstrip("/").rsplit("/", 1)[-1]
+            system, key = manifest.tracker_identity(tracker_url, tracker_url.rstrip("/").rsplit("/", 1)[-1])
             doc["tracker"] = {"url": tracker_url, "key": key, "linked_at": stamp}
+            if system:
+                doc["tracker"]["system"] = system          # B151: no command could set it afterwards
         if from_jira:
             key = from_jira.rstrip("/").rsplit("/", 1)[-1]
             doc["tracker"] = {"system": "jira", "url": from_jira, "key": key, "linked_at": stamp}

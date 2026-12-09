@@ -21,7 +21,10 @@ import yaml
 from . import workspace
 from .gitio import head, worktree_digest
 
-CODE_TYPES = {"feature", "bug-fix", "refactor", "dependency-upgrade", "database-migration", "test-automation"}
+CODE_TYPES = {"feature", "bug-fix", "refactor", "dependency-upgrade", "database-migration", "test-automation",
+              "service-consolidation"}
+# Types that must keep the observable behaviour: strict test integrity, baseline unit run, behaviour ACs (B149).
+BEHAVIOUR_PRESERVING = frozenset({"refactor", "service-consolidation"})
 RUN_FIELDS = ("command", "cwd", "exit_code", "started_at", "commit", "worktree_digest", "log")
 
 

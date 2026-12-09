@@ -209,8 +209,10 @@ def _check_packets(manifest_path: str, budget: dict, res: Result) -> None:
             continue
         rel = f.relative_to(root).as_posix()
         if len(text) > cap:
-            res.add("USE-007", BLOCK, f"packet {rel} is {len(text)} chars (max {cap}): send ACs + FAIL findings, not the repo",
-                    path=rel)
+            # I90: FACTS.md is the running fact sheet every brief reads, not a packet built from the repo
+            fix = ("condense it: keep the file:line facts the remaining batches need, drop facts of finished batches "
+                   "(decisions stay in the manifest)") if f.name == "FACTS.md" else "send ACs + FAIL findings, not the repo"
+            res.add("USE-007", BLOCK, f"packet {rel} is {len(text)} chars (max {cap}): {fix}", path=rel)
         if DUMP_RX.search(text) or (len(text) > 8000 and "principles.md" in text):
             res.add("USE-008", BLOCK, f"packet {rel} looks like a core/report dump, not a specialist packet", path=rel)
 
@@ -235,13 +237,41 @@ def _add(b: dict, c: dict, weight: float = 0.1, metric: str = "total", waiting: 
 FINISHED_GAP_S = 30 * 60   # a subagent silent this long while the session went on has handed back
 
 
-def _finished(src: str, last_at: dict[str, float], last_session: dict[str, str]) -> bool:
-    """A subagent is finished when it ran in an earlier session, or the session went on for FINISHED_GAP_S without it.
+HANDBACK = re.compile(r'(?:<task-id>([0-9a-f]{8,})</task-id>(?:(?!<task-id>).)*?<status>(?:completed|failed|killed|stopped)'
+                      r'</status>|agent-message from=\\?"([0-9a-f]{8,})\\?">\s*(?:\\n)?\[Subagent hand-back\])', re.S)
+
+
+def handed_back(transcripts: list[str]) -> dict[str, float]:
+    """agent-<id> -> when the main session last got its hand-back or a completed/failed/stopped task notice (B153)."""
+    out: dict[str, float] = {}
+    for t in transcripts:
+        try:
+            fh = Path(t).open(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        with fh:
+            for line in fh:
+                if "<task-id>" not in line and "Subagent hand-back" not in line:
+                    continue
+                at = re.search(r'"timestamp":"([^"]+)"', line)
+                for m in HANDBACK.finditer(line):
+                    key = "agent-" + (m.group(1) or m.group(2))
+                    when = _ts(at.group(1)) if at else 0.0
+                    out[key] = max(out.get(key, 0.0), when)
+    return out
+
+
+def _finished(src: str, last_at: dict[str, float], last_session: dict[str, str],
+              back: dict[str, float] | None = None) -> bool:
+    """A subagent is finished when it handed back and made no call since, ran in an earlier session, or the session
+    went on for FINISHED_GAP_S without it.
 
     Its overrun is then history: no fresh subagent can undo spend that was already made (USE-011 WARN, not BLOCK).
     """
     if src == "main" or src not in last_at:
         return False
+    if back and src in back and last_at[src] <= back[src] + 1:      # resumed by SendMessage: calls come after it
+        return True
     latest = max(last_at.values())
     main_session = last_session.get("main", "")
     if main_session and last_session.get(src) and last_session[src] != main_session:
@@ -275,6 +305,7 @@ def report(manifest_path: str, transcripts: list[str], out: str | None = None) -
     overall, by_stage, by_step, by_agent, peak, session_peak = _bucket(), {}, {}, {}, {}, {}
     last_at: dict[str, float] = {}
     last_session: dict[str, str] = {}
+    last_ctx: dict[str, int] = {}
     seen_models: set[str] = set()
     for c in calls(transcripts):
         if not start <= c["at"] <= end:
@@ -292,11 +323,15 @@ def report(manifest_path: str, transcripts: list[str], out: str | None = None) -
         peak[c["source"]] = max(peak.get(c["source"], 0), ctx)
         session_key = (c["source"], c.get("session") or "")
         session_peak[session_key] = max(session_peak.get(session_key, 0), ctx)
-        last_at[c["source"]] = c["at"]
+        if c["at"] >= last_at.get(c["source"], float("-inf")):
+            last_ctx[c["source"]] = ctx
+        last_at[c["source"]] = max(c["at"], last_at.get(c["source"], c["at"]))
         last_session[c["source"]] = c.get("session") or ""
+    back = handed_back(transcripts)
     for src, b in by_agent.items():
         b["peak_context"] = peak.get(src, 0)
-        b["finished"] = _finished(src, last_at, last_session)
+        b["last_context"] = last_ctx.get(src, 0)
+        b["finished"] = _finished(src, last_at, last_session, back)
     if not overall["calls"]:
         if transcripts:
             res.add("USE-001", BLOCK, f"{len(transcripts)} transcript(s) but no model call inside the task window "
@@ -324,6 +359,9 @@ def report(manifest_path: str, transcripts: list[str], out: str | None = None) -
             for sid, reached in peaks:
                 fix = ("/compact or resume in a new session (crewline task resume)" if src == "main"
                        else "smaller batch; start a fresh subagent with a packet instead of SendMessage")
+                if src == "main" and b["last_context"] <= budget["context_warn"]:
+                    # B160: after /compact the peak is history; asking again for /compact sent the person in a loop
+                    fix = f"now {b['last_context']:,} after a compact; no action"
                 which = f"main session {sid}" if src == "main" else src
                 res.add("USE-012", WARN, f"{which}: context reached {reached:,} "
                         f"(context_warn {budget['context_warn']:,}); every call re-reads it: {fix}")
@@ -688,11 +726,12 @@ def compact_hint(manifest_path: str) -> str:
         return ""
     budget = data.get("budget") or {}
     cap = int(budget.get("context_warn") or 0)
-    peak = 0
-    for row in (data.get("by_agent") or {}).values():
-        peak = max(peak, int(row.get("peak_context") or 0))
+    # B154: only the main session compacts; a subagent's peak is USE-012 (start a fresh one), not a reason to /compact
+    main = (data.get("by_agent") or {}).get("main") or {}
+    # B160: the context now, not the peak before the last /compact (older reports have no last_context)
+    peak = int(main.get("last_context") if main.get("last_context") is not None else main.get("peak_context") or 0)
     if cap and peak > cap:
-        return f"USE-013 compact now: peak context {peak:,} exceeds context_warn {cap:,}"
+        return f"USE-013 compact now: main session context {peak:,} exceeds context_warn {cap:,}"
     return ""
 
 

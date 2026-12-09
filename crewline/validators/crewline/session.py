@@ -64,8 +64,10 @@ def task_brief(manifest_path: Path) -> str:
     state = doc.get("current_state") or "?"
     pending = [g.get("gate") for g in doc.get("gates") or []
                if g.get("status") not in ("PASS", "NOT_APPLICABLE", "WAIVED")]
-    marks = [m for m in doc.get("usage_marks") or [] if str(m.get("label") or "").startswith("wait:")]
-    last = marks[-1]["label"] if marks else ""
+    marks = doc.get("usage_marks") or []
+    last = str(marks[-1].get("label") or "") if marks and isinstance(marks[-1], dict) else ""
+    if not last.startswith("wait:"):
+        last = ""                         # I75: an old wait mark, closed by a later step, is not why the task waits
     from . import models
     bits = [f"State {state}.", f"Model tier {models.for_state(state, doc.get('risk_tier') or '')}."]
     bits.append("Gates not passing: " + (", ".join(pending[:8]) if pending else "none") + ".")

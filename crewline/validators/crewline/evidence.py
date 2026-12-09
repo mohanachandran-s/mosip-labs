@@ -33,6 +33,8 @@ needs no guess of the total run time. The record says `stopped` and why.
   EVD-020  pre-flight: a system run that the system_tests gate would refuse       BLOCK (before the stack starts)
   EVD-021  a test run that ignores test failures or skips tests                   WARN when recorded, BLOCK in the
            unit_tests / component_tests gate (B112)
+  EVD-022  a unit run that exits 0 with no tests in its log or reports (B159)           BLOCK
+  EVD-023  the unit_tests record ran fewer tests than baseline-unit.json (B168)          BLOCK in the gate
 Inert files: `*.md`, `*.adoc`, `docs/**`, LICENSE, NOTICE, `.crewline-work/**`, plus `evidence.inert` in module.yaml. A record
 made before 0.12.0 has no `dirty_paths`, so for it any change is stale, as before.
 """
@@ -186,11 +188,38 @@ def _fail_on_hit(pattern: re.Pattern[str], text: str) -> str:
 class _Tree:
     """B129: every process the run starts, so a stop takes all of them. On Windows a Job Object (Git Bash children lose
     their Windows parent link, so `taskkill /T` missed `bash -> run-local.sh -> docker compose` and the orphaned
-    `docker compose down` blocked the next run); elsewhere a process group. The job is not kill-on-close: a stack the
-    command starts on purpose (run-local.sh start) outlives a normal exit."""
+    `docker compose down` blocked the next run); elsewhere a process group. I83: the job is kill-on-close while the
+    command runs, so when crewline itself is killed (Claude Code reaping a background shell on low memory) Windows
+    takes mvn and its surefire fork with it. close() clears the flag first: a stack the command starts on purpose
+    (run-local.sh start) still outlives a normal exit."""
+
+    KILL_ON_CLOSE = 0x2000                                  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
 
     def __init__(self) -> None:
         self.job = None
+
+    @staticmethod
+    def _limits(job, flags: int) -> bool:
+        import ctypes
+        from ctypes import wintypes
+
+        class Basic(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class Extended(ctypes.Structure):
+            _fields_ = [("BasicLimitInformation", Basic), ("IoInfo", ctypes.c_uint64 * 6),
+                        ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                        ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        info = Extended()
+        info.BasicLimitInformation.LimitFlags = flags
+        k32 = ctypes.windll.kernel32
+        k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        return bool(k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)))  # 9: extended
 
     def popen_kwargs(self) -> dict:
         if os.name == "nt":
@@ -207,6 +236,7 @@ class _Tree:
             job = k32.CreateJobObjectW(None, None)
             if job and k32.AssignProcessToJobObject(job, handle):
                 self.job = job
+                self._limits(job, self.KILL_ON_CLOSE)
         finally:
             nt.NtResumeProcess(handle)                       # always resume, in a job or not
 
@@ -224,6 +254,7 @@ class _Tree:
     def close(self) -> None:
         if self.job is not None:
             import ctypes
+            self._limits(self.job, 0)                        # a normal exit: what the command left running stays
             ctypes.windll.kernel32.CloseHandle(self.job)
             self.job = None
 
@@ -235,13 +266,14 @@ def _watch(argv: list[str], cwd: str, env: dict, log: Path, timeout_min: float |
     pattern = re.compile(fail_on) if fail_on else None
     deadline = time.monotonic() + timeout_min * 60 if timeout_min else None
     with log.open("w", encoding="utf-8", errors="replace") as fh:
-        if not pattern and not deadline and not stall_min:
-            proc = subprocess.Popen(argv, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT, shell=False, env=env)
-            return proc.wait(), ""
         tree = _Tree()
         proc = subprocess.Popen(argv, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT, shell=False, env=env,
                                 **tree.popen_kwargs())
         tree.adopt(proc)
+        if not pattern and not deadline and not stall_min:
+            code = proc.wait()
+            tree.close()
+            return code, ""
         pos, why = 0, ""
         size, grew = -1, time.monotonic()
         while proc.poll() is None:
@@ -651,6 +683,21 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
         if not ran:
             res.add("EVD-012", BLOCK, "system-test record has no parsed report or 0 executed cases",
                     remediation="keep the TestNG or Surefire report; a runner that exits 0 with no cases is not a pass")
+    elif kind == "unit" and rec["exit_code"] == 0 and not stopped:
+        # B159: `cmd /c "..."` under Git Bash became `cmd C:/` and exited 0 in 1s with no Maven run; the record
+        # looked like a passing baseline. A unit run that exits 0 must show the tests it ran.
+        kept_dir = outp.resolve().parent / "reports" / outp.stem
+        counts = case_counts(log, str(kept_dir) if kept_dir.is_dir() else None)
+        if counts:
+            rec["cases"] = counts
+            outp.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
+            res.add("EVD-017", INFO, "cases: " + ", ".join(f"{k}={v}" for k, v in counts.items()))
+        if not counts.get("total"):
+            rec["cases"] = {"total": 0}
+            outp.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
+            res.add("EVD-022", BLOCK, f"unit run exited 0 in {rec['duration_s']}s but its log shows no tests run",
+                    remediation="the command did not reach the tests (check the shell: under Git Bash write `cmd //c`, "
+                                "or call `mvn.cmd` directly); a run with 0 tests is not a unit result")
     return res.finish()
 
 
@@ -696,14 +743,29 @@ def case_counts(log: Path, report: str | None) -> dict[str, int]:
     if lines:
         t, p, f, s = (int(x) for x in lines[-1])
         return {"total": t, "passed": p, "failed": f, "skipped": s}
+    # B168: Maven's own module summaries before the kept XML, which can miss a module (PMS-INTO-ADMIN full run:
+    # reports 2993, log 3437)
+    plain = ANSI.sub("", log_text)
+    modules = MAVEN_SUMMARY.findall(plain)
     junit = [m.group(0) for text in texts for m in re.finditer(r"<testsuite\b[^>]*>", text)]
-    if junit:
+    if junit and not modules:
         total = sum(_attr(t, "tests") or 0 for t in junit)
         failed = sum((_attr(t, "failures") or 0) + (_attr(t, "errors") or 0) for t in junit)
         skipped = sum(_attr(t, "skipped") or 0 for t in junit)
         return {"total": total, "passed": max(total - failed - skipped, 0), "failed": failed, "skipped": skipped}
+    # B168: a multi-module Maven build prints one summary per module ("Tests run: N, Failures: F, Errors: E,
+    # Skipped: S" with no "Time elapsed"); the largest single line was one module (admin 2202 of a ~3300 baseline).
+    if modules:
+        total, fail, err, skipped = (sum(int(m[i]) for m in modules) for i in range(4))
+        return {"total": total, "passed": max(total - fail - err - skipped, 0), "failed": fail + err, "skipped": skipped,
+                "modules": len(modules)}
     found = [int(n) for n in re.findall(r"Tests run:\s*(\d+)", log_text + "\n".join(texts))]
     return {"total": max(found)} if found else {}
+
+
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+MAVEN_SUMMARY = re.compile(r"^\[(?:INFO|ERROR|WARNING)\]\s+Tests run:\s*(\d+),\s*Failures:\s*(\d+),\s*Errors:\s*(\d+),"
+                           r"\s*Skipped:\s*(\d+)\s*$", re.M)
 
 
 def _executed_cases(log: Path, report: str | None) -> int | None:

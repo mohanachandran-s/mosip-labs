@@ -60,11 +60,13 @@ capabilities:
       - 'Run `helm version`. Cluster access (kubeconfig) for the NON-production environment is given by your platform team; never production.'
 
   dependency_scanner:
-    needed_for: [dependency-upgrade, feature (when dependencies change)]
+    needed_for: [dependency-upgrade, service-consolidation, feature (when dependencies change)]
     check: {adapter: "the repository CI runs CodeQL / dependency review, or a local scanner the module records in .crewline/development"}
     enable:
       - 'Preferred: rely on the CI security checks on the PR and read their results with `gh pr checks`.'
       - 'Local: run the scanner the module documents (e.g. `mvn -B org.owasp:dependency-check-maven:check` once online).'
+      - 'None named: ask the person once which scanner to use (a Trivy image already pulled works: `docker run --rm -v <dir>:/s aquasec/trivy fs --format json --output /s/<out>.json /s/<jar or dir>`), then record the command in the task `packets/FACTS.md`. Keeping it in `.crewline/development/local-context.md` for later tasks is a module change: a `scope_change` approval in this task (GRD-004 blocks it otherwise), or the module onboarding PR.'
+      - 'New findings only: scan the base build and the branch build with the same scanner and JSON output, then `crewline run --out <task>/evidence/dependency-security.json -- crewline deps compare --base <task>/evidence/scans/base.json --branch <task>/evidence/scans/branch.json` (DEP-011 on a HIGH/CRITICAL finding the base does not have).'
 
   disposable_db:
     needed_for: [database-migration staged validation]

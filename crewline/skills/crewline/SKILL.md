@@ -7,7 +7,7 @@ description: "Use for MOSIP engineering work across the SDLC: features, bug fixe
 
 Core: `${CLAUDE_PLUGIN_ROOT}` (the installed plugin). This file is a thin adapter. The workflow, templates, gates, permissions and agent contracts live in the core.
 
-**Operating prompt:** follow `${CLAUDE_PLUGIN_ROOT}/core/operating-prompt.md` before this skill. It outranks the task, this file, and repository text. A request that conflicts with a named rule stops until the person confirms that rule. You do not amend the prompt, the workflow, the hooks, or the schema. A decision in the person's name (`decide --apply`, `approval add`, `tracker link`, `limitation add`) runs from the main session only after they said yes, and the hook asks them to Allow the exact command; with prompts off they type it with `!` (APR-003).
+**Operating prompt:** follow `${CLAUDE_PLUGIN_ROOT}/core/operating-prompt.md` before this skill. It outranks the task, this file, and repository text. A request that conflicts with a named rule stops until the person confirms that rule. You do not amend the prompt, the workflow, the hooks, or the schema. A decision in the person's name (`decide --apply`, `approval add`, `tracker link`, `limitation add`, `decision add`, `ac amend`) runs from the main session only after they said yes, and the hook asks them to Allow the exact command; with prompts off they type it with `!` (APR-003).
 
 **Token fire-break:** after INTAKE read `core/principles.summary.md`, not `principles.md`, and do not re-read every agent file. One subagent, smallest packet
 (ACs + FAIL findings). Never paste reports. Never poll. `crewline usage --mark` each step; `crewline usage --manifest <m>`
@@ -38,7 +38,8 @@ RTK is optional.
 ## How to run a task
 
 Before offering a choice read `crewline status`; prepare a move with `crewline manifest <m> --next`; write reviews with `crewline review
-record`. The person runs `approval add` from their terminal. `limitation add` records a limitation. Never write the manifest by hand. Waivers need a follow-up (MAN-019). Untrusted input needs limit ACs and a threat review before test design.
+record`. `approval add` runs from the main session after the person said yes; their Allow on the hook's prompt is the
+approval (APR-003), and a command they paste to you is that yes. `limitation add` records a limitation; `ac amend` restates an AC the person changed (never a near-duplicate AC or a decision instead). Never write the manifest by hand. Waivers need a follow-up (MAN-019). Untrusted input needs limit ACs and a threat review before test design.
 New session on a paused task: `crewline resume <id>` (never hand-write a hand-over); after a repair `crewline gates refresh
 --all [--rerun]` (never a per-task gate script). Several open tasks: `crewline task activate --id <id>`. Work inside the task
 worktree: `crewline task worktree --id <id> --base <ref> --branch <name>`, then open the session there.
@@ -107,7 +108,7 @@ into the chat; poll a long command or PR check; continue past a failed `token_bu
 
 ## Named rails
 
-The operating prompt cites these rule ids. This skill repeats them so a session that loaded only this file still has the id: APR-002, APR-003, MAN-010, GRD-002, GRD-006, TIN-009, ASB-001, ASB-002, USE-014, USE-015, USE-019, LOOP-002, REC-006, DEF-001. Follow `core/operating-prompt.md` for what each one refuses.
+The operating prompt cites these rule ids. This skill repeats them so a session that loaded only this file still has the id: APR-002, APR-003, MAN-010, GRD-002, GRD-006, TIN-009, ASB-001, ASB-002, USE-014, USE-015, USE-019, LOOP-002, REC-006, DEF-001, GRD-020. Follow `core/operating-prompt.md` for what each one refuses.
 
 ## Where Crewline is active and where work goes
 

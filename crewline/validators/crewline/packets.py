@@ -36,7 +36,7 @@ from . import systest
 from .result import BLOCK, INFO, WARN, Result
 from .usage import DUMP_RX, load_budget
 
-DEPSEC_TYPES = {"feature", "dependency-upgrade"}
+DEPSEC_TYPES = {"feature", "dependency-upgrade", "service-consolidation"}   # a merge changes the poms (B162)
 # states whose specialist writes packets/<STATE>.md on the way out (code task types)
 SPECIALIST_STATES = ("REQUIREMENT_ANALYSIS", "ACCEPTANCE_REVIEW", "IMPACT_ANALYSIS", "TESTCASE_DESIGN", "TESTCASE_REVIEW")
 APPROVAL_FIELDS = ("approver", "reason", "scope", "timestamp")
@@ -48,6 +48,16 @@ PACKET_FOR = {
     "SYSTEM_TEST_EXECUTION": "IMPLEMENTATION",
 }
 
+
+
+def siblings(folder: Path, state: str) -> list[Path]:
+    """B158: `<STATE>-*.md` next to a packet, matched case-sensitively. Path.glob is case-insensitive on Windows, so
+    `DESIGN-*.md` also took a designer's working `design-part-*.md` files into the USE-007 / PKT-001 size."""
+    try:
+        return sorted(p for p in folder.iterdir()
+                      if p.is_file() and p.name.startswith(f"{state}-") and p.name.endswith(".md"))
+    except OSError:
+        return []
 
 def packet_path(manifest_path: str, state: str) -> Path:
     return Path(manifest_path).resolve().parent / "packets" / f"{state}.md"
@@ -73,7 +83,7 @@ def _require_packet(manifest_path: str, need: str, doc: dict, res: Result, *, wh
                     remediation="put later edits under ## Orchestrator notes, or submit the packet again")
     cap = load_budget(doc).get("packet_max_chars", 20000)
     extra = 0
-    for sib in path.parent.glob(f"{need}-*.md"):
+    for sib in siblings(path.parent, need):
         if "decisions" in sib.parts:
             continue
         try:
@@ -124,7 +134,9 @@ def _require_depsec(manifest_path: str, doc: dict, res: Result) -> None:
         res.add("DEPSEC-001", BLOCK,
                 "IMPLEMENTATION_REVIEW needs evidence/dependency-security.json "
                 "(crewline run of the module-named scanner; do not invent one)",
-                path=str(path), remediation="record the OWASP/CodeQL/module scanner via crewline run")
+                path=str(path), remediation="scan base and branch with the module's scanner (none named: ask the person, "
+                "core/tools.yaml dependency_scanner), then crewline run --out <that file> -- crewline deps compare "
+                "--base <task>/evidence/scans/base.json --branch <task>/evidence/scans/branch.json")
         return
     try:
         rec = json.loads(path.read_text(encoding="utf-8"))
@@ -304,6 +316,15 @@ def _baseline_unit(manifest_path: str, doc: dict, res: Result) -> None:
                 remediation="crewline run --role baseline --kind unit --out <task>/evidence/baseline-unit.json -- <unit tests>")
     if rec.get("exit_code") not in (0, "0"):
         res.add("BLN-001", BLOCK, "baseline-unit.json did not pass")
+    else:
+        cases = rec.get("cases")
+        if cases is None and rec.get("log"):
+            # a record from before B159 has no `cases`: count from its log, so it need not be re-run
+            from .evidence import case_counts
+            cases = case_counts(Path(rec["log"]), None) if Path(rec["log"]).is_file() else None
+        if cases is not None and not cases.get("total"):
+            res.add("BLN-001", BLOCK, "baseline-unit.json ran 0 tests (B159)",
+                    remediation="re-run the baseline so the log shows `Tests run: N`")
     bases = []
     scope = doc.get("scope") or {}
     if scope.get("base_commit"):
@@ -321,7 +342,7 @@ def enforce(manifest_path: str, to_state: str, doc: dict, res: Result) -> None:
     src = doc.get("current_state")
     if src == "IMPACT_ANALYSIS":
         _open_questions(manifest_path, doc, res)
-    if to_state == "IMPLEMENTATION" and (doc.get("task_type") or "") == "refactor":
+    if to_state == "IMPLEMENTATION" and (doc.get("task_type") or "") in systest.BEHAVIOUR_PRESERVING:
         _baseline_unit(manifest_path, doc, res)
     if src == "DESIGN":
         _require_packet(manifest_path, "DESIGN", doc, res, why="leaving DESIGN")

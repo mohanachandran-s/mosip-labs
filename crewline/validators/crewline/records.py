@@ -244,6 +244,18 @@ def packet_submit(path: str, state: str, agent: str, context_id: str) -> Result:
     body = text.split("\n## Orchestrator notes", 1)[0]
     digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
     doc = _load(path)
+    # B155: refuse an oversized packet while its author still has the context to trim it (USE-007 found it only
+    # after hand-back, and a second agent had to be started just to cut the packet down)
+    from .usage import load_budget
+    from . import packets
+    cap = int(load_budget(doc).get("packet_max_chars", 20000))
+    size = len(text) + sum(len(s.read_text(encoding="utf-8", errors="replace"))
+                           for s in packets.siblings(pkt.parent, state))
+    if size > cap:
+        res.add("USE-007", BLOCK, f"packets/{state}.md (with {state}-*.md) is {size} chars, over packet_max_chars {cap}",
+                remediation=f"keep ACs, FAIL findings and open questions in packets/{state}.md; move the detailed "
+                            "facts to packets/FACTS.md (file:line facts the next agents read), then submit again")
+        return res.finish()
     evidence_paths = []
     for token in re.findall(r"evidence/[\w./-]+\.json", text.replace("\\", "/")):
         if (Path(path).parent / token).is_file():
@@ -329,6 +341,13 @@ def approval_list(path: str) -> Result:
         doc = _load(path)
         res = Result("approval-list", inputs={"manifest": path})
     open_rows = [r for r in doc.get("approval_requests") or [] if r.get("status") == "open"]
+    # I74: also what is recorded, so "did my approval save?" is one command, not a search of the manifest and audit log
+    for kind in ("approvals", "exceptions"):
+        for r in doc.get(kind) or []:
+            if isinstance(r, dict):
+                what = r.get("gate") if kind == "exceptions" else r.get("action")
+                res.add("REC-002", INFO, f"recorded {kind[:-1]} {what} by {r.get('approver')} at {r.get('timestamp')}"
+                        + (" (used)" if r.get("consumed_by") else ""))
     if not open_rows:
         res.summary = "no open approval requests"
         return res.finish()
@@ -376,7 +395,15 @@ def approval_add(path: str, action: str, approver: str, reason: str, scope: str,
                  evidence: str | None = None, targets: list[str] | None = None,
                  gates: list[str] | None = None, expires: str | None = None, for_later: bool = False,
                  budget_limit: int | None = None) -> Result:
+    if exception and not action:
+        action = "gate_exception"            # B156: --exception is a gate exception; --for is implied
+    if exception and gate and not scope:
+        scope = gate
     res = Result("approval-add", inputs={"manifest": path, "action": action, "approver": approver})
+    if not action:
+        res.add("REC-002", BLOCK, "pass --for <action> (the action the person approved); use one of: "
+                + ", ".join(sorted(APPROVAL_ACTIONS)))
+        return res.finish()
     if action not in APPROVAL_ACTIONS:
         res.add("REC-002", BLOCK, f"{action!r} is not a workflow approval; use one of: {', '.join(sorted(APPROVAL_ACTIONS))}")
         return res.finish()
@@ -385,6 +412,10 @@ def approval_add(path: str, action: str, approver: str, reason: str, scope: str,
         return res.finish()
     if exception and not gate:
         res.add("REC-001", BLOCK, "an exception names the gate it covers: pass --gate")
+        return res.finish()
+    if action == "test_change" and not scope:
+        # B165: TIN-009 clears only a test_change whose scope names the file, so an empty one is recorded and never honoured
+        res.add("REC-001", BLOCK, "a test_change names the test file it covers: pass --target <repository-relative path>")
         return res.finish()
     if os.environ.get("CREWLINE_SUBAGENT") == "1":
         res.add("APR-003", BLOCK, "an approval is recorded only from a human terminal",
@@ -444,7 +475,7 @@ def approval_add(path: str, action: str, approver: str, reason: str, scope: str,
         rec["task_id"] = doc.get("task_id")
     doc.setdefault("exceptions" if exception else "approvals", []).append(rec)
     return _save(path, doc, res,
-                 f"{'exception' if exception else 'approval'} {action} by {approver} "
+                 f"{'exception' if exception else 'approval'} {gate if exception and gate else action} by {approver} "
                  f"file={path} reason={reason} timestamp={rec['timestamp']}")
 
 
@@ -515,7 +546,8 @@ def tracker_preview(path: str) -> Result:
     return res.finish()
 
 
-def tracker_link(path: str, key: str, url: str, confirmed_by: str, title: str | None = None) -> Result:
+def tracker_link(path: str, key: str, url: str, confirmed_by: str, title: str | None = None,
+                 system: str | None = None) -> Result:
     """`--title` records the ticket's title (B148: MOSIP-45835 kept T3's title copied from its manifest, and no command
     wrote tracker.title). A re-link with only --title keeps the recorded key and URL."""
     res = Result("tracker-link", inputs={"manifest": path, "key": key})
@@ -525,13 +557,23 @@ def tracker_link(path: str, key: str, url: str, confirmed_by: str, title: str | 
     doc = _load(path)
     t = doc.setdefault("tracker", {})
     key, url = key or t.get("key") or "", url or t.get("url") or ""
+    system, key = manifest.tracker_identity(url, key, system or t.get("system") or "")   # B151: link sets the system
     if not key:
         res.add("REC-001", BLOCK, "pass --key: no tracker key is recorded on this task")
         return res.finish()
-    if t.get("key") and t["key"] != key and title is None:
+    if system not in manifest.TRACKER_KEY:
+        res.add("REC-001", BLOCK, f"cannot tell whether {key!r} is a GitHub or Jira item: pass --system github|jira "
+                "or the item's --url")
+        return res.finish()
+    if not manifest.TRACKER_KEY[system].match(key):
+        res.add("REC-001", BLOCK, f"{key!r} is not a {system} key "
+                f"({'owner/repo#N or #N' if system == 'github' else 'PROJ-123'})")
+        return res.finish()
+    if t.get("key") and t["key"] != key and title is None and \
+            manifest.tracker_identity(t.get("url") or "", t["key"], system)[1] != key:
         t.pop("title", None)                     # a title belongs to its ticket: do not keep another ticket's
     t.pop("waived", None)
-    t.update(key=key, url=url, confirmed_by=confirmed_by, linked_at=_now())
+    t.update(system=system, key=key, url=url, confirmed_by=confirmed_by, linked_at=_now())
     if title is not None:
         t["title"] = " ".join(title.split())
     return _save(path, doc, res, f"tracker {key}" + (f": {t['title'][:60]}" if t.get("title") else ""))
@@ -733,6 +775,34 @@ def ac_add(path: str, ac_id: str, text: str, api: bool = False, nfr: bool = Fals
     return _save(path, doc, res, f"acceptance criterion {ac_id}")
 
 
+def ac_amend(path: str, ac_id: str, text: str, by: str, reason: str) -> Result:
+    """I68: restate an acceptance criterion the person changed (e.g. a startup baseline design showed impossible).
+    Before, `ac add` refused the id, so a reworded criterion became a near-duplicate. The old text stays in
+    `amended[]` with who changed it and why; the person runs it (APR-003)."""
+    res = Result("ac-amend", inputs={"manifest": path, "id": ac_id})
+    if _is_agent(by) or os.environ.get("CREWLINE_SUBAGENT") == "1":
+        res.add("MAN-010", BLOCK, f"{by!r}: the person amends an acceptance criterion, not an agent")
+        return res.finish()
+    if not by or not reason:
+        res.add("REC-001", BLOCK, "ac amend needs --by <person> and --reason")
+        return res.finish()
+    if not _EARS.search(text or ""):
+        res.add("REC-001", BLOCK, "an acceptance criterion is one sentence: WHEN <event> THE SYSTEM SHALL <response>")
+        return res.finish()
+    doc = _load(path)
+    acs = (doc.get("requirements") or {}).get("acceptance_criteria") or []
+    row = next((a for a in acs if isinstance(a, dict) and a.get("id") == ac_id), None)
+    if row is None:
+        res.add("REC-001", BLOCK, f"no acceptance criterion {ac_id} to amend; `ac add` records a new one")
+        return res.finish()
+    if row.get("text") == text:
+        res.add("REC-001", BLOCK, f"{ac_id} already says that")
+        return res.finish()
+    row.setdefault("amended", []).append({"text": row.get("text"), "by": by, "reason": reason, "at": _now()})
+    row["text"] = text
+    return _save(path, doc, res, f"acceptance criterion {ac_id} amended by {by}")
+
+
 def scope_set(path: str, paths: list[str], base_commit: str | None = None) -> Result:
     res = Result("scope-set", inputs={"manifest": path})
     doc = _load(path)
@@ -793,7 +863,7 @@ def decision_add(path: str, key: str, value: str, by: str, source: str, reopen: 
     elif row is None:
         rows.append({"key": key, "value": value, "by": by, "source": source, "status": "open", "at": _now()})
     else:
-        row.update(value=value, by=by, source=source, at=_now())
+        row.update(value=value, by=by, source=source, status="open", at=_now())   # B157: re-deciding closes a reopen
     return _save(path, doc, res, f"decision {key}")
 
 
@@ -881,6 +951,10 @@ def status(path: str, closed: bool = False) -> Result:
         if saved.status != "PASS":
             return saved
         doc = _load(path)
+    if closed and doc.get("current_state") != "DONE":
+        closed = False                    # B161: the newest task is still open; report it in full, not as "closed"
+        res.add("STS-003", INFO, f"no active task; showing the most recent, {doc.get('task_id')} "
+                f"(`crewline task activate --id {doc.get('task_id')}` makes it the default)")
     if closed or doc.get("current_state") == "DONE":
         wsp = doc.get("workspace") or {}
         open_trees = [w.get("path") for w in wsp.get("worktrees") or [] if not w.get("removed_at")]
