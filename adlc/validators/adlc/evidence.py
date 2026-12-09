@@ -433,7 +433,15 @@ def _isolate_maven(command: list[str], out: str) -> tuple[list[str], str]:
         return command, "mvn install without -Dmaven.repo.local writes ~/.m2; pass -Dmaven.repo.local=<task>/m2"
     local = folder.parent / "m2"
     local.mkdir(parents=True, exist_ok=True)
-    return [command[0], f"-Dmaven.repo.local={local}", *command[1:]], f"mvn install uses {local}"
+    added = [f"-Dmaven.repo.local={local}"]
+    note = f"mvn install uses {local}"
+    # B172: an empty task cache re-downloads every dependency (30+ min, 600+ MB). Maven 3.9's
+    # read-only tail reads what ~/.m2 already holds; installs still land only in the task cache.
+    shared = Path.home() / ".m2" / "repository"
+    if shared.is_dir() and not any(str(c).startswith("-Dmaven.repo.local.tail") for c in command):
+        added.append(f"-Dmaven.repo.local.tail={shared}")
+        note += f", reading {shared} first (needs Maven 3.9+)"
+    return [command[0], *added, *command[1:]], note
 
 
 IGNORES_TESTS = re.compile(

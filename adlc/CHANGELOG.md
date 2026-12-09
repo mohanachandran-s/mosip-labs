@@ -24,6 +24,11 @@ two are also on Crewline 0.13.1 for tasks finishing on 0.13. No rule or gate bec
 - **`mocks` skips the task folder (B169).** It read every path containing "mock", so its own evidence (`mocks.json`,
   `mocks-pre.stdout`) came back as mappings without a source. `.adlc-work`, `.crewline-work`, `.git` and
   `node_modules` are pruned from the walk, like `target`, so a Maven cache kept under the task folder is never read.
+- **The task's Maven cache reads `~/.m2` first (B172).** `run` sends `mvn install` to a cache inside the task
+  folder so branch jars stay out of `~/.m2`, but that cache started empty: every task re-downloaded every dependency
+  (31 and 50+ minutes in one task, 600+ MB). It now also passes Maven 3.9's read-only
+  `-Dmaven.repo.local.tail=~/.m2/repository`, so existing jars are read from there and only the task's own installs
+  land in the task cache. A command that names its own `maven.repo.local` or tail is left as it is.
 
 ## 1.0.0
 
