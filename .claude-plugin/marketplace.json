@@ -5,12 +5,12 @@
     "url": "https://github.com/mosip"
   },
   "metadata": {
-    "description": "MOSIP labs plugins. Install Crewline from this catalog."
+    "description": "MOSIP labs plugins. Install ADLC Framework from this catalog."
   },
   "plugins": [
     {
-      "name": "crewline",
-      "source": "./crewline",
+      "name": "adlc",
+      "source": "./adlc",
       "description": "Gated, evidence-first AI engineering workflow for MOSIP."
     }
   ]

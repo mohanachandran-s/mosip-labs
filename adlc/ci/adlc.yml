@@ -1,0 +1,44 @@
+# Copy of the GitHub workflow. GitHub only runs files from the repository root:
+#   .github/workflows/adlc.yml
+# Keep these two files in lockstep.
+name: adlc
+on:
+  push:
+    paths: ["adlc/**", ".github/workflows/adlc.yml"]
+  pull_request:
+    paths: ["adlc/**", ".github/workflows/adlc.yml"]
+jobs:
+  rails:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0              # version check compares with the base branch
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: deps
+        working-directory: adlc/validators
+        run: pip install -r requirements.txt
+      - name: pytest
+        working-directory: adlc/validators
+        run: python -m pytest -q tests
+      - name: version raised for shipped changes
+        if: github.event_name == 'pull_request'
+        working-directory: adlc/validators
+        run: python -m adlc version --repo ../.. --base origin/${{ github.base_ref }}
+      - name: frozen pack
+        working-directory: adlc/validators
+        run: python -m adlc evals --pack frozen --run
+      - name: adapter sync+check
+        working-directory: adlc
+        run: |
+          python adapters/install.py --platform cursor --target "$RUNNER_TEMP/ws" --sync --check
+          python adapters/install.py --platform claude --target "$RUNNER_TEMP/ws" --sync --check
+          python adapters/install.py --platform generic --target "$RUNNER_TEMP/ws" --sync --check
+      - name: skill surface
+        working-directory: adlc/validators
+        run: python -m adlc skill-surface
+      - name: cold-start kit
+        working-directory: adlc/validators
+        run: python -m adlc cold-start

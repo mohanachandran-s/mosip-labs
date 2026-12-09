@@ -1,0 +1,3 @@
+#!/bin/sh
+# ADLC Framework: refuse git commit unless COMMIT_PR gates pass. Installed by adapters/install.py.
+exec {{PYTHON}} "{{HOOK}}" git-commit

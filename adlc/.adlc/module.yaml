@@ -1,0 +1,6 @@
+module: adlc
+upstream: mosip/mosip-labs
+stack: python
+roles:
+  development: [local-context.md]
+  qa: []

@@ -1,0 +1,20 @@
+{
+  "name": "adlc",
+  "displayName": "ADLC Framework",
+  "version": "1.0.0",
+  "description": "Gated, evidence-first AI engineering workflow for MOSIP: role agents, deterministic validators, human approvals. Activates in repositories that carry a .adlc/ folder.",
+  "author": {
+    "name": "MOSIP",
+    "url": "https://github.com/mosip"
+  },
+  "homepage": "https://github.com/mosip/mosip-labs/tree/develop/adlc",
+  "repository": "https://github.com/mosip/mosip-labs",
+  "license": "MPL-2.0",
+  "keywords": [
+    "mosip",
+    "sdlc",
+    "sdet",
+    "testrig",
+    "workflow"
+  ]
+}
