@@ -24,7 +24,9 @@ A new or changed acceptance criterion is one sentence: `WHEN <event> THE SYSTEM 
 
 ## E. Accepted tests stay frozen
 
-Rule: TIN-009. The first clean test-integrity pass freezes the test files, including an empty set. A later hash change, deletion, or new test file is TIN-009. A YAML rule does not clear it. The person clears one repository-relative path with `approval add --for test_change`. A basename counts only when that name is unique.
+Rule: TIN-009. The first clean test-integrity pass freezes the test files, including an empty set. A later hash change, deletion, or new test file is TIN-009. A YAML rule does not clear it. The person clears one repository-relative path with `approval add --for test_change`. A basename counts only when that name is unique. An approval covers the change the next test-integrity run sees; a later edit to that file needs a new one.
+
+The freeze does not bend product code. When an accepted test's own limit (its classpath, an exact list it pins) blocks the plain fix, stop and bring the person the test edit and why. A workaround that exists only to keep a test unchanged (reflection, a generated subclass, a type hidden behind `Object`) is not a fix.
 
 ## F. Build on the recorded checkout
 

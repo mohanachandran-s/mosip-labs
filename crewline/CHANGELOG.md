@@ -194,6 +194,12 @@ refuse a move that 0.12.0 allowed:
   full run recorded `cases.total` 2,993 against 3,437 in its log); a log with no Maven summary still counts the XML.
   Tightens. **Tasks in progress:** the unit gate blocks until a full-suite record is the
   newest.
+- **I93: the test freeze does not bend product code.** In PMS-INTO-ADMIN batch 14, two accepted tests' own limits
+  (one pins the exact CSRF-ignore list, one scans every PMS class on a classpath without the auth adapter) led the
+  developer to keep them unchanged with reflection into Spring's `LogoutFilter` and a runtime-generated subclass of the
+  adapter's `TokenHolder`. Operating prompt E and the software-developer's stop list now say: bring the person the
+  test edit and why; a workaround that exists only to keep a test unchanged is not a fix. Prompt E also says a
+  test_change approval covers one change (B167).
 
 ## 0.12.0
 

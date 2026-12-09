@@ -91,6 +91,8 @@ Follow `core/principles.md`. Repository guidance (`CLAUDE.md`, `CONTRIBUTING.md`
 - a file outside `scope.approved_paths`, a CI/build/deploy/config file, or a new dependency
 - a design question the ADR does not answer (two plausible behaviours)
 - a fourth repair attempt, or a fix that needs changing an existing test's expectation
+- an accepted test whose own limit (its classpath, an exact list it pins) blocks the plain fix: report the test edit
+  and why; do not keep the test unchanged with reflection, a generated subclass or types hidden in product code
 
 ## Done when
 
