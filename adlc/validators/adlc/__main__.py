@@ -406,10 +406,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--title", help="for link: the ticket's title")
     p.add_argument("--system", dest="tracker_system", choices=["github", "jira"],
                    help="for link: the tracker; derived from --url (github.com/.../issues/N, .../browse/KEY-1) when left out")
-    p = sub.add_parser("ac", help="ac add, import or amend: record acceptance criteria (amend: the person restates one)")
-    p.add_argument("action", choices=["add", "import", "amend"]); task_arg(p)
-    p.add_argument("--by", dest="ac_by", help="amend: the person who changed the criterion")
-    p.add_argument("--reason", dest="ac_reason", help="amend: why it changed")
+    p = sub.add_parser("ac", help="ac add, import, amend or remove: record acceptance criteria (amend/remove: the "
+                                  "person restates or drops one)")
+    p.add_argument("action", choices=["add", "import", "amend", "remove"]); task_arg(p)
+    p.add_argument("--by", dest="ac_by", help="amend/remove: the person who changed the criterion")
+    p.add_argument("--reason", dest="ac_reason", help="amend/remove: why it changed")
     p.add_argument("--ac", dest="ac_id", help="criterion id, e.g. AC-1"); p.add_argument("--text", dest="ac_text")
     p.add_argument("--file", dest="ac_file", help="for import: a packet with AC-N: text lines")
     p.add_argument("--api", action="store_true"); p.add_argument("--nfr", action="store_true")
@@ -790,6 +791,8 @@ def main(argv: list[str] | None = None) -> int:
                 res = records.ac_import(path, a.ac_file or "")
             elif a.cmd == "ac" and a.action == "amend":
                 res = records.ac_amend(path, a.ac_id or "", a.ac_text or "", a.ac_by or "", a.ac_reason or "")
+            elif a.cmd == "ac" and a.action == "remove":
+                res = records.ac_remove(path, a.ac_id or "", a.ac_by or "", a.ac_reason or "")
             elif a.cmd == "ac":
                 res = records.ac_add(path, a.ac_id or "", a.ac_text or "", a.api, a.nfr)
             elif a.cmd == "results":
@@ -842,6 +845,8 @@ def main(argv: list[str] | None = None) -> int:
                     res = Result("approval-remove", inputs={"manifest": path})
                     res.add("REC-001", BLOCK, "pass --approver and --reason")
                     res.finish()
+                elif a.for_action and not a.gate:      # B170: retire an incomplete approval record
+                    res = records.approval_retire(path, a.for_action, a.approver, a.reason)
                 else:
                     res = records.approval_remove(path, a.gate or "", a.approver, a.reason)
             elif a.cmd == "approval" and a.rule:

@@ -9,6 +9,22 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 1.0.1
+
+PATCH. Found while PMS-INTO-ADMIN (admin-services #1384) went back to DESIGN on a person's design change. The first
+two are also on Crewline 0.13.1 for tasks finishing on 0.13. No rule or gate becomes stricter.
+
+- **An incomplete approval can be retired (B170).** A `test_change` recorded before B165 kept an empty scope, and
+  MAN-005 then blocked every transition with no command to clear it. `adlc approval remove --for <action> --approver
+  <person> --reason <why>` moves that action's incomplete records to `retired_approvals`; a complete approval is never
+  removed. MAN-005 now names the command.
+- **`ac remove` (I96).** The person drops an acceptance criterion: `adlc ac remove --ac AC-7 --by <person> --reason
+  <why>` moves it to `requirements.retired_criteria`, so no gate needs a trace for it. Before, `ac` could only add,
+  amend or import.
+- **`mocks` skips the task folder (B169).** It read every path containing "mock", so its own evidence (`mocks.json`,
+  `mocks-pre.stdout`) came back as mappings without a source. `.adlc-work`, `.crewline-work`, `.git` and
+  `node_modules` are skipped, like `target`.
+
 ## 1.0.0
 
 MAJOR. Crewline is now the **ADLC Framework**. The name changes everywhere: the plugin, the folder, the CLI, the

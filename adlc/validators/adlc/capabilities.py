@@ -263,11 +263,16 @@ def beans(old: str, merged: str) -> Result:
     return res.finish()
 
 
+# B169: the task folder holds this check's own evidence (mocks.json, mocks-pre.stdout), which it then flagged as mocks
+# without a citation; build output, git internals and installed packages are not the repository's mocks either.
+MOCK_SKIP = {"target", ".adlc-work", ".crewline-work", ".git", "node_modules"}
+
+
 def mocks(repo: str) -> Result:
     res = Result("mocks", inputs={"repo": repo})
     root = Path(repo)
     files = [p for p in root.rglob("*") if p.is_file() and "mock" in p.relative_to(root).as_posix().lower()
-             and "target" not in p.relative_to(root).parts]
+             and not MOCK_SKIP & set(p.relative_to(root).parts)]
     if not files:
         res.add("MCK-001", INFO, "no mock files")
         return res.finish()

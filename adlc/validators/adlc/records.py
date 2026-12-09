@@ -528,6 +528,34 @@ def approval_remove(path: str, gate: str, approver: str, reason: str) -> Result:
     return _save(path, doc, res, f"exception on {gate} removed by {approver}")
 
 
+def approval_retire(path: str, action: str, approver: str, reason: str) -> Result:
+    """B170: retire approval records of one action that lack a required field. A test_change recorded before B165
+    kept an empty scope, and MAN-005 then blocked every later transition with no command to clear it. Only an
+    incomplete record can be retired: it moves to `retired_approvals` with who retired it and why, so no gate reads it
+    and the history stays. A complete approval is never removed."""
+    res = Result("approval-retire", inputs={"manifest": path, "action": action, "approver": approver})
+    if _is_agent(approver):
+        res.add("MAN-010", BLOCK, f"{approver!r} is an agent: only a person can retire an approval")
+        return res.finish()
+    doc = _load(path)
+    keep, gone = [], []
+    for rec in doc.get("approvals") or []:
+        missing = [k for k in manifest.APPROVAL_FIELDS if not rec.get(k)]
+        (gone if rec.get("action") == action and missing else keep).append(rec)
+    if not gone:
+        res.add("REC-001", BLOCK, f"no incomplete {action} approval to retire: a complete approval stays on record")
+        return res.finish()
+    at = _now()
+    for rec in gone:
+        missing = [k for k in manifest.APPROVAL_FIELDS if not rec.get(k)]
+        rec.update({"retired_at": at, "retired_by": approver, "retired_reason": reason, "retired_missing": missing})
+        res.add("REC-002", INFO, f"retired {action} approval of {rec.get('timestamp') or '?'} "
+                                 f"(missing {', '.join(missing)}): {str(rec.get('reason', ''))[:80]}")
+    doc["approvals"] = keep
+    doc.setdefault("retired_approvals", []).extend(gone)
+    return _save(path, doc, res, f"{len(gone)} incomplete {action} approval(s) retired by {approver}")
+
+
 def tracker_preview(path: str) -> Result:
     """Say what a tracker write would create. The write itself waits for the matching approval."""
     res = Result("tracker-preview", inputs={"manifest": path})
@@ -801,6 +829,30 @@ def ac_amend(path: str, ac_id: str, text: str, by: str, reason: str) -> Result:
     row.setdefault("amended", []).append({"text": row.get("text"), "by": by, "reason": reason, "at": _now()})
     row["text"] = text
     return _save(path, doc, res, f"acceptance criterion {ac_id} amended by {by}")
+
+
+def ac_remove(path: str, ac_id: str, by: str, reason: str) -> Result:
+    """I96: the person drops an acceptance criterion (PMS-INTO-ADMIN: a design change removed the rollback-image AC-7,
+    and `ac` could only add, amend or import, so the dropped criterion still needed a trace at every later gate). The
+    row moves to `requirements.retired_criteria` with who removed it and why; no gate reads it there."""
+    res = Result("ac-remove", inputs={"manifest": path, "id": ac_id})
+    if _is_agent(by) or os.environ.get("ADLC_SUBAGENT") == "1":
+        res.add("MAN-010", BLOCK, f"{by!r}: the person removes an acceptance criterion, not an agent")
+        return res.finish()
+    if not by or not reason:
+        res.add("REC-001", BLOCK, "ac remove needs --by <person> and --reason")
+        return res.finish()
+    doc = _load(path)
+    req = doc.setdefault("requirements", {})
+    acs = req.get("acceptance_criteria") or []
+    row = next((a for a in acs if isinstance(a, dict) and a.get("id") == ac_id), None)
+    if row is None:
+        res.add("REC-001", BLOCK, f"no acceptance criterion {ac_id} to remove")
+        return res.finish()
+    req["acceptance_criteria"] = [a for a in acs if a is not row]
+    req.setdefault("retired_criteria", []).append(dict(row, removed_by=by, removed_reason=reason, removed_at=_now()))
+    res.add("REC-002", INFO, f"{ac_id} removed; a testcase or matrix row that still traces it should be updated")
+    return _save(path, doc, res, f"acceptance criterion {ac_id} removed by {by}")
 
 
 def scope_set(path: str, paths: list[str], base_commit: str | None = None) -> Result:
