@@ -154,6 +154,10 @@ refuse a move that 0.12.0 allowed:
 - **I87: TIN-005 names the approval that clears it.** The strict block had no remediation, so the agent read
   `test_integrity.py` to find that `approval add --rule TIN-005 --target <file>` clears it and a test_change does not.
   The finding now says so.
+- **B164: DCV-002 says how to measure another module's files.** `diff-coverage` with the admin `--jacoco` gave 38
+  DCV-002 on `pms/partner` files that only PMS's report covers, with no hint. The remediation now names the module:
+  pass a `--jacoco` directory that also holds its report, or measure one module at a time with
+  `--include '<module>/**'`. The file still blocks until it is measured.
 
 ## 0.12.0
 

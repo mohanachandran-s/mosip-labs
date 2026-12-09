@@ -189,7 +189,13 @@ def run(repo: str, base: str, jacoco: str, threshold: float = 80.0, include: str
                     res.add("DCV-006", INFO, f"{path}: left out of coverage by the module's JaCoCo config at the base "
                                              f"({why}); not measured", path=path)
                 else:
-                    res.add("DCV-002", BLOCK, f"{path}: not in any coverage report (tests not run with coverage?)", path=path)
+                    # B164: one module's --jacoco cannot cover another module's files; say how to measure them
+                    module = path.split("/src/", 1)[0] if "/src/" in path else ""
+                    fix = (f"pass a --jacoco directory that also holds {module}'s report (it reads every report under "
+                           f"it), or measure one module at a time with --include '{module}/**'" if module else
+                           "run the tests with coverage and pass the report (or a directory of reports) as --jacoco")
+                    res.add("DCV-002", BLOCK, f"{path}: not in any coverage report (tests not run with coverage?)", path=path,
+                            remediation=fix)
             continue
         execl = sorted(l for l in lines if l in report)
         hit = [l for l in execl if report[l]]

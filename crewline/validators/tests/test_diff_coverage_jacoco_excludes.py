@@ -49,3 +49,25 @@ def test_base_jacoco_excludes_only(tmp_path):
     assert ("DCV-006", "mod/src/main/java/a/config/C.java") in rules
     assert ("DCV-002", "mod/src/main/java/a/svc/S.java") in rules
     assert ("DCV-002", "mod/src/main/java/a/config/C.java") not in rules
+
+
+def test_dcv002_names_the_module_to_measure(tmp_path):
+    """B164: an admin --jacoco left 38 DCV-002 on pms/partner files with no hint; the fix names the module."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "t@example.com")
+    _git(repo, "config", "user.name", "t")
+    _src(repo, "pms/partner/svc/src/main/java/a/P.java", "class P {}\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "base")
+    base = _git(repo, "rev-parse", "HEAD").strip()
+    jacoco = tmp_path / "jacoco.xml"
+    jacoco.write_text('<report name="r"><package name="b"><sourcefile name="X.java"><line nr="1" mi="0" ci="1"/>'
+                      '</sourcefile></package></report>', encoding="utf-8")
+    _src(repo, "pms/partner/svc/src/main/java/a/P.java", "class P {\n int x = 1;\n}\n")
+    res = diff_coverage.run(str(repo), base, str(jacoco))
+    dcv = [f for f in res.findings if f.rule_id == "DCV-002"]
+    assert dcv and res.status == "FAIL"                            # still blocks: the file is not measured
+    assert "--include 'pms/partner/svc/**'" in dcv[0].remediation
+    assert "pms/partner/svc's report" in dcv[0].remediation
