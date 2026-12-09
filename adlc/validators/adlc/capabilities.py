@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 from pathlib import Path
@@ -271,8 +272,13 @@ MOCK_SKIP = {"target", ".adlc-work", ".crewline-work", ".git", "node_modules"}
 def mocks(repo: str) -> Result:
     res = Result("mocks", inputs={"repo": repo})
     root = Path(repo)
-    files = [p for p in root.rglob("*") if p.is_file() and "mock" in p.relative_to(root).as_posix().lower()
-             and not MOCK_SKIP & set(p.relative_to(root).parts)]
+    files = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in MOCK_SKIP]      # never descend into a skipped tree
+        for name in filenames:
+            p = Path(dirpath) / name
+            if "mock" in p.relative_to(root).as_posix().lower():
+                files.append(p)
     if not files:
         res.add("MCK-001", INFO, "no mock files")
         return res.finish()

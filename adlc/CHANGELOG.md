@@ -23,7 +23,7 @@ two are also on Crewline 0.13.1 for tasks finishing on 0.13. No rule or gate bec
   amend or import.
 - **`mocks` skips the task folder (B169).** It read every path containing "mock", so its own evidence (`mocks.json`,
   `mocks-pre.stdout`) came back as mappings without a source. `.adlc-work`, `.crewline-work`, `.git` and
-  `node_modules` are skipped, like `target`.
+  `node_modules` are pruned from the walk, like `target`, so a Maven cache kept under the task folder is never read.
 
 ## 1.0.0
 
