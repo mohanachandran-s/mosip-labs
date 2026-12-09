@@ -146,6 +146,14 @@ refuse a move that 0.12.0 allowed:
   (kept in `~/.crewline/observe/`) with signals first; `--follow` prints a line each time new turns go quiet (a Monitor
   command); `--start` prints the command that opens the watcher in the Crewline checkout. skills/observe/SKILL.md is
   the loop: sort each signal with operating prompt L, fix with a test, sign off, push, tell the person what to answer.
+- **B165: `approval add --for test_change --target <file>` records the file.** TIN-009's own remediation says
+  `--target`, but the command read only `--scope`, so PMS-INTO-ADMIN's approval was saved with an empty scope that
+  TIN-009 never honours. `--target` now fills an empty `--scope`, and a test_change with no file is refused (REC-001).
+  Tightens. **Tasks in progress:** an earlier test_change with an empty scope covers nothing; re-record it with
+  `--target <file>`.
+- **I87: TIN-005 names the approval that clears it.** The strict block had no remediation, so the agent read
+  `test_integrity.py` to find that `approval add --rule TIN-005 --target <file>` clears it and a test_change does not.
+  The finding now says so.
 
 ## 0.12.0
 

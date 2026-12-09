@@ -168,7 +168,11 @@ def run(repo: str, base: str, approvals_file: str | None = None, strict: bool = 
         if sorted(rx["relax"].findall(n)) != sorted(rx["relax"].findall(o)):
             res.add("TIN-006", WARN, "expected-exception / timeout declarations changed", path=path, evidence=path)
         if strict and o != n:
-            res.add("TIN-005", BLOCK, "existing test changed (strict mode: behaviour-preserving task)", path=path, evidence=path)
+            # I87: name the record that clears it; a test_change approval is TIN-009's and does not clear TIN-005
+            res.add("TIN-005", BLOCK, "existing test changed (strict mode: behaviour-preserving task)", path=path, evidence=path,
+                    remediation=f"a person approves this edit: crewline approval add --rule TIN-005 --target {path} "
+                                "--reason \"<why behaviour is unchanged>\" --approver <person> (a test_change approval "
+                                "does not clear TIN-005)")
     try:
         approvals = load_approvals(approvals_file)
     except (OSError, ValueError) as e:

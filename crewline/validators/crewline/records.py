@@ -413,6 +413,10 @@ def approval_add(path: str, action: str, approver: str, reason: str, scope: str,
     if exception and not gate:
         res.add("REC-001", BLOCK, "an exception names the gate it covers: pass --gate")
         return res.finish()
+    if action == "test_change" and not scope:
+        # B165: TIN-009 clears only a test_change whose scope names the file, so an empty one is recorded and never honoured
+        res.add("REC-001", BLOCK, "a test_change names the test file it covers: pass --target <repository-relative path>")
+        return res.finish()
     if os.environ.get("CREWLINE_SUBAGENT") == "1":
         res.add("APR-003", BLOCK, "an approval is recorded only from a human terminal",
                 remediation="the person runs crewline approval add; a subagent cannot record it, even with a quoted answer")

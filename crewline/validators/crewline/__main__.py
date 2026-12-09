@@ -860,7 +860,9 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     targets = [t for t in (a.targets or "").split(",") if t]
                     gates = [g for g in (a.gates or "").split(",") if g]
-                    res = records.approval_add(path, a.for_action or "", a.approver, a.reason, a.scope, a.gate, a.exception,
+                    # B165: --target names the object as --scope does (TIN-009's remediation says --target)
+                    res = records.approval_add(path, a.for_action or "", a.approver, a.reason, a.scope or a.target or "",
+                                               a.gate, a.exception,
                                                a.follow_up, a.no_follow_up, a.human_evidence, targets, gates, a.expires,
                                                a.for_later, budget_limit=a.budget_limit)
             else:
