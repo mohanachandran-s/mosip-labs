@@ -1,0 +1,17 @@
+---
+description: ADLC Framework, the gated MOSIP engineering workflow for this repository (features, bug fixes, refactors, upgrades, migrations, test automation, releases). Apply to any change to this repository.
+alwaysApply: true
+---
+
+# ADLC Framework
+
+This repository uses ADLC Framework (mosip/mosip-labs, `adlc/`). Its context is in `.adlc/` (read `.adlc/README.md`
+first); the repository's own AGENTS.md / CONTRIBUTING.md win where they are more specific.
+
+For any change to this repository: before doing anything else, run `python .cursor/adlc.py rule` and follow the rule it
+prints (the current ADLC Framework workflow, with the path of the cached ADLC Framework core). Run ADLC Framework validators as
+`python .cursor/adlc.py <command>`. Questions and read-only explanations need no task.
+
+Hooks (`.cursor/hooks.json`) enforce the rails: git commit / push / `gh pr create` are denied until the task's gates pass,
+and force-push, `--no-verify`, hard reset, stash, branch delete and PR merge are always denied. Do not work around a deny.
+Off for one session: `ADLC=off`; for this clone: `.cursor/adlc.local.json` with `{"enabled": false}`.

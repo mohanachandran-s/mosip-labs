@@ -22,7 +22,7 @@ on:
       - release*
 
 jobs:
-  # Which apps this run touches. A pull request or push builds only the apps whose folder changed (crewline/ and
+  # Which apps this run touches. A pull request or push builds only the apps whose folder changed (adlc/ and
   # docs build nothing here); a release, a manual run, a push with no usable base, or a change to this workflow
   # builds everything. Skipped jobs report "skipped", which a required status check accepts.
   changes:

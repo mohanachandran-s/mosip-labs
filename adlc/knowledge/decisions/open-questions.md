@@ -1,0 +1,13 @@
+# Open questions (Phase 0, Blueprint v2.1 §17)
+
+| # | Question | Status | Answer / evidence |
+|---|---|---|---|
+| Q1 | Pilot module and repositories | Answered (SDET), proposed (dev) | pre-registration (`mosip/pre-registration`) + apitest-commons. Dev pilot: a `pre-registration-application-service` bug fix or small feature in the same repo |
+| Q2 | API TestRig YAML structure, ID convention, loader, command | Answered (Verified) | knowledge/frameworks/apitestrig.md; profile pre-registration/.adlc/qa/profile.yaml |
+| Q3 | Language/build/unit-test commands for the dev pilot | Answered (Verified, 2026-10-28) | Java 21, Maven, JUnit (vintage engine present), JaCoCo 0.8.11; pre-registration/.adlc/development/local-context.md |
+| Q4 | Architecture/ADR conventions in the repos | Answered (Verified) | MOSIP modules have no shared ADR tree (none under pre-registration `docs/`). ADLC Framework ADRs live in `knowledge/decisions/` (ADR-0001..0008 + `ADR-template.md`). A module that starts writing ADRs puts them where its owner says and links them from `.adlc/architecture/`. |
+| Q5 | Approved CI, static-analysis, security, dependency, secret scanning | Answered | **CI (authoritative):** `mosip/kattu` reusable Maven/Docker workflows + GitHub CodeQL (`codeql_custom.yml`). **Local (ADLC Framework):** `adlc secrets` (gitleaks when on PATH; values never printed). **Dependency upgrades:** gate `dependency_security` — CodeQL on the PR, plus a `adlc run` record of the scanner the module names in `.adlc/development/` (typical: `mvn -B org.owasp:dependency-check-maven:check`). Do not invent a parallel scanner. |
+| Q6 | GitHub issue/PR conventions, DCO, branch protection | Answered | fork model (ADR-0003), DCO required, PR to `mosip/develop` |
+| Q7 | Pre-authorized actions, how approvals are recorded | Answered | none pre-authorized; approvals in manifest + approvals.yaml, human and single-use |
+| Q8 | Non-production environment for a release/rollback drill, and how a branch build gets deployed there | **Partly answered** | Laptop: `evals/q8-local-stack.md` (`local-stack`). Cluster: the same file now has the request template for the platform team (image, namespace, health URL). ADLC Framework does not provision a cluster. BEV-004 still refuses `api-internal.released`. |
+| Q9 | Where to host the assistant repositories (org-wide rules) | Answered | **github.com/mosip/mosip-labs** `develop` (`adlc/`). Claude Code: marketplace catalog at repo-root `.claude-plugin/marketplace.json` (source `./adlc`). Cursor: module bootstrap `templates/module-cursor/` committed in the module. Same rails; no second clone required. |

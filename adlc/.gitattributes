@@ -1,0 +1,4 @@
+# shell launchers must keep LF endings on every platform (Windows clones with core.autocrlf=true)
+bin/adlc text eol=lf
+*.sh text eol=lf
+bin/adlc.cmd text eol=crlf

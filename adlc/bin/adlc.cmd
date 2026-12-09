@@ -1,0 +1,3 @@
+@echo off
+rem ADLC Framework validators: adlc <command> ...
+python -X utf8 "%~dp0..\validators\adlc_cli.py" %*
