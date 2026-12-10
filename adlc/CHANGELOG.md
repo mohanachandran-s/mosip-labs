@@ -29,6 +29,11 @@ two are also on Crewline 0.13.1 for tasks finishing on 0.13. No rule or gate bec
   (31 and 50+ minutes in one task, 600+ MB). It now also passes Maven 3.9's read-only
   `-Dmaven.repo.local.tail=~/.m2/repository`, so existing jars are read from there and only the task's own installs
   land in the task cache. A command that names its own `maven.repo.local` or tail is left as it is.
+- **`ci-coverage` reads `mvn -f` and skips a module whose tests moved (B174).** A Maven run from the repo root with
+  `-f pms/partner/pom.xml` counted as a suite of the whole repository, and once a module's tests moved into another
+  module, its old records still asked CI to run it: CIC-001 blocked and only an exception got past. `-f`/`-p` now name
+  the project; a recorded suite whose folder is gone, or whose Maven or Gradle module has no `src/test` file left, is
+  CIC-004 (INFO). A module that still has tests outside CI still blocks.
 
 ## 1.0.0
 

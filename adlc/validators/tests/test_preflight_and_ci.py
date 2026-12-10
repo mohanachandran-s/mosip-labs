@@ -342,3 +342,24 @@ def test_system_suite_outside_ci_warns_and_a_task_with_no_code_is_not_asked(py_r
     assert res.status == "PASS" and "CIC-002" in ids(res)
     inc = task(tmp_path, task_type="incident", risk_tier="L0", current_state="KNOWLEDGE_UPDATE")
     assert "CIC-001" not in ids(manifest.transition(str(inc), "FINAL_REPORT"))
+
+
+def test_maven_f_names_the_project_and_a_gone_folder_is_not_checked(py_repo, tmp_path):
+    """B174: `mvn -f admin/pom.xml` run from the repo root is the admin suite; a suite recorded in a folder the branch
+    later moved or deleted (a module merged into another) is not asked of CI. A live folder outside CI still blocks."""
+    m = final_task(tmp_path, py_repo)
+    (py_repo / "admin").mkdir(exist_ok=True)
+    record_suite(tmp_path, py_repo, "unit-m6-full.json", "mvn -B -f admin/pom.xml -pl admin-service verify")
+    workflow(py_repo, "jobs:\n  admin:\n    steps:\n      - run: mvn -B verify\n        working-directory: admin\n")
+    assert ci_coverage.run(str(m)).status == "PASS"
+    record_suite(tmp_path, py_repo, "unit-b16-full2.json", "mvn -B verify", py_repo / "pms" / "partner")
+    res = ci_coverage.run(str(m))
+    assert res.status == "PASS" and "CIC-004" in ids(res) and "pms/partner/" in res.to_text()
+    (py_repo / "pms" / "partner" / "svc" / "src" / "main").mkdir(parents=True)
+    (py_repo / "pms" / "partner" / "pom.xml").write_text("<project/>", encoding="utf-8")
+    res = ci_coverage.run(str(m))                                            # the module stays, its tests moved out
+    assert res.status == "PASS" and "no src/test files" in res.to_text()
+    test_dir = py_repo / "pms" / "partner" / "svc" / "src" / "test" / "java"
+    test_dir.mkdir(parents=True)
+    (test_dir / "ATest.java").write_text("class ATest {}", encoding="utf-8")
+    assert "CIC-001" in ids(ci_coverage.run(str(m)))                        # tests are there: CI must run them

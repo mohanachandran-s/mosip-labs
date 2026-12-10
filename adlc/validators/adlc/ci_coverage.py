@@ -3,6 +3,7 @@
   CIC-001  a unit or component suite recorded with `adlc run` is run by no CI workflow             BLOCK
   CIC-002  a system suite is run by no CI workflow (they often need a deployed build)                  WARN
   CIC-003  no test suite among the task's `adlc run` records                                       INFO
+  CIC-004  a recorded suite's folder is gone, or holds no tests any more (moved to another module)      INFO
 
 Compares the records' commands with `.github/workflows/*.yml` of the task's repository, not with PR check names: a check name
 does not say what it ran. A heuristic: tool family plus project folder in the same workflow file. A wrong BLOCK costs one
@@ -38,11 +39,28 @@ def _family(command: str) -> str | None:
 
 
 def _project(rec: dict, root: Path) -> str | None:
-    """The suite's folder in the repository; None for a run elsewhere (a base worktree, the task folder)."""
+    """The suite's folder in the repository; None for a run elsewhere (a base worktree, the task folder).
+    B174: `mvn -f admin/pom.xml` and `gradle -p admin` name the project themselves; the cwd is then only the repo root."""
+    cwd = Path(rec.get("cwd") or root)
+    m = re.search(r"(?:^|\s)(?:-f|--file|-p|--project-dir)[\s=]+[\"']?([^\s\"']+)", str(rec.get("command") or ""))
+    if m:
+        named = cwd / m.group(1)
+        cwd = named.parent if named.suffix in (".xml", ".gradle", ".kts") else named
     try:
-        return Path(rec.get("cwd") or root).resolve().relative_to(root.resolve()).as_posix()
+        return cwd.resolve().relative_to(root.resolve()).as_posix()
     except ValueError:
         return None
+
+
+def _no_tests_left(family: str, folder: Path) -> str:
+    """Why a recorded suite is no suite of the branch any more, or "" while it still is."""
+    if not folder.is_dir():
+        return "the folder is gone from the branch"
+    builds = ("pom.xml",) if family == "maven" else ("build.gradle", "build.gradle.kts")
+    if family in ("maven", "gradle") and any((folder / b).is_file() for b in builds) and not any(f.is_file() for f in folder.glob("**/src/test/**/*")
+                                                  if "target" not in f.parts and "build" not in f.parts):
+        return "no src/test files are left under it (moved to another module)"
+    return ""
 
 
 def _in_ci(family: str, project: str, workflows: list[str]) -> bool:
@@ -82,6 +100,12 @@ def run(manifest_path: str) -> Result:
             continue
         seen.add((family, project))
         if _in_ci(family, project, workflows):
+            continue
+        gone = _no_tests_left(family, root / project)
+        if gone:
+            # B174: a suite recorded before its tests were moved or deleted (a module merged into another) is not a
+            # suite CI must run any more; the suite that now holds its tests has its own, newer record
+            res.add("CIC-004", INFO, f"{family} in {project}/ ({p.name}): {gone}; not checked")
             continue
         what = f"{family} in {project}/ ({p.name})"
         if p.name.startswith("system-tests"):
