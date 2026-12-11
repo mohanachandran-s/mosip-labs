@@ -37,7 +37,7 @@ CONSOLIDATION_EVIDENCE = (("compatibility*.json", "adlc compatibility --repo <me
                           ("config-merge*.json", "adlc config-merge --old <a.properties> --old <b.properties> "
                            "--merged <merged.properties> --out <task>/evidence/config-merge.json"),
                           ("beans*.json", "adlc beans --old <old tree> --merged <merged tree> "
-                           "--out <task>/evidence/beans.json"))
+                           "[--decision <Type>] --out <task>/evidence/beans.json"))
 NO_LOCAL_RUN = re.compile(r"(?i)^\s*(?:no|none|n/?a|not[\s_-]*(?:needed|required|applicable)|skip)\b")
 SCANNERS = ("owasp dependency-check", "osv-scanner", "trivy", "github dependency graph", "sbom")
 FIELD = re.compile(r"private\s+(?:final\s+)?([A-Z]\w+)\s+\w+\s*;")
@@ -248,8 +248,12 @@ def _providers(root: Path) -> dict[str, set[str]]:
     return found
 
 
-def beans(old: str, merged: str) -> Result:
-    res = Result("beans", inputs={"old": old, "merged": merged})
+def beans(old: str, merged: str, decisions: list[str] | None = None) -> Result:
+    """BEAN-001 per injected type whose providers changed; a type the person decided (--decision <Type>, e.g. the new
+    provider is defaultCandidate=false / @Qualifier-only and the old one stays @Primary) is reported as INFO."""
+    given = [str(d).strip() for d in decisions or [] if str(d).strip()]
+    decided = {d.split("=", 1)[0].strip() for d in given}      # "<Type>" or "<Type>=<why the new provider is right>"
+    res = Result("beans", inputs={"old": old, "merged": merged, "decisions": given})
     left, right = _providers(Path(old)), _providers(Path(merged))
     for path in Path(merged).rglob("*.java"):
         if "target" in path.parts:
@@ -258,7 +262,13 @@ def beans(old: str, merged: str) -> Result:
         for match in FIELD.finditer(text):
             kind = match.group(1)
             if left.get(kind) and right.get(kind) and left[kind] != right[kind]:
-                res.add("BEAN-001", BLOCK, f"{path.name} {kind} was {sorted(left[kind])} and is {sorted(right[kind])}")
+                if kind in decided:
+                    res.add("BEAN-001", INFO, f"{path.name} {kind} was {sorted(left[kind])} and is "
+                                              f"{sorted(right[kind])}: decided")
+                else:
+                    res.add("BEAN-001", BLOCK, f"{path.name} {kind} was {sorted(left[kind])} and is "
+                                               f"{sorted(right[kind])} and has no decision",
+                            remediation=f"adlc beans ... --decision \"{kind}=<why every existing injection point still gets the old bean>\"")
     if not any(f.rule_id == "BEAN-001" for f in res.findings):
         res.add("BEAN-001", INFO, "injection points resolve to the same beans")
     return res.finish()

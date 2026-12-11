@@ -243,6 +243,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("beans", help="compare which bean each injection point resolves to")
     p.add_argument("--old", dest="old_tree", required=True)
     p.add_argument("--merged", dest="merged_tree", required=True)
+    p.add_argument("--decision", dest="bean_decision", action="append", default=[],
+                   help="<Type> or <Type>=<reason>: an injected type whose new provider the person decided is right (repeatable)")
     p.add_argument("--out", dest="analysis_out", help="also write the result JSON here (evidence/beans.json, CON-002)")
     p = sub.add_parser("mocks", help="Keycloak mock checklist and a source citation on each mapping")
     p.add_argument("--repo", required=True)
@@ -695,7 +697,7 @@ def main(argv: list[str] | None = None) -> int:
             res = _analysis_out(config_merge(a.old_config, a.merged, a.merge_decision), a.analysis_out)
         elif a.cmd == "beans":
             from .capabilities import beans
-            res = _analysis_out(beans(a.old_tree, a.merged_tree), a.analysis_out)
+            res = _analysis_out(beans(a.old_tree, a.merged_tree, a.bean_decision), a.analysis_out)
         elif a.cmd == "mocks":
             from .capabilities import mocks
             res = _analysis_out(mocks(a.repo), a.analysis_out)
