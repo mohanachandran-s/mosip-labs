@@ -87,6 +87,46 @@ def test_cli_writes_config_merge_evidence(tmp_path, monkeypatch, capsys):
     assert json.loads(out.read_text(encoding="utf-8"))["status"] == "PASS"
 
 
+OLD_SRC = "@Configuration class A { @Bean RestTemplate rt() { return null; } }\nclass U { private RestTemplate rt; }\n"
+
+
+def _java(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _bean_trees(tmp_path, extra):
+    old, merged = tmp_path / "old", tmp_path / "merged"
+    _java(old / "A.java", OLD_SRC)
+    _java(merged / "A.java", OLD_SRC)
+    _java(merged / "P.java", extra)
+    return str(old), str(merged)
+
+
+def test_beans_decision_settles_a_changed_provider(tmp_path):
+    old, merged = _bean_trees(tmp_path, "@Configuration class P { @Bean(defaultCandidate = false) "
+                                        "RestTemplate pms() { return null; } }\n")
+    blocked = capabilities.beans(old, merged)
+    assert blocked.status == "FAIL" and "has no decision" in blocked.findings[0].message
+    decided = capabilities.beans(old, merged, ["RestTemplate=pms bean is defaultCandidate=false"])
+    assert decided.status == "PASS"
+    assert decided.inputs["decisions"] == ["RestTemplate=pms bean is defaultCandidate=false"]
+    assert any(f.message.endswith(": decided") for f in decided.findings)
+    # the real problem still blocks: a decision for another type does not cover RestTemplate
+    assert capabilities.beans(old, merged, ["ObjectMapper"]).status == "FAIL"
+
+
+def test_cli_writes_beans_evidence_with_decisions(tmp_path):
+    from adlc.__main__ import main
+    old, merged = _bean_trees(tmp_path, "@Configuration class P { @Bean RestTemplate pms() { return null; } }\n")
+    out = tmp_path / "evidence" / "beans.json"
+    try:
+        main(["beans", "--old", old, "--merged", merged, "--decision", "RestTemplate", "--out", str(out)])
+    except SystemExit:
+        pass
+    assert json.loads(out.read_text(encoding="utf-8"))["status"] == "PASS"
+
+
 def test_local_run_decision_values():
     def wanted(v):
         return capabilities.local_run_wanted({"decisions": [{"key": "local_run", "value": v}]})
