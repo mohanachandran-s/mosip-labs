@@ -410,16 +410,14 @@ def build_fresh(manifest_path: str) -> Result:
     if not rows:
         lines.append("- (no implementation_review findings recorded)")
     lines += ["", "Diff stat:"]
-    for entry in (doc.get("scope") or {}).get("repositories") or []:
-        path = entry.get("path") or ""
-        base = (doc.get("scope") or {}).get("base_commit") or entry.get("baseline_commit") or ""
-        if not path or not base:
-            continue
-        try:
-            from .gitio import git
-            lines.append(git(path, "diff", "--stat", base).strip() or "(empty)")
-        except (RuntimeError, OSError) as e:
-            lines.append(str(e))
+    repos = [(entry.get("path") or "", (doc.get("scope") or {}).get("base_commit") or entry.get("baseline_commit") or "")
+             for entry in (doc.get("scope") or {}).get("repositories") or []]
+    repos = [(path, base) for path, base in repos if path and base]
+    # B184: a 1000-file merge gave a 116k-char --stat, over packet_max_chars, so PKT-001 blocked the packet this
+    # command writes. Each repository's stat gets an equal share of half the cap; past it, a per-folder summary.
+    room = max(2000, load_budget(doc).get("packet_max_chars", 20000) // 2 // max(1, len(repos)))
+    for path, base in repos:
+        lines.append(_diff_stat(path, base, room))
     dest = packet_path(manifest_path, "FRESH_CONTEXT_REVIEW")
     dest.parent.mkdir(parents=True, exist_ok=True)
     text = "\n".join(lines) + "\n"
@@ -428,6 +426,29 @@ def build_fresh(manifest_path: str) -> Result:
     res.add("PKT-008", INFO, f"wrote {dest.name} without resolution prose"
             + (f"; the previous round is kept as {kept}" if kept else ""))
     return res.finish()
+
+
+def _diff_stat(path: str, base: str, room: int) -> str:
+    """`git diff --stat` when it fits in `room` chars; else the totals and the changed-file share per folder."""
+    from .gitio import git
+    try:
+        full = git(path, "diff", "--stat", base).strip() or "(empty)"
+        if len(full) <= room:
+            return full
+        total = git(path, "diff", "--shortstat", base).strip()
+        folders = git(path, "diff", "--dirstat=files,1,cumulative", base).rstrip().splitlines()
+    except (RuntimeError, OSError) as e:
+        return str(e)
+    out = [f"(full --stat is {len(full)} chars, over {room}; summarised per folder: share of changed files)", total]
+    used = sum(len(x) + 1 for x in out) + 120
+    for i, row in enumerate(folders):
+        if used + len(row) + 1 > room:
+            out.append(f"... {len(folders) - i} more folders")
+            break
+        out.append(row)
+        used += len(row) + 1
+    out.append(f"Full list: git -C <repo> diff --stat {base}")
+    return "\n".join(out)
 
 
 def prefetch(manifest_path: str, urls: list[str]) -> Result:
