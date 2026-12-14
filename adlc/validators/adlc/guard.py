@@ -67,6 +67,8 @@ DENY_RULE = {
     "deny_rm": ("GRD-002", "rm -rf outside a temp or scratch folder is refused: use git rm -r for tracked files and show git clean -n to the user"),
     "deny_exclude": ("GRD-004", "editing .gitignore, .git/info/exclude or .git/config changes what evidence and scans see"),
     "deny_manifest": ("GRD-004", "task-manifest.json is written only by adlc commands, not by a shell redirect or script"),
+    "deny_tail_null": ("GRD-023", "`tail -f /dev/null` never exits and leaks a process per call on Git Bash: wait with "
+                                  "`adlc wait --file <log> --until <regex> --timeout <s>`"),
 }
 
 # These stay denied when ADLC=off. Ordinary edits still follow the session switch.
@@ -87,6 +89,9 @@ RAW_SUITE = re.compile(
     r"npm(\.cmd)?\s+t(est)?\b|pytest\b|gradlew?(\.bat)?\s+test\b)",
     re.I,
 )
+# I112: `read -t 5 < <(tail -f /dev/null)` as a sleep. Each call leaves `tail -f /dev/null` running on Git Bash.
+TAIL_NULL = re.compile(r"\btail(\.exe)?\s+(?:-\S+\s+)*?(-[a-z]*f[a-z]*|--follow\S*)\s+(?:-\S+\s+)*/dev/null\b")
+
 # B181: a deploy is a helm/kubectl command that changes a cluster (install, upgrade, apply, ...), read from the code
 # outside quotes, so neither a commit message nor `helm template -f values-live.yaml` is one. The environment word is
 # read with its quotes, so `--kube-context "prod"` is refused too (it slipped through when quotes were dropped).
@@ -198,7 +203,7 @@ def classify_shell(command: str) -> str:
     parts = _segments(_drop_data_heredocs(text))      # a `;` in packet text must not split it from its `cat` (B99)
     if len(parts) > 1:
         rank = ("deny_hooks", "deny_force", "deny_destructive", "deny_delete", "deny_stash", "deny_merge",
-                "deny_prod", "deny_os", "deny_rm", "deny_exclude", "deny_manifest", "deny_dump", "deny_raw_suite",
+                "deny_prod", "deny_os", "deny_rm", "deny_exclude", "deny_manifest", "deny_tail_null", "deny_dump", "deny_raw_suite",
                 "commit", "push", "pr", "pr_edit", "other")
         found = {_classify_one(part, text) for part in parts}
         return next(name for name in rank if name in found)
@@ -322,6 +327,8 @@ def _classify_one(text: str, context: str = "") -> str:
             return "deny_delete"
     if re.search(r"\bgh(\.exe)?\s+pr\s+merge\b", low):
         return "deny_merge"
+    if TAIL_NULL.search(raw):
+        return "deny_tail_null"
     if PROD_DEPLOY.search(low) and re.search(r"\b(prod|production|live)\b", raw):
         return "deny_prod"
     if not _adlc_wrapped(low):

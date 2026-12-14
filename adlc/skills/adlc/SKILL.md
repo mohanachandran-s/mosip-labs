@@ -91,6 +91,7 @@ worktree: `adlc task worktree --id <id> --base <ref> --branch <name>`, then open
   and the body follows `templates/pr-template.md`.
 - Credentials: never read their values into context; merge them into the worktree config, mark it skip-worktree, restore after.
 - Long runs (full suites, builds) go in the background; gates read the `adlc run` record, not the console.
+  To wait for one, use `adlc wait --file <log> --until <regex> --timeout <s>`, never a `sleep` or `tail -f /dev/null` loop (GRD-023).
 - Fail-closed hooks (plugin `hooks/hooks.json` in repositories with `.adlc/`, or `.claude/settings.json` plus
   `permissions.deny` for a manual install; PreToolUse + SessionStart) call
   `adlc guard`. They deny git commit / push / `gh pr create` until COMMIT_PR / PR_CLOSEOUT gates
