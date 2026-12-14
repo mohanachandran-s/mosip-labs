@@ -35,7 +35,8 @@ was written after started_at. `CLAUDE_CONFIG_DIR` overrides ~/.claude.
   USE-012  a call's context exceeded context_warn (orchestrator: /compact or resume in a new session;
            subagent: smaller batch, do not keep SendMessage-ing it)                                  WARN
   USE-013  a transition's recorded peak context is over context_warn: compact before the next stage  WARN
-  USE-019  under Claude Code, the main session's current context is over context_warn at a forward
+  USE-019  under Claude Code, the main session's current context is over context_warn (context_warn_1m in a 1M-context
+           session, I116) at a forward
            transition: the person runs /compact, then the transition is repeated (I58)              BLOCK
   USE-014  hook refuses SendMessage to a subagent over per_subagent or context_warn (a fresh Agent is
            the remedy and is not refused because an older subagent went over)                       BLOCK
@@ -182,6 +183,7 @@ def load_budget(doc: dict) -> dict:
         "packet_max_chars": int(over.get("packet_max_chars", raw.get("packet_max_chars", 20000))),
         "per_subagent": int(over.get("per_subagent", raw.get("per_subagent", 1500000))),
         "context_warn": int(over.get("context_warn", raw.get("context_warn", 150000))),
+        "context_warn_1m": int(over.get("context_warn_1m", raw.get("context_warn_1m", 400000))),
         "wall_min": int(over.get("wall_min", raw.get("wall_min", 0)) or 0),
         "plan_session_min": int(over.get("plan_session_min", raw.get("plan_session_min", 300))),
         "plan_weekly_min": int(over.get("plan_weekly_min", raw.get("plan_weekly_min", 2400))),
@@ -811,10 +813,49 @@ def compact_required(manifest_path: str, doc: dict) -> str:
     except (OSError, ValueError, TypeError):
         return ""
     ctx, transcript = cur
+    name = "context_warn"
+    if cap and ctx > cap and _large_window(transcript):
+        cap, name = int(load_budget(doc).get("context_warn_1m") or cap), "context_warn_1m"
     if cap and ctx > cap:
-        return (f"main session context is {ctx:,} tokens, over context_warn {cap:,} ({Path(transcript).name}); "
+        return (f"main session context is {ctx:,} tokens, over {name} {cap:,} ({Path(transcript).name}); "
                 "every call re-reads it")
     return ""
+
+
+SMALL_WINDOW = 200_000
+
+
+def _large_window(transcript: str) -> bool:
+    """I116: the main session has a 1M-token context window. Said by ADLC_CONTEXT_WINDOW, by a `[1m]` model id, or
+    shown by a call in the transcript's tail that already held more than a 200k window can."""
+    try:
+        if int(os.environ.get("ADLC_CONTEXT_WINDOW") or 0) >= 1_000_000:
+            return True
+    except ValueError:
+        pass
+    try:
+        with Path(transcript).open("rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - 2_000_000))
+            tail = fh.read().decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return False
+    for line in tail:
+        if '"usage"' not in line:
+            continue
+        try:
+            msg = (json.loads(line) or {}).get("message")
+        except ValueError:
+            continue
+        if not isinstance(msg, dict):
+            continue
+        if "[1m]" in str(msg.get("model") or "").lower():
+            return True
+        u = msg.get("usage")
+        if isinstance(u, dict) and sum(int(u.get(k) or 0) for k in
+                                       ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")) > SMALL_WINDOW:
+            return True
+    return False
 
 
 def compact_hint(manifest_path: str) -> str:

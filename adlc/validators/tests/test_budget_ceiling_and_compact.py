@@ -122,10 +122,10 @@ def _session(tmp_path, *contexts):
 def test_forward_transition_with_a_long_main_context_waits_for_compact(tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDECODE", "1")
     monkeypatch.delenv("ADLC_SUBAGENT", raising=False)
-    m, tr = _session(tmp_path, 120_000, 389_320)
+    m, tr = _session(tmp_path, 120_000, 489_320)       # I116: over context_warn_1m too (a call past 200k shows 1M)
     res = manifest.transition(m, "DESIGN")
     f = [x for x in res.findings if x.rule_id == "USE-019"][0]
-    assert f.severity == BLOCK and "389,320" in f.message and "/compact" in f.remediation
+    assert f.severity == BLOCK and "489,320" in f.message and "/compact" in f.remediation
     with tr.open("a", encoding="utf-8") as fh:                          # after /compact the next call is small
         fh.write(_call(62_000, "m9") + "\n")
     assert "USE-019" not in ids(manifest.transition(m, "DESIGN"))
@@ -146,3 +146,39 @@ def test_no_transcript_means_no_compact_check(tmp_path, monkeypatch):
     m = write(tmp_path, doc())
     assert usage.current_context(m, json.loads(Path(m).read_text())) is None
     assert "USE-019" not in ids(manifest.transition(m, "DESIGN"))
+
+
+# --- I116: a 1M-context session compacts at context_warn_1m, a 200k session still at context_warn -------------------
+
+def test_a_1m_session_is_not_held_at_150k(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.delenv("ADLC_SUBAGENT", raising=False)
+    monkeypatch.setenv("ADLC_CONTEXT_WINDOW", "1000000")
+    m, _ = _session(tmp_path, 179_000)                                  # PMS-INTO-ADMIN's second forced compact
+    assert "USE-019" not in ids(manifest.transition(m, "DESIGN"))
+
+
+def test_a_call_past_200k_shows_the_1m_window(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.delenv("ADLC_SUBAGENT", raising=False)
+    monkeypatch.delenv("ADLC_CONTEXT_WINDOW", raising=False)
+    m, _ = _session(tmp_path, 260_000, 30_000, 179_000)                 # compacted once, growing again
+    assert "USE-019" not in ids(manifest.transition(m, "DESIGN"))
+
+
+def test_a_200k_session_still_compacts_at_context_warn(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.delenv("ADLC_SUBAGENT", raising=False)
+    monkeypatch.delenv("ADLC_CONTEXT_WINDOW", raising=False)
+    m, _ = _session(tmp_path, 120_000, 179_000)
+    f = [x for x in manifest.transition(m, "DESIGN").findings if x.rule_id == "USE-019"][0]
+    assert f.severity == BLOCK and "context_warn 150,000" in f.message
+
+
+def test_a_1m_session_past_context_warn_1m_still_compacts(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.delenv("ADLC_SUBAGENT", raising=False)
+    monkeypatch.setenv("ADLC_CONTEXT_WINDOW", "1000000")
+    m, _ = _session(tmp_path, 420_000)
+    f = [x for x in manifest.transition(m, "DESIGN").findings if x.rule_id == "USE-019"][0]
+    assert f.severity == BLOCK and "context_warn_1m 400,000" in f.message
