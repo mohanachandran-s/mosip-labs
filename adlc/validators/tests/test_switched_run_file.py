@@ -117,3 +117,18 @@ def test_the_switch_inside_the_recorded_command_also_passes(tmp_path):
     res = evidence.capture(str(r), str(out), [sys.executable, "-c", code], switched=["deps/wiremock/rig.json"])
     assert res.status == "PASS", res.to_text()
     assert evidence.run(str(out), str(r)).status == "PASS"
+
+
+def test_a_secrets_allow_list_edit_keeps_run_records_current(tmp_path):
+    """I115: the allow-list is read by the secrets gate when it runs; no recorded run depends on it."""
+    r = _repo(tmp_path)
+    (r / ".adlc").mkdir()
+    allow = r / ".adlc" / "secrets-allow.txt"
+    allow.write_text("# reviewed\n", encoding="utf-8")
+    git(r, "add", ".adlc/secrets-allow.txt")
+    rec, res = _run(tmp_path, r, name="unit.json")
+    assert res.status == "PASS", res.to_text()
+    allow.write_text("# reviewed\nsha256:abc  # local keystore password\n", encoding="utf-8")
+    assert evidence.run(rec, str(r)).status == "PASS"
+    (r / ".adlc" / "module.yaml").write_text("module: x\n", encoding="utf-8")          # other control files still count
+    assert "EVD-002" in ids(evidence.run(rec, str(r)))
