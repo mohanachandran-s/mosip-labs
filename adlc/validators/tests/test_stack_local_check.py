@@ -51,3 +51,23 @@ def test_wrapper_that_starts_a_stack_is_refused(tmp_path):
     script.write_text("docker compose up -d\n", encoding="utf-8")
     res = evidence.capture(str(repo), str(tmp_path / "evidence" / "stack.json"), ["bash", str(script)])
     assert res.status == "FAIL" and "STK-001" in ids(res)
+
+
+def test_openapi_display_links_do_not_count_but_real_hosts_still_block(tmp_path):
+    """B185: the licence and contact links shown in Swagger are not addresses the service connects to."""
+    repo = tmp_path / "svc"
+    repo.mkdir()
+    props = repo / "application.properties"
+    props.write_text("openapi.info.license.url=https://docs.mosip.io/platform/license\n"
+                     "openapi.info.contact.url: https://mosip.io/contact\n"
+                     "springdoc.api-docs.info.termsOfService=https://mosip.io/terms\n"
+                     "openapi.info.license.name=MPL 2.0\n", encoding="utf-8")
+    assert stack.foreign_hosts(repo) == []
+    # an OpenAPI server URL, and any other key, still blocks
+    props.write_text(props.read_text(encoding="utf-8")
+                     + "openapi.service.servers[0].url=https://qa.mosip.net/v1/admin\n"
+                       "mosip.kernel.auth.url=https://dev.example.com/v1/authmanager\n", encoding="utf-8")
+    assert stack.foreign_hosts(repo) == ["application.properties: qa.mosip.net",
+                                         "application.properties: dev.example.com"]
+    res = evidence.capture(str(repo), str(tmp_path / "evidence" / "stack.json"), ["docker", "compose", "up", "-d"])
+    assert res.status == "FAIL" and "STK-001" in ids(res)

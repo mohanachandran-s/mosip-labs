@@ -6,6 +6,10 @@ B122: a command that only reads the compose model (`docker compose config`, ps, 
 logs) starts nothing and reaches nothing, so it is not checked. A command that runs a script file is checked by
 what the script runs, so a wrapper script no longer hides a `docker compose up`. Comment lines are not config, and a
 one-label host that is a service of a compose file in the repository is the internal compose network.
+
+B185: an OpenAPI/Swagger metadata link (`openapi.info.license.url`, `springdoc...contact.url`, terms of service,
+external docs) is a link shown in the API page, not an address the service connects to, so its host is not counted.
+Server, gateway and every other URL keys are checked as before.
 """
 from __future__ import annotations
 
@@ -23,6 +27,9 @@ OTHER_LOCAL = re.compile(r"(?i)(spring-boot:run|bootrun)")
 SCRIPT = re.compile(r"(?i)\.(sh|bash|ps1|cmd|bat|py)$")
 COMMENT = re.compile(r"^\s*(#|!|//)")
 SERVICE = re.compile(r"^[ 	]{2,4}([A-Za-z0-9][A-Za-z0-9_.-]*):\s*$", re.M)
+DISPLAY_ONLY = re.compile(
+    r"(?i)^\s*(?:openapi|springdoc|swagger|mosip\.openapi)[\w.\-\[\]]*?\."
+    r"(?:license|contact|external-?docs|terms-?of-?service)(?:\.url)?\s*[=:]")
 NAMES = ("application.properties", "application.yml", "application.yaml", "docker-compose.yml",
          "docker-compose.yaml", ".env")
 
@@ -90,7 +97,8 @@ def foreign_hosts(root: str | Path) -> list[str]:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        text = "\n".join(line for line in text.splitlines() if not COMMENT.match(line))
+        text = "\n".join(line for line in text.splitlines()
+                          if not COMMENT.match(line) and not DISPLAY_ONLY.match(line))
         for host in HOST.findall(text):
             host = host.strip("[]")
             if host.count(":") == 1:
