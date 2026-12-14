@@ -96,6 +96,19 @@ def module_profile(module_root: str, profile: str | None) -> str:
     return str(path)
 
 
+def token_count(text: str) -> int:
+    """I111: a token count as an integer or with a K/M/G suffix (`75M`, `1.5G`, `250k`), as people write budgets."""
+    raw = str(text).strip().replace("_", "").replace(",", "")
+    scale = {"k": 1_000, "m": 1_000_000, "g": 1_000_000_000}.get(raw[-1:].lower(), 1)
+    try:
+        value = float(raw[:-1] if scale > 1 else raw)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a token count: write 140000000, 140M or 1.5G") from None
+    if value <= 0:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a positive token count")
+    return int(round(value * scale))
+
+
 def task_arg(p: argparse.ArgumentParser) -> None:
     p.add_argument("--id", dest="task_id", help="default: the active task"); p.add_argument("--manifest")
 
@@ -440,7 +453,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--targets", help="comma-separated finding ids the user named")
     p.add_argument("--gates", help="standing approval: comma-separated gates")
     p.add_argument("--expires", help="standing approval: ISO timestamp")
-    p.add_argument("--budget-limit", type=int, help="token_budget exception: the new per-task ceiling (tokens, the budget metric)")
+    p.add_argument("--budget-limit", type=token_count, metavar="TOKENS",
+                   help="token_budget exception: the new per-task ceiling (tokens, the budget metric): 140000000, 140M, 1.5G")
     p = sub.add_parser("tracker", help="tracker link, waive, or preview")
     p.add_argument("action", choices=["waive", "link", "preview"]); task_arg(p)
     p.add_argument("--approver"); p.add_argument("--reason")
