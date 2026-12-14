@@ -115,12 +115,17 @@ def generated_patterns(repo: str | Path) -> list[str]:
     return patterns
 
 
+# I115: files only ADLC's own gates read, at gate time, so no build, test or stack run can depend on them. A change to
+# one (a reviewed secrets allow-list entry) must not make every recorded run stale (EVD-002) and force a full re-run.
+CONTROL_ONLY = ["**/.adlc/secrets-allow.txt"]
+
+
 def dirty_paths(repo: str | Path, switched: list[str] | tuple = ()) -> list[str]:
     """Paths of the uncommitted state (tracked diff vs HEAD + untracked), generated files left out: what a run tested
     beyond its commit, so a later check can tell whether only inert files changed (EVD-019). `switched`: repo-relative
     paths a run switches and restores (EVD-025), left out too."""
     root = top(repo)
-    skip = generated_patterns(repo)
+    skip = generated_patterns(repo) + CONTROL_ONLY
     names = set(git(root, "diff", "--name-only", "HEAD").splitlines())
     names |= set(git(root, "ls-files", "--others", "--exclude-standard").splitlines())
     return sorted(n for n in names if n and not path_ignored(n, skip) and n not in set(switched))
@@ -152,7 +157,7 @@ def worktree_digest(repo: str | Path, switched: list[str] | tuple = ()) -> str:
     back at their staged content as of the run's start, so leaving them out hides nothing that is delivered.
     """
     root = top(repo)
-    skip = generated_patterns(repo)
+    skip = generated_patterns(repo) + CONTROL_ONLY
     switched = set(switched)
     names = [n for n in git(root, "diff", "--name-only", "HEAD").splitlines()
              if n and not path_ignored(n, skip) and n not in switched]
