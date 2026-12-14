@@ -712,6 +712,7 @@ def _shell_writes_adlc(command: str) -> str:
         r = root.as_posix()
         if len(r) > 2 and r[1] == ":":
             forms.add(f"/{r[0].lower()}{r[2:]}")              # Git Bash: D:/x -> /d/x
+        scripts = _script_texts(command)
         for form in forms:
             esc = re.escape(form)
             if re.search(_WRITE_INTO + esc, text, re.I):
@@ -720,7 +721,43 @@ def _shell_writes_adlc(command: str) -> str:
                 if re.search(esc, part, re.I) and (re.search(r"\bsed\b.*\s-[a-zA-Z]*i\b", part)
                                                    or re.search(r"(^|\s)(cp|mv|Copy-Item|Move-Item)\s", part)):
                     return form
+            # B183: the same session changed ADLC through `python fix.py` / `python - <<EOF` and made a branch there.
+            named = re.sub(r"(" + esc + r"/bin/adlc(\.cmd)?\b|\b(cd|pushd|Set-Location)\s+['\"]?" + esc
+                           + r"(/validators)?/?(?=['\"]?(\s|$)))", " ", text, flags=re.I)   # running adlc is not a write
+            if re.search(esc, named, re.I) and INTERPRETER.search(text) and CODE_WRITE.search(named):
+                return form
+            inside = False
+            for part in re.split(r"\|\||&&|[;|\n]", text):
+                if re.search(r"(^|\s)(cd|pushd|Set-Location)\s+['\"]?" + esc, part, re.I):
+                    inside = True
+                elif re.search(r"(^|\s)(cd|pushd|Set-Location)\s", part, re.I):
+                    inside = False
+                if GIT_CHANGE.search(part) and (inside or re.search(r"\bgit\s+-C\s+['\"]?" + esc, part, re.I)):
+                    return form
+            for body in scripts:
+                if re.search(esc, body, re.I) and (CODE_WRITE.search(body) or GIT_CHANGE.search(body)):
+                    return form
     return ""
+
+
+# B183: what changes files or the repository when it runs: a write call in a script, or a git command that moves HEAD,
+# makes a branch, or writes a commit or patch. Read-only git (status, log, diff, show) is not here.
+CODE_WRITE = re.compile(r"(open\s*\([^)]*['\"][rb]*[wax+]|\.write_text\s*\(|\.write_bytes\s*\(|\.write\s*\(|shutil\.(copy|move)"
+                        r"|os\.(replace|rename|remove)|Set-Content|Out-File|writeFileSync|fs\.write)", re.I)
+GIT_CHANGE = re.compile(r"\bgit\b[^;&|\n]*?\s(checkout\s+-[bB]|switch\s+-[cC]|branch\s+(?!-)[\w./-]+|commit|apply|am|"
+                        r"cherry-pick|merge|rebase|reset|restore|revert|worktree\s+add|checkout\s+(?!--?\s)\S+)\b")
+INTERPRETER = re.compile(r"(^|[\s;&|(])(python3?|py|node|pwsh|powershell|ruby|perl)(\.exe)?\s", re.I)
+
+
+def _script_texts(command: str) -> list[str]:
+    """The text of each script file the command runs (`python fix.py`, `bash x.sh`), normalised to forward slashes."""
+    out = []
+    for word in re.findall(r"""['"]?([^\s'";|&]+\.(?:py|ps1|sh|js|rb|pl))['"]?""", command):
+        try:
+            out.append(Path(word).read_text(encoding="utf-8", errors="replace").replace("\\", "/"))
+        except OSError:
+            continue
+    return out
 
 
 SOURCE_PATH = r"(?i)(src/|[/\\]test[/\\]|test/)"
