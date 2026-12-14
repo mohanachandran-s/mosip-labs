@@ -286,6 +286,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--role", choices=["baseline", "candidate"], help="baseline: a non-zero exit is INFO, and gates ignore the record")
     p.add_argument("--kind", choices=["build", "unit", "component", "system", "regression", "local-run"],
                    help="which gate this record satisfies when the file name does not say so")
+    p.add_argument("--switched", action="append", default=[], metavar="PATH",
+                   help="a tracked file switched for the run and restored after it (a test gateway mapping): left out "
+                        "of the tree digest; the record's check requires it back at HEAD (EVD-024)")
     p = sub.add_parser("observe", help="watcher session: digest a work session's transcript since the last mark, "
                                         "wait for it to go quiet, or print the command that opens the watcher")
     p.add_argument("obs_session", help="session id, or the transcript .jsonl")
@@ -728,7 +731,7 @@ def main(argv: list[str] | None = None) -> int:
             res = evidence.show(a.record)
         elif a.cmd == "run":
             res = evidence.capture(a.repo, a.out, command, a.report, a.cwd, a.env, a.timeout, a.fail_on,
-                                   a.stall, a.role, a.kind, caller=os.getcwd())
+                                   a.stall, a.role, a.kind, caller=os.getcwd(), switched=a.switched)
         elif a.cmd == "observe":
             from .observe import main_observe
             return main_observe(a)
