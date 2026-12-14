@@ -87,6 +87,12 @@ RAW_SUITE = re.compile(
     r"npm(\.cmd)?\s+t(est)?\b|pytest\b|gradlew?(\.bat)?\s+test\b)",
     re.I,
 )
+# B181: a deploy is a helm/kubectl command that changes a cluster (install, upgrade, apply, ...), read from the code
+# outside quotes, so neither a commit message nor `helm template -f values-live.yaml` is one. The environment word is
+# read with its quotes, so `--kube-context "prod"` is refused too (it slipped through when quotes were dropped).
+PROD_DEPLOY = re.compile(r"(^|[;&|(]|\s)(helm|kubectl)(\.exe)?\s+(?:\S+\s+)*?(install|upgrade|apply|create|delete|"
+                         r"rollout|replace|patch|scale|set|uninstall|rollback|edit|annotate|label)\b")
+
 DUMP_CMD = re.compile(
     r"(^|[\s;&|])(cat|type|less|more|get-content|gc)(\.exe)?\s+",
     re.I,
@@ -316,7 +322,7 @@ def _classify_one(text: str, context: str = "") -> str:
             return "deny_delete"
     if re.search(r"\bgh(\.exe)?\s+pr\s+merge\b", low):
         return "deny_merge"
-    if re.search(r"\b(helm|kubectl)\b", low) and re.search(r"\b(prod|production|live)\b", low):
+    if PROD_DEPLOY.search(low) and re.search(r"\b(prod|production|live)\b", raw):
         return "deny_prod"
     if not _adlc_wrapped(low):
         if DUMP_CMD.search(low) and DUMP_NAME.search(low):
