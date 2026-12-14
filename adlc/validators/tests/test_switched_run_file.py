@@ -32,7 +32,7 @@ def test_a_switched_and_restored_file_keeps_the_record_current(tmp_path):
     rig = r / "deps" / "wiremock" / "rig.json"
     rig.write_text('{"to": "8098"}\n', encoding="utf-8")                       # gateway switched for the run
     rec, res = _run(tmp_path, r, ["deps/wiremock/rig.json"])
-    assert res.status == "PASS" and "EVD-024" in ids(res), res.to_text()
+    assert res.status == "PASS" and "EVD-025" in ids(res), res.to_text()
     git(r, "checkout", "--", "deps/wiremock/rig.json")                          # restored after the run
     res = evidence.run(rec, str(r))
     assert res.status == "PASS" and "EVD-002" not in ids(res), res.to_text()
@@ -51,7 +51,7 @@ def test_a_switched_file_left_changed_blocks(tmp_path):
     (r / "deps" / "wiremock" / "rig.json").write_text('{"to": "8098"}\n', encoding="utf-8")
     rec, _ = _run(tmp_path, r, ["deps/wiremock/rig.json"])
     res = evidence.run(rec, str(r))                                             # never restored
-    assert res.status == "FAIL" and "EVD-024" in ids(res)
+    assert res.status == "FAIL" and "EVD-025" in ids(res)
 
 
 def test_any_other_change_after_the_run_still_blocks(tmp_path):
@@ -69,7 +69,7 @@ def test_source_untracked_or_missing_files_cannot_be_switched(tmp_path):
     (r / "notes.json").write_text("{}\n", encoding="utf-8")
     for path in ("src/A.java", "notes.json", "deps/none.json"):
         _, res = _run(tmp_path, r, [path], name=f"system-tests-{path.replace('/', '-')}")
-        assert res.status == "FAIL" and "EVD-024" in ids(res), path
+        assert res.status == "FAIL" and "EVD-025" in ids(res), path
 
 
 def _branch_changes_the_mapping(r):
@@ -88,7 +88,7 @@ def test_a_file_the_branch_changes_is_checked_against_its_staged_content(tmp_pat
     assert res.status == "PASS", res.to_text()
     rig.write_text('{"to": "8086", "stubs": 4}\n', encoding="utf-8")       # gateway switched back
     res = evidence.run(rec, str(r))
-    assert res.status == "PASS" and "EVD-024" in ids(res), res.to_text()
+    assert res.status == "PASS" and "EVD-025" in ids(res), res.to_text()
 
 
 def test_restoring_to_head_instead_of_the_branch_version_blocks(tmp_path):
@@ -96,7 +96,7 @@ def test_restoring_to_head_instead_of_the_branch_version_blocks(tmp_path):
     rig = _branch_changes_the_mapping(r)
     rec, _ = _run(tmp_path, r, ["deps/wiremock/rig.json"])
     rig.write_text('{"to": "8086"}\n', encoding="utf-8")                   # HEAD's content, not the branch's
-    assert "EVD-024" in ids(evidence.run(rec, str(r))) and evidence.run(rec, str(r)).status == "FAIL"
+    assert "EVD-025" in ids(evidence.run(rec, str(r))) and evidence.run(rec, str(r)).status == "FAIL"
 
 
 def test_a_restaged_switched_file_blocks(tmp_path):
@@ -105,7 +105,7 @@ def test_a_restaged_switched_file_blocks(tmp_path):
     rec, _ = _run(tmp_path, r, ["deps/wiremock/rig.json"])
     git(r, "add", "deps/wiremock/rig.json")                                 # the switched state staged for delivery
     res = evidence.run(rec, str(r))
-    assert res.status == "FAIL" and "EVD-024" in ids(res)
+    assert res.status == "FAIL" and "EVD-025" in ids(res)
 
 
 def test_the_switch_inside_the_recorded_command_also_passes(tmp_path):

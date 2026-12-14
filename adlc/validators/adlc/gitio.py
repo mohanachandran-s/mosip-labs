@@ -118,7 +118,7 @@ def generated_patterns(repo: str | Path) -> list[str]:
 def dirty_paths(repo: str | Path, switched: list[str] | tuple = ()) -> list[str]:
     """Paths of the uncommitted state (tracked diff vs HEAD + untracked), generated files left out: what a run tested
     beyond its commit, so a later check can tell whether only inert files changed (EVD-019). `switched`: repo-relative
-    paths a run switches and restores (EVD-024), left out too."""
+    paths a run switches and restores (EVD-025), left out too."""
     root = top(repo)
     skip = generated_patterns(repo)
     names = set(git(root, "diff", "--name-only", "HEAD").splitlines())
@@ -147,7 +147,7 @@ def worktree_digest(repo: str | Path, switched: list[str] | tuple = ()) -> str:
     """Hash of the uncommitted state (tracked diff vs HEAD + untracked file contents). Identifies what was tested.
 
     Generated files (`generated_patterns`) are left out, so a build that writes `git.properties` does not make
-    the evidence look stale. `switched` (B186, EVD-024): exact repo-relative paths of tracked files the run switched
+    the evidence look stale. `switched` (B186, EVD-025): exact repo-relative paths of tracked files the run switched
     for its length and restores afterwards (a test gateway mapping); the check that reads the record requires them
     back at their staged content as of the run's start, so leaving them out hides nothing that is delivered.
     """
