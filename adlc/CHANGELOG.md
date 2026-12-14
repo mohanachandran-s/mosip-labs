@@ -9,6 +9,62 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 1.4.0
+
+MINOR. Fixes from a three-day service consolidation (PMS into admin-services), ported from the 0.13.1 fixes that were
+never released, and the gaps it found. Two rules are stricter: GRD-020 now also sees a script or a git command that
+changes ADLC, and GRD-023 refuses `tail -f /dev/null`. A service consolidation decides two more checklist items. Tasks
+in progress continue; one past DESIGN does not need the new decisions until it reaches a CON-001 check again.
+
+**Evidence and gates**
+
+- **`adlc run --switched <file>` (B186, EVD-025).** A rig run that switches a tracked file for its length (the test
+  gateway mapping `run-local-stack.sh gateway app` rewrites) had a tree digest no clean tree could match, so the
+  system_tests gate refused every passing rig run as stale. The named file is left out of the digest; the record stores
+  its staged blob at the start of the run, and checking the record needs the file back at that content. Only a tracked
+  file outside any `src/` folder can be named. A branch change to the file must be staged before the run.
+- **COMMIT_PR's base comparison follows renames (B187).** The practice findings that gate COMMIT_PR are matched with the
+  base by rule and message, and the message starts with the file path, so code a task moved never matched its own base
+  finding: 29 blocks on a module move. A finding in a moved file (`git diff -M`) now matches under the old path and is a
+  WARN that names it. A changed finding, or the same finding in another file, still blocks.
+- **CON-002 reads the newest record of each analysis (B182).** A superseded FAIL from an earlier milestone blocked although
+  the latest record of the same analysis passed. Records are grouped by what they analysed (their inputs, without the
+  decisions); a record of another module still counts on its own.
+- **`adlc beans --decision <Type>[=<why>]` (B182).** A provider type that changed between the trees and has a recorded
+  decision is INFO; without one it still blocks, and the message names the option.
+- **A secrets allow-list edit keeps run records current (I115).** `.adlc/secrets-allow.txt` is read by the secrets gate
+  when it runs, so it is left out of the tree digest; editing it no longer forces the build, the suite and Trivy again.
+- **`fresh-review` summarises an oversized diff stat (B184).** A 1,975-file merge wrote 117,935 characters of
+  `--stat` into the packet, which PKT-001 then refused. Past its share of half `packet_max_chars` the stat becomes the
+  totals, the share per folder and the command for the full list.
+- **STK-001 ignores OpenAPI display links (B185).** `openapi.info.license.url` and the contact, external-docs and
+  terms-of-service links are shown in Swagger, not called. Server URLs and every other key still block.
+- **Retire an incomplete approval (B170); `adlc ac remove` (I96); `mocks` skips the task folder, git and installed
+  packages (B169); the task's Maven cache reads `~/.m2` through the read-only tail (B172); `ci-coverage` reads `mvn -f`
+  and skips a module whose tests moved (B174).** First made for 1.0.1 (PR 184), ported here.
+
+**Commands**
+
+- **`adlc ac link --ac AC-n --test <id> [--kind unit|component|system] [--code <path>]` (I117).** The supported way to
+  trace a criterion; the session that had none hand-edited the manifest. TRC-001/002/007/008 name it.
+- **`adlc wait --file <log> --until <regex> --timeout <s> [--quiet <s>]` (I112).** Waits on a log from Python.
+  `read -t 5 < <(tail -f /dev/null)` loops left 443 `tail.exe` running on Git Bash; GRD-023 refuses that form.
+- **`--budget-limit` takes `140M` or `1.5G` (I111),** and says which format it expects.
+
+**Guards and limits**
+
+- **GRD-020 sees scripts and git changes (B183).** A task session changed ADLC through `python fix.py` and a new branch
+  there; only a direct Edit was refused. A script (file or inline) that names the ADLC root and writes, and a git command
+  that changes it (`git -C <root>` or after `cd <root>`), are refused. Running `bin/adlc` or reading the root is not.
+- **GRD-002 deploy rule (B181).** A helm/kubectl command that changes a cluster is matched as a command, outside quotes,
+  so `helm template -f values-live.yaml` is no deploy; the environment word is read with its quotes, so
+  `--kube-context "prod"` is refused as well.
+- **USE-019 in a 1M-context session (I116).** `context_warn_1m` (400k) applies when `ADLC_CONTEXT_WINDOW` says 1M, the
+  model id has `[1m]`, or a call already held more than 200k. A 200k session still compacts at `context_warn`.
+- **Service consolidation (I109).** CON-001 also needs `local_stack_inventory` (each source stack's services, stubs, DB
+  init and seeds, with keep / port / drop) and `test_baselines` (the recorded source test results the merged run is
+  compared with).
+
 ## 1.3.0
 
 MINOR. A new task carries a handoff, and an exception stays as the person approved it. A task recorded before 1.3.0 is not held to the handoff.
