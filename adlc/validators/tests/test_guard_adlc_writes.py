@@ -43,3 +43,31 @@ def test_shell_writes_into_adlc_block_and_reads_do_not(tmp_path):
                 f"sed -n 1,5p {bash}/core/tools.yaml"):
         assert "GRD-020" not in _rules(guard.check_shell(cmd, m)), cmd
     assert "GRD-020" not in _rules(guard.check_shell(f"echo x > {r}/core/tools.yaml", None))
+
+
+def test_scripts_and_git_changes_into_adlc_block(tmp_path):
+    """B183: PMS-INTO-ADMIN changed ADLC through a Python script and a new branch there; only a direct Edit was caught."""
+    m = _manifest(tmp_path)
+    r = ROOT.as_posix()
+    bash = f"/{r[0].lower()}{r[2:]}" if r[1] == ":" else r
+    script = tmp_path / "fix_beans.py"
+    script.write_text(f"p = '{r}/validators/adlc/capabilities.py'\ns = open(p).read()\nopen(p, 'w').write(s)\n",
+                      encoding="utf-8")
+    for cmd in (f"python {script}",
+                f"python - <<'EOF'\nopen('{r}/validators/adlc/beans.py', 'w').write('x')\nEOF",
+                f"cd {bash} && git checkout -b fix/beans-decision",
+                f"git -C {bash} commit -s -m 'beans takes --decision'",
+                f"cd {bash}/validators && git apply /tmp/fix.patch"):
+        assert "GRD-020" in _rules(guard.check_shell(cmd, m)), cmd
+
+
+def test_running_and_reading_adlc_while_working_elsewhere_is_not_a_write(tmp_path):
+    m = _manifest(tmp_path)
+    r = ROOT.as_posix()
+    bash = f"/{r[0].lower()}{r[2:]}" if r[1] == ":" else r
+    for cmd in (f"{bash}/bin/adlc gates refresh --id T && git commit -s -m 'merge PMS'",
+                f"cd {bash}/validators && python -m adlc observe abc --no-mark",
+                f"git -C {bash} log --oneline -3",
+                f"cd {bash} && git status --short && cd /d/work && git commit -s -m x",
+                f"python - <<'EOF'\nimport json; json.load(open('{r}/core/usage-budget.yaml'))\nEOF"):
+        assert "GRD-020" not in _rules(guard.check_shell(cmd, m)), cmd
