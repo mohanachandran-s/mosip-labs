@@ -463,6 +463,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--title", help="for link: the ticket's title")
     p.add_argument("--system", dest="tracker_system", choices=["github", "jira"],
                    help="for link: the tracker; derived from --url (github.com/.../issues/N, .../browse/KEY-1) when left out")
+    p = sub.add_parser("wait", help="wait until a log matches --until or stops changing, without a child process (I112)")
+    p.add_argument("--file", dest="wait_file", required=True)
+    p.add_argument("--until", dest="wait_until", metavar="REGEX")
+    p.add_argument("--timeout", dest="wait_timeout", type=float, default=600, metavar="SECONDS")
+    p.add_argument("--quiet", dest="wait_quiet", type=float, metavar="SECONDS", help="return once the file is unchanged this long")
     p = sub.add_parser("ac", help="ac add, import, amend, remove or link: record acceptance criteria (amend/remove: "
                                   "the person restates or drops one; link: its tests and code, I117)")
     p.add_argument("action", choices=["add", "import", "amend", "remove", "link"]); task_arg(p)
@@ -760,6 +765,9 @@ def main(argv: list[str] | None = None) -> int:
             res = http_contract.report_claims(a.report_file)
         elif a.cmd == "show":
             res = evidence.show(a.record)
+        elif a.cmd == "wait":
+            from .waitfile import wait
+            res = wait(a.wait_file, a.wait_until, a.wait_timeout, a.wait_quiet)
         elif a.cmd == "run":
             res = evidence.capture(a.repo, a.out, command, a.report, a.cwd, a.env, a.timeout, a.fail_on,
                                    a.stall, a.role, a.kind, caller=os.getcwd(), switched=a.switched)
