@@ -76,3 +76,48 @@ def test_base_tree_is_cached_and_leaves_the_worktree_alone(tmp_path):
     assert first is not None and (first / "src/main/resources/bootstrap.properties").is_file()
     assert manifest._base_tree(str(repo), base) == first
     assert git(repo, "status", "--porcelain") == before
+
+
+# --- B187: a finding in a file the task moved is matched under the file's old name -------------------------------
+
+def _merge_into(tmp_path):
+    """A service merge: the whole `old/` module moves to `merged/`, as PMS moved into admin-services."""
+    r = tmp_path / "svc"
+    (r / "old/src/main/resources").mkdir(parents=True)
+    (r / "old/src/main/resources/bootstrap.properties").write_text(ACT + "a=1\n", encoding="utf-8")
+    git(tmp_path, "init", "-q", str(r))
+    base = commit_all(r, "base")
+    (r / "merged/src/main/resources").mkdir(parents=True)
+    git(r, "mv", "old/src/main/resources/bootstrap.properties", "merged/src/main/resources/bootstrap.properties")
+    return r, base
+
+
+def test_a_finding_in_a_moved_file_is_a_warning_not_a_block(tmp_path):
+    repo, base = _merge_into(tmp_path)
+    (act,) = _practice_findings(repo, base)
+    assert act.severity == WARN
+    assert "old/src/main/resources/bootstrap.properties, moved by this task" in act.message
+
+
+def test_a_new_finding_in_a_moved_file_still_blocks(tmp_path):
+    repo, base = _merge_into(tmp_path)
+    (repo / "merged/src/main/resources/bootstrap.properties").write_text(
+        "management.endpoints.web.exposure.include=health,restart\na=1\n", encoding="utf-8")   # changed exposure
+    (act,) = _practice_findings(repo, base)
+    assert act.severity == BLOCK
+
+
+def test_the_same_finding_in_a_different_file_still_blocks(tmp_path):
+    """A rename covers the moved file only: copying a finding into another file is new in that file."""
+    repo, base = _merge_into(tmp_path)
+    (repo / "merged/src/main/resources/application.properties").write_text(ACT, encoding="utf-8")
+    found = {f.message.split(":")[0]: f.severity for f in _practice_findings(repo, base)}
+    assert found["merged/src/main/resources/bootstrap.properties"] == WARN
+    assert found["merged/src/main/resources/application.properties"] == BLOCK
+
+
+def test_renamed_rewrites_only_a_moved_path():
+    renames = {"new/A.java": "old/A.java"}
+    assert manifest._renamed("new/A.java: x", renames) == "old/A.java: x"
+    assert manifest._renamed("other/B.java: x", renames) == "other/B.java: x"
+    assert manifest._renamed("no path here", renames) == "no path here"
