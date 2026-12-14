@@ -36,7 +36,8 @@ needs no guess of the total run time. The record says `stopped` and why.
   EVD-022  a unit run that exits 0 with no tests in its log or reports (B159)           BLOCK
   EVD-023  the unit_tests record ran fewer tests than baseline-unit.json (B168)          BLOCK in the gate
   EVD-024  a run declared a tracked file it switches and restores (--switched, B186)  INFO when recorded; BLOCK
-           when the file is not back at HEAD (or is product source) when the record is checked
+           when the file is not back at its staged content as of the run's start (or is product source) when the
+           record is checked
 Inert files: `*.md`, `*.adoc`, `docs/**`, LICENSE, NOTICE, `.adlc-work/**`, plus `evidence.inert` in module.yaml. A record
 made before 0.12.0 has no `dirty_paths`, so for it any change is stale, as before.
 """
@@ -556,6 +557,26 @@ def _only_inert_changes(rec: dict, repo: str) -> list[str]:
     return sorted(paths)
 
 
+def _not_restored(rec: dict, repo: str, swapped: list[str]) -> list[str]:
+    """B186: switched files whose content now differs from the staged blob recorded when the run started. A record
+    from before `switched_index` falls back to the stricter test: no change against HEAD at all."""
+    from .gitio import dirty_paths as _dirty, git as _git, top as _top
+    start = rec.get("switched_index") or {}
+    try:
+        if not start:
+            return sorted(set(swapped) & set(_dirty(repo)))
+        root = _top(repo)
+        left = []
+        for p in swapped:
+            f = root / p
+            now = _git(root, "hash-object", "--", p).strip() if f.is_file() else ""
+            if not now or now != start.get(p):
+                left.append(p)
+        return left
+    except RuntimeError:
+        return list(swapped)
+
+
 def _switched_paths(repo: str, cwd: str | None, given: list[str]) -> tuple[list[str], str]:
     """B186: `--switched` paths as repo-relative names, or the reason one is refused. Only a tracked file outside any
     `src/` folder qualifies: a run-time switch (a test gateway mapping), never product or test source."""
@@ -661,9 +682,15 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
            "dirty_paths": dirty_paths(repo, swapped),
            "exclude_digest": _exclude_digest(repo), "log": str(log.resolve())}
     if swapped:
+        from .gitio import git as _git, top as _top
+        root = _top(repo)
         rec["switched_paths"] = swapped
+        # B186: the staged blob is the file's delivered state, whether the switch happens before `adlc run` or
+        # inside its command, and whether or not the branch changes the file. The check requires it back there.
+        rec["switched_index"] = {p: _git(root, "rev-parse", f":{p}").strip() for p in swapped}
         res.add("EVD-024", INFO, "left out of the tree digest as switched for the run and restored after it: "
-                                 + ", ".join(swapped) + " (the record's check requires them back at HEAD)")
+                                 + ", ".join(swapped) + " (the record's check requires them back at their staged "
+                                 "content as it was when the run started)")
     if role:
         rec["role"] = role
     if kind:
@@ -898,17 +925,16 @@ def run(record: str, repo: str) -> Result:
         res.add("EVD-001", BLOCK, f"record misses {', '.join(missing)} (produce it with `adlc run`)")
     swapped = [str(p) for p in (rec.get("switched_paths") or [])]
     if swapped:
-        from .gitio import dirty_paths as _dirty
-        try:
-            left = sorted(set(swapped) & set(_dirty(repo)))
-        except RuntimeError:
-            left = swapped
+        left = _not_restored(rec, repo, swapped)
         bad = [p for p in swapped if "src" in p.split("/")[:-1]]
         if left or bad:
-            res.add("EVD-024", BLOCK, "a file the run switched is not back at HEAD: " + ", ".join(left or bad),
-                    remediation="restore it (git checkout -- <file>) so the tree matches what is delivered, then check again")
+            where = "its staged content at the run's start" if rec.get("switched_index") else "HEAD"
+            res.add("EVD-024", BLOCK, f"a file the run switched is not back at {where}: " + ", ".join(left or bad),
+                    remediation="switch it back (for the rig gateway: run-local-stack.sh gateway 8086), so the tree "
+                                "matches what is delivered, then check again; if the branch's own change to it is "
+                                "unstaged, stage it (git add) and re-run")
         else:
-            res.add("EVD-024", INFO, "switched for the run, back at HEAD now: " + ", ".join(swapped))
+            res.add("EVD-024", INFO, "switched for the run, restored now: " + ", ".join(swapped))
     try:
         stale = ""
         if rec.get("commit") and rec["commit"] != head(repo):
