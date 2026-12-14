@@ -31,6 +31,9 @@ from .result import BLOCK, INFO, WARN, Result
 CHECKLIST = (
     "helm_ingress", "both_property_sets", "bean_clash", "swagger", "security_advice",
     "scheduler", "dockerfiles", "ci_urls", "api_test_urls", "rollback_charts", "local_run",
+    # I109: merging two local stacks dropped PMS's working mocks and stub DBs with no inventory, and the plan said there
+    # were no base API-test results although PMS's README recorded 1955/1955: about 2 h to rediscover both.
+    "local_stack_inventory", "test_baselines",
 )
 CONSOLIDATION_EVIDENCE = (("compatibility*.json", "adlc compatibility --repo <merged> --ref <base> --out "
                            "<task>/evidence/compatibility.json --retired <old service name>"),

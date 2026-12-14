@@ -20,7 +20,10 @@ entry_guards:
 notes: >-
   test_integrity runs with --strict, as for a refactor (a moved test is a rename, not a change). Leaving DESIGN needs a
   decision (`adlc decision add`) for each of helm_ingress, both_property_sets, bean_clash, swagger,
-  security_advice, scheduler, dockerfiles, ci_urls, api_test_urls, rollback_charts and local_run (CON-001). Before
+  security_advice, scheduler, dockerfiles, ci_urls, api_test_urls, rollback_charts, local_run,
+  local_stack_inventory (every compose service, stub, DB init and seed of each source local stack, with keep / port /
+  drop and why) and test_baselines (the recorded test results of each source, from READMEs or evidence, that the
+  merged run is compared with; "none recorded" only after looking) (CON-001). Before
   IMPLEMENTATION_REVIEW and COMMIT_PR, evidence/compatibility.json, config-merge*.json and beans*.json from
   `adlc compatibility`, `adlc config-merge --out` and `adlc beans --out` on the old trees and the merged
   tree (CON-002). A local_run decision other than "not needed" needs a passing evidence/local-run*.json

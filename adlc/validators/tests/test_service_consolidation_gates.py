@@ -212,3 +212,9 @@ def test_a_later_record_of_the_same_analysis_replaces_an_earlier_fail(tmp_path):
     assert len(gaps) == 1 and "beans-pms.json is FAIL" in gaps[0][0]
     os.utime(new, (500, 500))                       # the FAIL is the newer one: it blocks again
     assert any("beans-m3.json is FAIL" in g[0] for g in capabilities.consolidation_evidence(ev))
+
+
+def test_local_stack_inventory_and_test_baselines_are_checklist_decisions():
+    """I109: the merge plan lists each source stack's components and the source test results it compares with."""
+    missing = capabilities.missing_decisions({"task_type": "service-consolidation", "decisions": []})
+    assert {"local_stack_inventory", "test_baselines"} <= set(missing)
