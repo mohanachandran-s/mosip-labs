@@ -115,14 +115,15 @@ def generated_patterns(repo: str | Path) -> list[str]:
     return patterns
 
 
-def dirty_paths(repo: str | Path) -> list[str]:
+def dirty_paths(repo: str | Path, switched: list[str] | tuple = ()) -> list[str]:
     """Paths of the uncommitted state (tracked diff vs HEAD + untracked), generated files left out: what a run tested
-    beyond its commit, so a later check can tell whether only inert files changed (EVD-019)."""
+    beyond its commit, so a later check can tell whether only inert files changed (EVD-019). `switched`: repo-relative
+    paths a run switches and restores (EVD-024), left out too."""
     root = top(repo)
     skip = generated_patterns(repo)
     names = set(git(root, "diff", "--name-only", "HEAD").splitlines())
     names |= set(git(root, "ls-files", "--others", "--exclude-standard").splitlines())
-    return sorted(n for n in names if n and not path_ignored(n, skip))
+    return sorted(n for n in names if n and not path_ignored(n, skip) and n not in set(switched))
 
 
 PATHSPEC_CHARS = 6000
@@ -142,15 +143,19 @@ def _path_chunks(names: list[str], limit: int = PATHSPEC_CHARS) -> list[list[str
     return chunks
 
 
-def worktree_digest(repo: str | Path) -> str:
+def worktree_digest(repo: str | Path, switched: list[str] | tuple = ()) -> str:
     """Hash of the uncommitted state (tracked diff vs HEAD + untracked file contents). Identifies what was tested.
 
     Generated files (`generated_patterns`) are left out, so a build that writes `git.properties` does not make
-    the evidence look stale.
+    the evidence look stale. `switched` (B186, EVD-024): exact repo-relative paths of tracked files the run switched
+    for its length and restores afterwards (a test gateway mapping); the check that reads the record requires them
+    back at HEAD, so leaving them out hides nothing that is delivered.
     """
     root = top(repo)
     skip = generated_patterns(repo)
-    names = [n for n in git(root, "diff", "--name-only", "HEAD").splitlines() if n and not path_ignored(n, skip)]
+    switched = set(switched)
+    names = [n for n in git(root, "diff", "--name-only", "HEAD").splitlines()
+             if n and not path_ignored(n, skip) and n not in switched]
     blob = "".join(git(root, "diff", "--binary", "HEAD", "--", *chunk) for chunk in _path_chunks(names))
     h = hashlib.sha256(blob.encode("utf-8", "replace"))
     for path in sorted(git(root, "ls-files", "--others", "--exclude-standard").splitlines()):

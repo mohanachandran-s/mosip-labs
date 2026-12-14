@@ -35,6 +35,8 @@ needs no guess of the total run time. The record says `stopped` and why.
            unit_tests / component_tests gate (B112)
   EVD-022  a unit run that exits 0 with no tests in its log or reports (B159)           BLOCK
   EVD-023  the unit_tests record ran fewer tests than baseline-unit.json (B168)          BLOCK in the gate
+  EVD-024  a run declared a tracked file it switches and restores (--switched, B186)  INFO when recorded; BLOCK
+           when the file is not back at HEAD (or is product source) when the record is checked
 Inert files: `*.md`, `*.adoc`, `docs/**`, LICENSE, NOTICE, `.adlc-work/**`, plus `evidence.inert` in module.yaml. A record
 made before 0.12.0 has no `dirty_paths`, so for it any change is stale, as before.
 """
@@ -554,6 +556,32 @@ def _only_inert_changes(rec: dict, repo: str) -> list[str]:
     return sorted(paths)
 
 
+def _switched_paths(repo: str, cwd: str | None, given: list[str]) -> tuple[list[str], str]:
+    """B186: `--switched` paths as repo-relative names, or the reason one is refused. Only a tracked file outside any
+    `src/` folder qualifies: a run-time switch (a test gateway mapping), never product or test source."""
+    if not given:
+        return [], ""
+    from .gitio import git, top
+    root = top(repo)
+    out = []
+    for item in given:
+        p = Path(item)
+        cands = [p] if p.is_absolute() else [Path(cwd or repo) / p, Path(repo) / p, root / p]
+        found = next((c for c in cands if c.is_file()), None)
+        if found is None:
+            return [], f"--switched {item}: no such file"
+        try:
+            rel = found.resolve().relative_to(root.resolve()).as_posix()
+        except ValueError:
+            return [], f"--switched {item}: outside the repository"
+        if "src" in rel.split("/")[:-1]:
+            return [], f"--switched {rel}: product or test source cannot be switched out of the digest"
+        if not git(root, "ls-files", "--", rel).strip():
+            return [], f"--switched {rel}: not a tracked file"
+        out.append(rel)
+    return sorted(set(out)), ""
+
+
 def _system_preflight(out: str, cwd: str, command: str = "") -> str:
     """What the system_tests gate (SYS-001/002) would refuse, checked before a long stack run (I55)."""
     outp = Path(out).resolve()
@@ -579,7 +607,7 @@ def _system_preflight(out: str, cwd: str, command: str = "") -> str:
 def capture(repo: str, out: str, command: list[str], report: str | None = None, cwd: str | None = None,
             env: list[str] | None = None, timeout_min: float | None = None, fail_on: str | None = None,
             stall_min: float | None = None, role: str | None = None, kind: str | None = None,
-            caller: str | None = None) -> Result:
+            caller: str | None = None, switched: list[str] | None = None) -> Result:
     res = Result("run", inputs={"repo": repo, "command": " ".join(command)})
     if not command:
         return Result.not_run("run", "no command given (put it after --)")
@@ -618,14 +646,24 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
     cwd, space_note = _place_cwd(repo, cwd)
     if space_note:
         res.add("EVD-011", INFO, space_note)
+    swapped, why = _switched_paths(repo, cwd, switched or [])
+    if why:
+        res.add("EVD-024", BLOCK, f"not started: {why}",
+                remediation="--switched takes a tracked file outside src/ that the run switches and restores")
+        return res.finish()
     outp = Path(out)
     outp.parent.mkdir(parents=True, exist_ok=True)
     log = outp.with_suffix(".log")
     rec = {"command": " ".join(command), "argv": command, "cwd": str(Path(cwd or repo).resolve()),
            "repo": str(Path(repo).resolve()),
            "started_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-           "commit": head(repo), "worktree_digest": worktree_digest(repo), "dirty_paths": dirty_paths(repo),
+           "commit": head(repo), "worktree_digest": worktree_digest(repo, swapped),
+           "dirty_paths": dirty_paths(repo, swapped),
            "exclude_digest": _exclude_digest(repo), "log": str(log.resolve())}
+    if swapped:
+        rec["switched_paths"] = swapped
+        res.add("EVD-024", INFO, "left out of the tree digest as switched for the run and restored after it: "
+                                 + ", ".join(swapped) + " (the record's check requires them back at HEAD)")
     if role:
         rec["role"] = role
     if kind:
@@ -858,11 +896,24 @@ def run(record: str, repo: str) -> Result:
     missing = [k for k in REQUIRED if rec.get(k) in (None, "")]
     if missing:
         res.add("EVD-001", BLOCK, f"record misses {', '.join(missing)} (produce it with `adlc run`)")
+    swapped = [str(p) for p in (rec.get("switched_paths") or [])]
+    if swapped:
+        from .gitio import dirty_paths as _dirty
+        try:
+            left = sorted(set(swapped) & set(_dirty(repo)))
+        except RuntimeError:
+            left = swapped
+        bad = [p for p in swapped if "src" in p.split("/")[:-1]]
+        if left or bad:
+            res.add("EVD-024", BLOCK, "a file the run switched is not back at HEAD: " + ", ".join(left or bad),
+                    remediation="restore it (git checkout -- <file>) so the tree matches what is delivered, then check again")
+        else:
+            res.add("EVD-024", INFO, "switched for the run, back at HEAD now: " + ", ".join(swapped))
     try:
         stale = ""
         if rec.get("commit") and rec["commit"] != head(repo):
             stale = f"recorded at {rec['commit'][:10]}, HEAD is {head(repo)[:10]}: re-run on HEAD"
-        elif rec.get("worktree_digest") and rec["worktree_digest"] != worktree_digest(repo):
+        elif rec.get("worktree_digest") and rec["worktree_digest"] != worktree_digest(repo, swapped):
             stale = "uncommitted changes differ from what was tested: re-run"
         if stale:
             inert = _only_inert_changes(rec, repo)
