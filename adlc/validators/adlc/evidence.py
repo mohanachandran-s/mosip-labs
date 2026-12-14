@@ -35,7 +35,7 @@ needs no guess of the total run time. The record says `stopped` and why.
            unit_tests / component_tests gate (B112)
   EVD-022  a unit run that exits 0 with no tests in its log or reports (B159)           BLOCK
   EVD-023  the unit_tests record ran fewer tests than baseline-unit.json (B168)          BLOCK in the gate
-  EVD-024  a run declared a tracked file it switches and restores (--switched, B186)  INFO when recorded; BLOCK
+  EVD-025  a run declared a tracked file it switches and restores (--switched, B186)  INFO when recorded; BLOCK
            when the file is not back at its staged content as of the run's start (or is product source) when the
            record is checked
 Inert files: `*.md`, `*.adoc`, `docs/**`, LICENSE, NOTICE, `.adlc-work/**`, plus `evidence.inert` in module.yaml. A record
@@ -669,7 +669,7 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
         res.add("EVD-011", INFO, space_note)
     swapped, why = _switched_paths(repo, cwd, switched or [])
     if why:
-        res.add("EVD-024", BLOCK, f"not started: {why}",
+        res.add("EVD-025", BLOCK, f"not started: {why}",
                 remediation="--switched takes a tracked file outside src/ that the run switches and restores")
         return res.finish()
     outp = Path(out)
@@ -688,7 +688,7 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
         # B186: the staged blob is the file's delivered state, whether the switch happens before `adlc run` or
         # inside its command, and whether or not the branch changes the file. The check requires it back there.
         rec["switched_index"] = {p: _git(root, "rev-parse", f":{p}").strip() for p in swapped}
-        res.add("EVD-024", INFO, "left out of the tree digest as switched for the run and restored after it: "
+        res.add("EVD-025", INFO, "left out of the tree digest as switched for the run and restored after it: "
                                  + ", ".join(swapped) + " (the record's check requires them back at their staged "
                                  "content as it was when the run started)")
     if role:
@@ -929,12 +929,12 @@ def run(record: str, repo: str) -> Result:
         bad = [p for p in swapped if "src" in p.split("/")[:-1]]
         if left or bad:
             where = "its staged content at the run's start" if rec.get("switched_index") else "HEAD"
-            res.add("EVD-024", BLOCK, f"a file the run switched is not back at {where}: " + ", ".join(left or bad),
+            res.add("EVD-025", BLOCK, f"a file the run switched is not back at {where}: " + ", ".join(left or bad),
                     remediation="switch it back (for the rig gateway: run-local-stack.sh gateway 8086), so the tree "
                                 "matches what is delivered, then check again; if the branch's own change to it is "
                                 "unstaged, stage it (git add) and re-run")
         else:
-            res.add("EVD-024", INFO, "switched for the run, restored now: " + ", ".join(swapped))
+            res.add("EVD-025", INFO, "switched for the run, restored now: " + ", ".join(swapped))
     try:
         stale = ""
         if rec.get("commit") and rec["commit"] != head(repo):
