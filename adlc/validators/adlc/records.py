@@ -963,6 +963,45 @@ def ac_remove(path: str, ac_id: str, by: str, reason: str) -> Result:
     return _save(path, doc, res, f"acceptance criterion {ac_id} removed by {by}")
 
 
+AC_LINK_FIELDS = {"unit": "test_ids", "component": "component_test_ids", "system": "system_test_ids"}
+
+
+def ac_link(path: str, ac_id: str, tests: list[str], kind: str = "unit", code: list[str] | None = None) -> Result:
+    """I117: the supported way to trace an acceptance criterion to its tests and code. PMS-INTO-ADMIN hand-edited
+    task-manifest.json to close nine TRC gaps, saw MAN-023 would flag it, and reverted. Ids are kept as given and added
+    once; the traceability gate still needs a PASS result for each, so a link alone proves nothing."""
+    res = Result("ac-link", inputs={"manifest": path, "id": ac_id, "kind": kind})
+    field = AC_LINK_FIELDS.get(kind)
+    if not field:
+        res.add("REC-001", BLOCK, f"--kind {kind!r}: use unit, component or system")
+        return res.finish()
+    tests = [t.strip() for t in tests or [] if t and t.strip()]
+    code = [c.strip() for c in code or [] if c and c.strip()]
+    if not tests and not code:
+        res.add("REC-001", BLOCK, "ac link needs --test <Class#method or rig case id> and/or --code <path[:line]>")
+        return res.finish()
+    doc = _load(path)
+    acs = (doc.get("requirements") or {}).get("acceptance_criteria") or []
+    row = next((a for a in acs if isinstance(a, dict) and a.get("id") == ac_id), None)
+    if row is None:
+        res.add("REC-001", BLOCK, f"no acceptance criterion {ac_id}", remediation="adlc ac add --ac AC-N --text ...")
+        return res.finish()
+    added = []
+    for key, items in ((field, tests), ("code_refs", code)):
+        if not items:
+            continue
+        have = row.setdefault(key, [])
+        for item in items:
+            if item.lower() not in {h.lower() for h in have}:
+                have.append(item)
+                added.append(f"{key} {item}")
+    if not added:
+        res.add("REC-002", INFO, f"{ac_id}: already linked")
+        return res.finish()
+    res.add("REC-002", INFO, f"{ac_id}: " + "; ".join(added))
+    return _save(path, doc, res, f"acceptance criterion {ac_id} linked")
+
+
 def scope_set(path: str, paths: list[str], base_commit: str | None = None) -> Result:
     res = Result("scope-set", inputs={"manifest": path})
     doc = _load(path)

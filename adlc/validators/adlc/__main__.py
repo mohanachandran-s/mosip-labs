@@ -458,9 +458,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--title", help="for link: the ticket's title")
     p.add_argument("--system", dest="tracker_system", choices=["github", "jira"],
                    help="for link: the tracker; derived from --url (github.com/.../issues/N, .../browse/KEY-1) when left out")
-    p = sub.add_parser("ac", help="ac add, import, amend or remove: record acceptance criteria (amend/remove: the "
-                                  "person restates or drops one)")
-    p.add_argument("action", choices=["add", "import", "amend", "remove"]); task_arg(p)
+    p = sub.add_parser("ac", help="ac add, import, amend, remove or link: record acceptance criteria (amend/remove: "
+                                  "the person restates or drops one; link: its tests and code, I117)")
+    p.add_argument("action", choices=["add", "import", "amend", "remove", "link"]); task_arg(p)
+    p.add_argument("--test", dest="ac_tests", action="append", default=[],
+                   help="link: a test id (Class#method, or a rig case id with --kind system); repeat for more")
+    p.add_argument("--kind", dest="ac_kind", choices=["unit", "component", "system"], default="unit",
+                   help="link: test_ids (unit), component_test_ids or system_test_ids")
+    p.add_argument("--code", dest="ac_code", action="append", default=[], help="link: a code_refs entry, path[:line]")
     p.add_argument("--by", dest="ac_by", help="amend/remove: the person who changed the criterion")
     p.add_argument("--reason", dest="ac_reason", help="amend/remove: why it changed")
     p.add_argument("--ac", dest="ac_id", help="criterion id, e.g. AC-1"); p.add_argument("--text", dest="ac_text")
@@ -867,6 +872,8 @@ def main(argv: list[str] | None = None) -> int:
                 res = records.ac_import(path, a.ac_file or "")
             elif a.cmd == "ac" and a.action == "amend":
                 res = records.ac_amend(path, a.ac_id or "", a.ac_text or "", a.ac_by or "", a.ac_reason or "")
+            elif a.cmd == "ac" and a.action == "link":
+                res = records.ac_link(path, a.ac_id or "", a.ac_tests, a.ac_kind, a.ac_code)
             elif a.cmd == "ac" and a.action == "remove":
                 res = records.ac_remove(path, a.ac_id or "", a.ac_by or "", a.ac_reason or "")
             elif a.cmd == "ac":
