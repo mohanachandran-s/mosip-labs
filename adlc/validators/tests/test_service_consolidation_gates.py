@@ -189,3 +189,26 @@ def test_behaviour_acs_are_required_when_leaving_input_validation(tmp_path):
     d["task_type"], d["risk_tier"] = "feature", "L2"
     d["requirements"]["acceptance_criteria"] = []
     assert "REQ-007" not in ids(manifest.transition(write(tmp_path, d), "IMPACT_ANALYSIS"))
+
+
+def test_a_later_record_of_the_same_analysis_replaces_an_earlier_fail(tmp_path):
+    """B182: 13 superseded milestone records blocked CON-002 on PMS-INTO-ADMIN although the latest of each passed."""
+    import os
+    ev = tmp_path / "evidence"
+    ev.mkdir()
+    (ev / "compatibility.json").write_text(json.dumps({"ref": "abc", "retired": []}), encoding="utf-8")
+    (ev / "config-merge.json").write_text(json.dumps({"status": "PASS", "inputs": {"merged": "m.properties"}}),
+                                          encoding="utf-8")
+    old = ev / "beans-m3.json"
+    old.write_text(json.dumps({"status": "FAIL", "inputs": {"old": "o", "merged": "m", "decisions": []}}), encoding="utf-8")
+    new = ev / "beans-m7.json"
+    new.write_text(json.dumps({"status": "PASS", "inputs": {"old": "o", "merged": "m", "decisions": ["RestTemplate"]}}),
+                   encoding="utf-8")
+    os.utime(old, (1_000, 1_000))
+    assert capabilities.consolidation_evidence(ev) == []
+    other = ev / "beans-pms.json"                   # another analysis (other trees) still counts on its own
+    other.write_text(json.dumps({"status": "FAIL", "inputs": {"old": "pms", "merged": "m"}}), encoding="utf-8")
+    gaps = capabilities.consolidation_evidence(ev)
+    assert len(gaps) == 1 and "beans-pms.json is FAIL" in gaps[0][0]
+    os.utime(new, (500, 500))                       # the FAIL is the newer one: it blocks again
+    assert any("beans-m3.json is FAIL" in g[0] for g in capabilities.consolidation_evidence(ev))

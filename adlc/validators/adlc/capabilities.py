@@ -61,16 +61,35 @@ def consolidation_evidence(evidence: str | Path) -> list[tuple[str, str]]:
         if not files:
             gaps.append((f"no evidence/{pattern}", command))
             continue
+        newest: dict[str, tuple[float, Path, dict]] = {}
         for path in files:
             try:
                 rec = json.loads(path.read_text(encoding="utf-8"))
+                when = path.stat().st_mtime
             except (OSError, ValueError):
                 gaps.append((f"{path.name} is not readable JSON", command))
                 continue
-            status = rec.get("status") if isinstance(rec, dict) else None
+            if not isinstance(rec, dict):
+                gaps.append((f"{path.name} is not a record", command))
+                continue
+            key = _analysed(rec, path)
+            if key not in newest or when >= newest[key][0]:
+                newest[key] = (when, path, rec)
+        for _, path, rec in newest.values():
+            status = rec.get("status")
             if status not in (None, "PASS"):          # compatibility.json is a report without a status
                 gaps.append((f"{path.name} is {status}: every changed key / bean needs a decision", command))
     return gaps
+
+
+def _analysed(rec: dict, path: Path) -> str:
+    """B182: what a consolidation record analysed (its inputs, without the decisions given). A later record of the same
+    analysis replaces an earlier one, as B119 does for gates, so a milestone's superseded FAIL no longer blocks CON-002;
+    a record of another module or file still counts on its own. A record without inputs stands alone."""
+    inputs = rec.get("inputs")
+    if not isinstance(inputs, dict) or not inputs:
+        return f"file:{path.name}"
+    return json.dumps({k: v for k, v in inputs.items() if k not in ("decisions",)}, sort_keys=True, default=str)
 
 
 def local_run_wanted(doc: dict) -> str:
