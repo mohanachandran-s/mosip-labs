@@ -288,7 +288,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="which gate this record satisfies when the file name does not say so")
     p.add_argument("--switched", action="append", default=[], metavar="PATH",
                    help="a tracked file switched for the run and restored after it (a test gateway mapping): left out "
-                        "of the tree digest; the record's check requires it back at HEAD (EVD-024)")
+                        "of the tree digest; the record's check requires it back at its staged content as of the run's start (EVD-024)")
     p = sub.add_parser("observe", help="watcher session: digest a work session's transcript since the last mark, "
                                         "wait for it to go quiet, or print the command that opens the watcher")
     p.add_argument("obs_session", help="session id, or the transcript .jsonl")

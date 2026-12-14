@@ -149,7 +149,7 @@ def worktree_digest(repo: str | Path, switched: list[str] | tuple = ()) -> str:
     Generated files (`generated_patterns`) are left out, so a build that writes `git.properties` does not make
     the evidence look stale. `switched` (B186, EVD-024): exact repo-relative paths of tracked files the run switched
     for its length and restores afterwards (a test gateway mapping); the check that reads the record requires them
-    back at HEAD, so leaving them out hides nothing that is delivered.
+    back at their staged content as of the run's start, so leaving them out hides nothing that is delivered.
     """
     root = top(repo)
     skip = generated_patterns(repo)
