@@ -522,6 +522,7 @@
       }
     },
     "retired_approvals": {"type": "array", "items": {"type": "object"}, "description": "B170: incomplete approvals a person retired with approval remove --for"},
+    "retired_exceptions": {"type": "array", "items": {"type": "object"}, "description": "B188: incomplete exceptions a person retired with approval remove --for"},
     "approval_requests": {
       "type": "array",
       "description": "A request waiting for a person. No answer within 30 minutes is a refusal.",

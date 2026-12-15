@@ -42,6 +42,10 @@ in progress continue; one past DESIGN does not need the new decisions until it r
 - **Retire an incomplete approval (B170); `adlc ac remove` (I96); `mocks` skips the task folder, git and installed
   packages (B169); the task's Maven cache reads `~/.m2` through the read-only tail (B172); `ci-coverage` reads `mvn -f`
   and skips a module whose tests moved (B174).** First made for 1.0.1 (PR 184), ported here.
+- **An incomplete exception can be retired too (B188).** A token_budget exception recorded through an older CLI had no
+  scope; MAN-005 blocked every transition, named no command, and `approval remove --for gate_exception` looked only at
+  approvals. It now moves incomplete exceptions of that action to `retired_exceptions` as well, and MAN-005 says whether
+  the record is an approval or an exception, which gate, and the command. A complete record is never retired.
 
 **Commands**
 
@@ -59,6 +63,10 @@ in progress continue; one past DESIGN does not need the new decisions until it r
   and the checked-out branch, after the person's base_branch approval. The schema now accepts `checkout_mode: in_place`,
   which `task worktree` itself wrote. `task worktree` and `task close` now update the manifest checksum when they write,
   so the next check no longer reports them as a hand edit (MAN-023).
+- **VER-005 names a newer copy outside the plugin cache (I119).** Every copy that runs records its root and version in
+  `~/.adlc/copies.json` (or `$ADLC_HOME`). A copy warns, on each command and now at session start too, when a recorded
+  copy that still exists is newer, and gives its `bin/adlc` path. A session had run the 0.10.0 plugin for a day while
+  the 0.13 checkout sat on the same machine, and the cache-only check said nothing.
 
 **Guards and limits**
 
