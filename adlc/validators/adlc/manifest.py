@@ -348,10 +348,12 @@ def _semantic(doc: dict, res: Result) -> None:
         missing = [k for k in APPROVAL_FIELDS if not rec.get(k)]
         if missing:
             in_exc = rec in doc.get("exceptions", [])
-            res.add("MAN-005", BLOCK, f"approval/exception for {rec.get('action', '?')} missing {', '.join(missing)}",
-                    remediation="" if in_exc else
-                    f"the person retires the incomplete record: adlc approval remove --for {rec.get('action', '?')} "
-                    "--approver <person> --reason <why>; then re-record it with every field if it is still needed")
+            res.add("MAN-005", BLOCK, f"{'exception' if in_exc else 'approval'} for {rec.get('action', '?')}"
+                                      f"{' on ' + str(rec.get('gate')) if in_exc and rec.get('gate') else ''} "
+                                      f"missing {', '.join(missing)}",
+                    remediation=f"the person retires the incomplete record: adlc approval remove --for "
+                                f"{rec.get('action', '?')} --approver <person> --reason <why>; then re-record it with "
+                                "every field if it is still needed")
         who = str(rec.get("approver", "")).lower()
         if rec.get("approver_type") == "agent" or who in agents or who.startswith("agent:"):
             res.add("MAN-010", BLOCK, f"{rec.get('action', '?')} approved by {rec.get('approver')!r}: "

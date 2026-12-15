@@ -693,22 +693,29 @@ def approval_retire(path: str, action: str, approver: str, reason: str) -> Resul
         res.add("MAN-010", BLOCK, f"{approver!r} is an agent: only a person can retire an approval")
         return res.finish()
     doc = _load(path)
-    keep, gone = [], []
-    for rec in doc.get("approvals") or []:
-        missing = [k for k in manifest.APPROVAL_FIELDS if not rec.get(k)]
-        (gone if rec.get("action") == action and missing else keep).append(rec)
-    if not gone:
-        res.add("REC-001", BLOCK, f"no incomplete {action} approval to retire: a complete approval stays on record")
-        return res.finish()
     at = _now()
-    for rec in gone:
-        missing = [k for k in manifest.APPROVAL_FIELDS if not rec.get(k)]
-        rec.update({"retired_at": at, "retired_by": approver, "retired_reason": reason, "retired_missing": missing})
-        res.add("REC-002", INFO, f"retired {action} approval of {rec.get('timestamp') or '?'} "
-                                 f"(missing {', '.join(missing)}): {str(rec.get('reason', ''))[:80]}")
-    doc["approvals"] = keep
-    doc.setdefault("retired_approvals", []).extend(gone)
-    return _save(path, doc, res, f"{len(gone)} incomplete {action} approval(s) retired by {approver}")
+    count = 0
+    # B188: an exception can be incomplete too. HOTLIST-INTO-ADMIN's token_budget exception, recorded through an older
+    # CLI, had no scope; MAN-005 blocked every transition, and `--for gate_exception` looked only at approvals.
+    for key, kind in (("approvals", "approval"), ("exceptions", "exception")):
+        keep, gone = [], []
+        for rec in doc.get(key) or []:
+            missing = [k for k in manifest.APPROVAL_FIELDS if not rec.get(k)]
+            (gone if rec.get("action") == action and missing else keep).append(rec)
+        for rec in gone:
+            missing = [k for k in manifest.APPROVAL_FIELDS if not rec.get(k)]
+            rec.update({"retired_at": at, "retired_by": approver, "retired_reason": reason, "retired_missing": missing})
+            gate = f" on {rec.get('gate')}" if rec.get("gate") else ""
+            res.add("REC-002", INFO, f"retired {action} {kind}{gate} of {rec.get('timestamp') or '?'} "
+                                     f"(missing {', '.join(missing)}): {str(rec.get('reason', ''))[:80]}")
+        if gone:
+            doc[key] = keep
+            doc.setdefault(f"retired_{key}", []).extend(gone)
+            count += len(gone)
+    if not count:
+        res.add("REC-001", BLOCK, f"no incomplete {action} approval or exception to retire: a complete record stays")
+        return res.finish()
+    return _save(path, doc, res, f"{count} incomplete {action} record(s) retired by {approver}")
 
 
 def tracker_preview(path: str) -> Result:
