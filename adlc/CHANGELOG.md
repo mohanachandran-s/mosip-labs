@@ -71,6 +71,11 @@ in progress continue; one past DESIGN does not need the new decisions until it r
   person; the skill now says to collect a batch's approvals and ask once, at its end.
 - **The guard asks the person before the agent runs `approval remove`, `approval batch` or `budget set`,** as it
   already did for `approval add`.
+- **PLN-001 (WARN): a plan that runs the full suite after most batches (I120).** Leaving IMPLEMENTATION_PLAN, two or
+  more batches before the last that name a full test-suite run warn. The software-developer instructions now say: each
+  batch's exit is its targeted and context tests; the full suite runs once after the last batch (unit_tests and
+  full_regression read that run), and after a batch that changes shared code only. A consolidation plan ran the whole
+  suite after every batch, 8-18 minutes each plus re-runs.
 - **VER-005 names a newer copy outside the plugin cache (I119).** Every copy that runs records its root and version in
   `~/.adlc/copies.json` (or `$ADLC_HOME`). A copy warns, on each command and now at session start too, when a recorded
   copy that still exists is newer, and gives its `bin/adlc` path. A session had run the 0.10.0 plugin for a day while
