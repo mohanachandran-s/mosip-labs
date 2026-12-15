@@ -458,6 +458,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--title", help="for link: the ticket's title")
     p.add_argument("--system", dest="tracker_system", choices=["github", "jira"],
                    help="for link: the tracker; derived from --url (github.com/.../issues/N, .../browse/KEY-1) when left out")
+    p = sub.add_parser("budget", help="budget set: the person sets this task's usage limits (per_subagent, "
+                                      "context_warn, packet_max_chars, ...) with a reason (I118)")
+    p.add_argument("action", choices=["set"]); task_arg(p)
+    for key in ("per_state", "per_subagent", "context_warn", "context_warn_1m", "packet_max_chars", "wall_min"):
+        p.add_argument("--" + key.replace("_", "-"), dest="bud_" + key, type=token_count, metavar="N")
+    p.add_argument("--approver", dest="bud_approver"); p.add_argument("--reason", dest="bud_reason")
     p = sub.add_parser("wait", help="wait until a log matches --until or stops changing, without a child process (I112)")
     p.add_argument("--file", dest="wait_file", required=True)
     p.add_argument("--until", dest="wait_until", metavar="REGEX")
@@ -846,7 +852,7 @@ def main(argv: list[str] | None = None) -> int:
             from . import slices
             res = slices.run(a.action, a.manifest, units=a.units, unit_id=a.slice_id, mode=a.mode, text=a.text,
                              repo=a.repo, base=a.base, packet=a.packet, heading=a.heading, to=a.rewind_to, note=a.note)
-        elif a.cmd in ("status", "review", "approval", "limitation", "tracker", "ac", "scope", "decision", "decide", "packet", "refs",
+        elif a.cmd in ("status", "review", "approval", "limitation", "tracker", "ac", "budget", "scope", "decision", "decide", "packet", "refs",
                        "fresh-review", "as-built",
                        "results", "impl", "triage", "input-readiness", "quality-gate", "paths", "batch", "test-plan"):
             from . import records
@@ -880,6 +886,10 @@ def main(argv: list[str] | None = None) -> int:
                 res = records.ac_import(path, a.ac_file or "")
             elif a.cmd == "ac" and a.action == "amend":
                 res = records.ac_amend(path, a.ac_id or "", a.ac_text or "", a.ac_by or "", a.ac_reason or "")
+            elif a.cmd == "budget":
+                res = records.budget_set(path, {k[4:]: v for k, v in vars(a).items() if k.startswith("bud_")
+                                                and k not in ("bud_approver", "bud_reason")},
+                                         a.bud_approver or "", a.bud_reason or "")
             elif a.cmd == "ac" and a.action == "link":
                 res = records.ac_link(path, a.ac_id or "", a.ac_tests, a.ac_kind, a.ac_code)
             elif a.cmd == "ac" and a.action == "remove":

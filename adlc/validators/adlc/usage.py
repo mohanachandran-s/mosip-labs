@@ -215,7 +215,9 @@ def _check_packets(manifest_path: str, budget: dict, res: Result) -> None:
             # I90: FACTS.md is the running fact sheet every brief reads, not a packet built from the repo
             fix = ("condense it: keep the file:line facts the remaining batches need, drop facts of finished batches "
                    "(decisions stay in the manifest)") if f.name == "FACTS.md" else "send ACs + FAIL findings, not the repo"
-            res.add("USE-007", BLOCK, f"packet {rel} is {len(text)} chars (max {cap}): {fix}", path=rel)
+            res.add("USE-007", BLOCK, f"packet {rel} is {len(text)} chars (max {cap}): {fix}", path=rel,
+                    remediation="or the person raises the cap: adlc budget set --packet-max-chars <n> --approver "
+                                "<name> --reason <why>")
         if DUMP_RX.search(text) or (len(text) > 8000 and "principles.md" in text):
             res.add("USE-008", BLOCK, f"packet {rel} looks like a core/report dump, not a specialist packet", path=rel)
 

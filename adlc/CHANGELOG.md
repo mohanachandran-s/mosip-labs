@@ -50,6 +50,15 @@ in progress continue; one past DESIGN does not need the new decisions until it r
 - **`adlc wait --file <log> --until <regex> --timeout <s> [--quiet <s>]` (I112).** Waits on a log from Python.
   `read -t 5 < <(tail -f /dev/null)` loops left 443 `tail.exe` running on Git Bash; GRD-023 refuses that form.
 - **`--budget-limit` takes `140M` or `1.5G` (I111),** and says which format it expects.
+- **`adlc budget set --per-subagent 1.5M --packet-max-chars 30k --approver <person> --reason <why>` (I118).** The person
+  sets a task's usage limits (`per_state`, `per_subagent`, `context_warn`, `context_warn_1m`, `packet_max_chars`,
+  `wall_min`); each change is kept in `usage.budget_changes` with who, why and the old value. A subagent or an agent
+  name is refused. `per_task` stays a token_budget exception. A session with no such command wrote three Python scripts
+  that edited `task-manifest.json` and had the person run them, around MAN-023. USE-007 and the skill now name it.
+- **`adlc task worktree --id <id> --base <ref>` records an in-place task's base (I118):** `base_ref`, `baseline_commit`
+  and the checked-out branch, after the person's base_branch approval. The schema now accepts `checkout_mode: in_place`,
+  which `task worktree` itself wrote. `task worktree` and `task close` now update the manifest checksum when they write,
+  so the next check no longer reports them as a hand edit (MAN-023).
 
 **Guards and limits**
 
