@@ -250,6 +250,13 @@ def _exclude(clone: Path, patterns: list[str]) -> None:
         info.write_text("\n".join(have + missing) + "\n", encoding="utf-8")
 
 
+def _write_doc(path: Path, doc: dict) -> None:
+    """Write the manifest and its checksum. `task worktree` and `task close` wrote it without the sidecar, so the next
+    check reported the task's own command as a hand edit (MAN-023)."""
+    path.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    manifest.stamp_manifest(str(path))
+
+
 def _in_place(doc: dict) -> bool:
     if (doc.get("workspace") or {}).get("checkout_mode") == "in_place":
         return True
@@ -269,10 +276,29 @@ def _worktree(task_id: str | None, base: str | None, branch: str | None, res: Re
     if _in_place(doc):
         wsp["checkout_mode"] = "in_place"
         wsp["clone"] = clone.as_posix()
+        if base:
+            # I118: in place, the task's base and branch were never recorded, so HOTLIST-INTO-ADMIN (stacked on the PMS
+            # merge's local commits) had the person run a script that wrote baseline_commit, base_ref and branch.
+            if not any(manifest._approval_live(doc, a, "base_branch") for a in doc.get("approvals", [])):
+                res.add("TSK-002", BLOCK, "ask the upstream base branch first: no approval base_branch on the task")
+                return res.finish()
+            try:
+                sha = gitio.git(clone, "rev-parse", "--verify", f"{base}^{{commit}}").strip()
+                here = gitio.git(clone, "rev-parse", "--abbrev-ref", "HEAD").strip()
+            except RuntimeError as e:
+                res.add("TSK-002", BLOCK, f"--base {base}: {e}")
+                return res.finish()
+            if branch and branch != here:
+                res.add("TSK-002", BLOCK, f"in place the task works on the checked-out branch {here}, not {branch}")
+                return res.finish()
+            repo = next(iter(manifest.changed_repos(doc)), None)
+            if repo is not None:
+                repo.update(path=clone.as_posix(), branch=here, base_ref=base, baseline_commit=sha)
+                res.add("TSK-010", INFO, f"base {base} ({sha[:12]}), branch {here}")
         ctx = workspace.context_dir(clone, doc)
         if ctx:
             _enable_plugin(clone, ctx)
-        path.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        _write_doc(path, doc)
         res.add("TSK-010", INFO, f"work in place at {clone.as_posix()}; no worktree is created")
         return res.finish()
     tree = clone / ".adlc-work" / "worktrees" / task_id
@@ -300,7 +326,7 @@ def _worktree(task_id: str | None, base: str | None, branch: str | None, res: Re
     if ctx and ctx.parent != tree:
         wsp["context_dir"] = ctx.as_posix()
     _enable_plugin(tree, ctx)
-    path.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    _write_doc(path, doc)
     res.inputs.update(worktree=tree.as_posix(), context=str(ctx or ""))
     if ctx is None:
         res.add("TSK-010", WARN, "no .adlc/ found in the clone or its worktrees: onboard the module first")
@@ -353,7 +379,7 @@ def _close(task_id: str | None, report: str | None, res: Result) -> Result:
         res.add("TSK-012", INFO, f"worktree {tree.as_posix()} removed (branch {w.get('branch', '?')} kept)")
     if wsp.get("worktrees") is not None:
         wsp["open_worktrees"] = sum(1 for w in wsp["worktrees"] if not w.get("removed_at"))
-    path.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    _write_doc(path, doc)
     if doc.get("current_state") == "FINAL_REPORT":
         done = manifest.apply(str(path), "DONE", "adlc task close")
         for f in done.findings:

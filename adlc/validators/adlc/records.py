@@ -343,7 +343,9 @@ def packet_submit(path: str, state: str, agent: str, context_id: str) -> Result:
     if size > cap:
         res.add("USE-007", BLOCK, f"packets/{state}.md (with {state}-*.md) is {size} chars, over packet_max_chars {cap}",
                 remediation=f"keep ACs, FAIL findings and open questions in packets/{state}.md; move the detailed "
-                            "facts to packets/FACTS.md (file:line facts the next agents read), then submit again")
+                            "facts to packets/FACTS.md (file:line facts the next agents read), then submit again; if the "
+                            "person wants the larger packet, they run `adlc budget set --packet-max-chars <n> --approver "
+                            "<name> --reason <why>` (never a script that edits the manifest)")
         return res.finish()
     evidence_paths = []
     for token in re.findall(r"evidence/[\w./-]+\.json", text.replace("\\", "/")):
@@ -477,6 +479,48 @@ def session_reset(path: str, session_id: str) -> Result:
     doc = _load(path)
     ended = end_session(doc, session_id)
     return _save(path, doc, res, f"session {session_id}; {ended} later allow(s) ended")
+
+
+BUDGET_KEYS = ("per_state", "per_subagent", "context_warn", "context_warn_1m", "packet_max_chars", "wall_min")
+
+
+def budget_set(path: str, values: dict[str, int], approver: str, reason: str) -> Result:
+    """I118: the person sets a task's usage.budget overlay. HOTLIST-INTO-ADMIN had no command for per_subagent,
+    context_warn or packet_max_chars, so the agent wrote three Python scripts into its scratchpad and the person ran them
+    against task-manifest.json, around MAN-023. Each change is kept in usage.budget_changes with who, why and the old
+    value. per_task stays a token_budget exception (`approval add --budget-limit`), as it always was."""
+    res = Result("budget-set", inputs={"manifest": path, "values": dict(values)})
+    values = {k: v for k, v in (values or {}).items() if v is not None}
+    if not values:
+        res.add("REC-001", BLOCK, "pass at least one of: " + ", ".join(f"--{k.replace('_', '-')}" for k in BUDGET_KEYS))
+        return res.finish()
+    unknown = sorted(set(values) - set(BUDGET_KEYS))
+    if unknown:
+        res.add("REC-001", BLOCK, f"not a task budget setting: {', '.join(unknown)}")
+        return res.finish()
+    if not approver or not reason:
+        res.add("REC-001", BLOCK, "budget set needs --approver <person> and --reason")
+        return res.finish()
+    if _is_agent(approver):
+        res.add("MAN-010", BLOCK, f"{approver!r} is an agent: a budget limit is the person's decision")
+        return res.finish()
+    if os.environ.get("ADLC_SUBAGENT") == "1":
+        res.add("APR-003", BLOCK, "a budget limit is set only from a human terminal",
+                remediation="the person runs adlc budget set; a subagent cannot")
+        return res.finish()
+    if any(int(v) < 1 for v in values.values()):
+        res.add("REC-001", BLOCK, "a budget value is a positive number")
+        return res.finish()
+    doc = _load(path)
+    usage = doc.setdefault("usage", {})
+    budget = usage.setdefault("budget", {})
+    log = usage.setdefault("budget_changes", [])
+    when = _now()
+    for key, value in sorted(values.items()):
+        log.append({"key": key, "from": budget.get(key), "to": int(value), "by": approver, "reason": reason, "at": when})
+        budget[key] = int(value)
+        res.add("REC-002", INFO, f"usage.budget.{key} = {int(value):,} by {approver}")
+    return _save(path, doc, res, "task budget set by " + approver)
 
 
 def approval_add(path: str, action: str, approver: str, reason: str, scope: str, gate: str | None = None,

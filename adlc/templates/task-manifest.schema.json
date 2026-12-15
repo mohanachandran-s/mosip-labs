@@ -1042,6 +1042,59 @@
             "packet_max_chars": {
               "type": "integer",
               "minimum": 1000
+            },
+            "per_subagent": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "context_warn": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "context_warn_1m": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "wall_min": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "budget_changes": {
+          "type": "array",
+          "description": "adlc budget set: who changed a usage limit, why, and the old value (I118)",
+          "items": {
+            "type": "object",
+            "required": [
+              "key",
+              "to",
+              "by",
+              "reason",
+              "at"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "from": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "to": {
+                "type": "integer"
+              },
+              "by": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string"
+              }
             }
           }
         }
@@ -1137,7 +1190,8 @@
         "checkout_mode": {
           "enum": [
             "worktree",
-            "single"
+            "single",
+            "in_place"
           ]
         },
         "clone": {
