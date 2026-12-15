@@ -156,6 +156,7 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     from . import version as _version
     _stale = _version.stale_install()
+    _version.register()
     if _stale:
         print(_stale, file=sys.stderr)
     command: list[str] = []

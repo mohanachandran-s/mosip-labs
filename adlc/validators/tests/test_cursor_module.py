@@ -46,7 +46,7 @@ def module(tmp_path, onboarded=True):
 
 
 def run(m, args, env, stdin=""):
-    e = {k: v for k, v in os.environ.items() if not k.startswith("ADLC")}
+    e = {k: v for k, v in os.environ.items() if not k.startswith("ADLC") or k == "ADLC_HOME"}   # I119: not ~/.adlc
     e.update(env)
     return subprocess.run([sys.executable, str(m / ".cursor" / "adlc.py"), *args], input=stdin,
                           capture_output=True, text=True, env=e, cwd=str(m))
