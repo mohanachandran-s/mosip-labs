@@ -87,3 +87,29 @@ def test_ac_remove_needs_a_person_and_a_real_id(tmp_path, monkeypatch):
     monkeypatch.setenv("ADLC_SUBAGENT", "1")
     assert records.ac_remove(m, "AC-7", "mohan", "x").status == "FAIL"
     assert len(_doc(m)["requirements"]["acceptance_criteria"]) == 2
+
+
+EXC_OLD = {"action": "gate_exception", "gate": "token_budget", "budget_limit": 12000000, "approver": "mohan",
+           "approver_type": "human", "reason": "batch B overrun", "scope": "", "timestamp": "2026-12-15T03:58:44Z"}
+EXC_GOOD = {"action": "gate_exception", "gate": "token_budget", "budget_limit": 12000000, "approver": "mohan",
+            "approver_type": "human", "reason": "impact", "scope": "token budget", "timestamp": "2026-12-14T12:49:44Z"}
+
+
+def test_an_incomplete_exception_is_named_and_can_be_retired(tmp_path, monkeypatch):
+    """B188: a token_budget exception recorded through an older CLI had no scope; MAN-005 blocked every transition and
+    named no command, and `approval remove --for gate_exception` looked only at approvals."""
+    monkeypatch.delenv("ADLC_SUBAGENT", raising=False)
+    m = write(tmp_path, doc(exceptions=[dict(EXC_GOOD), dict(EXC_OLD)]))
+    found = _man005(m)
+    assert found and found[0].message.startswith("exception for gate_exception on token_budget missing scope")
+    assert "approval remove --for gate_exception" in found[0].remediation
+    res = records.approval_retire(m, "gate_exception", "mohan", "recorded by the 0.10 CLI without scope")
+    assert res.status == "PASS", res.to_text()
+    d = _doc(m)
+    assert d["exceptions"] == [EXC_GOOD]
+    assert d["retired_exceptions"][0]["retired_missing"] == ["scope"]
+    assert not _man005(m)
+    assert manifest.manifest_tampered(m) == ""
+    from adlc import usage
+    assert usage.budget_exception(d)["budget_limit"] == 12000000            # the complete raise still applies
+    assert records.approval_retire(m, "gate_exception", "mohan", "again").status == "FAIL"   # complete ones stay

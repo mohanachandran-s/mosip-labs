@@ -189,6 +189,10 @@ def handle_plugin(mode: str, payload: dict) -> dict:
             text += " " + PLUGIN_RAILS.format(tasks=workspace.tasks_root(cwd))
             now = version.current()
             text += f" ADLC Framework {now}."
+            stale = version.stale_install()           # I119: say so at the start, not on the first command
+            version.register()
+            if stale:
+                text += " " + stale + "."
             manifest, why = workspace.active_manifest(cwd=cwd)
             if manifest:
                 text += f" Active task: {manifest} (chosen by {why}; switch with `adlc task activate --id <id>`)."
