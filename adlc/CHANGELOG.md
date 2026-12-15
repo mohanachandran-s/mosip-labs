@@ -63,6 +63,14 @@ in progress continue; one past DESIGN does not need the new decisions until it r
   and the checked-out branch, after the person's base_branch approval. The schema now accepts `checkout_mode: in_place`,
   which `task worktree` itself wrote. `task worktree` and `task close` now update the manifest checksum when they write,
   so the next check no longer reports them as a hand edit (MAN-023).
+- **Fewer approval round trips (I121).** `approval add --rule <id> --target a,b,c` records one approval per file with
+  one reason (a consolidation's batch needed 12 TIN-005 lines). `adlc approval batch --id <task> --lines <file>
+  --sha256 <first 12>` runs a stage's approval lines with one command: only `approval add|remove` lines for that task,
+  no shell operators, each with every check it has alone; the file must match the sha256 the person was shown, the
+  first failing line stops it, and `--from N` resumes. In a measured session, 58% of active time was waiting on the
+  person; the skill now says to collect a batch's approvals and ask once, at its end.
+- **The guard asks the person before the agent runs `approval remove`, `approval batch` or `budget set`,** as it
+  already did for `approval add`.
 - **VER-005 names a newer copy outside the plugin cache (I119).** Every copy that runs records its root and version in
   `~/.adlc/copies.json` (or `$ADLC_HOME`). A copy warns, on each command and now at session start too, when a recorded
   copy that still exists is newer, and gives its `bin/adlc` path. A session had run the 0.10.0 plugin for a day while
