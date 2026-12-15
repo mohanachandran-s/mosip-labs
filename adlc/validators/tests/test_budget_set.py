@@ -102,3 +102,9 @@ def test_in_place_base_still_needs_the_persons_base_branch_and_the_checked_out_b
     assert task._worktree("T1", "HEAD", "other", Result("task")).status == "FAIL"        # not the checked-out branch
     assert task._worktree("T1", "no-such-ref", None, Result("task")).status == "FAIL"
     assert "baseline_commit" not in _read(m)["scope"]["repositories"][0]
+
+
+def test_the_guard_asks_the_person_before_an_agent_runs_budget_set():
+    from adlc import guard
+    assert guard.person_decision("adlc budget set --id T1 --per-subagent 2M --approver M --reason r") == "budget set"
+    assert guard.person_decision("bash -c 'adlc budget set --id T1 --context-warn 300k'") == "budget set"

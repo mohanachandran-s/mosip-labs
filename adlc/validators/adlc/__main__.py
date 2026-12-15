@@ -71,7 +71,7 @@ from . import workspace
 from . import (adapter_check, branch, branch_env, change_scope, clip, coding_standards, cold_start, coverage, dco, defect_reports, diff_coverage, discover, evals_run, evidence, expected_diff, guard, integration, manifest, migration, pack, regression, requirement_clarity, requirement_fit, robustness, scope,
                secrets_scan, skill_surface, task, test_integrity, testcase, tools, traceability, usage)
 from .apitestrig import Module, load_profile
-from .result import BLOCK, EXIT, Result
+from .result import BLOCK, EXIT, INFO, Result
 
 
 def _analysis_out(res: Result, out: str | None) -> Result:
@@ -437,11 +437,14 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("as-built", help="as-built record: name the current HEAD after the checkout moved")
     p.add_argument("action", choices=["record"]); task_arg(p)
     p = sub.add_parser("approval", help="approval add, request, list, or session")
-    p.add_argument("action", choices=["add", "remove", "request", "list", "session"]); task_arg(p)
+    p.add_argument("action", choices=["add", "remove", "request", "list", "session", "batch"]); task_arg(p)
     p.add_argument("--for", dest="for_action", help="the action approved, e.g. commit_pr")
     p.add_argument("--rule", help="rule id to record in approvals.yaml, e.g. TIN-005")
-    p.add_argument("--target", help="path or evidence the rule applies to; with --for test_change, the test file "
-                                    "(several comma-separated: one record each, one command)")
+    p.add_argument("--target", help="path or evidence the rule applies to; with --for test_change or --rule, several "
+                                    "comma-separated: one record each, one command")
+    p.add_argument("--lines", dest="batch_file", help="for batch: a file of approval add/remove lines the person read")
+    p.add_argument("--sha256", dest="batch_sha", help="for batch: the first 12+ hex of the file's sha256, as shown")
+    p.add_argument("--from", dest="batch_from", type=int, default=1, help="for batch: start at this line number")
     p.add_argument("--ac", help="with --rule: the acceptance criterion the decision belongs to (e.g. AC-3)")
     p.add_argument("--file", dest="approvals_file", help="approvals.yaml to update (default: <task>/approvals.yaml)")
     p.add_argument("--approver"); p.add_argument("--reason"); p.add_argument("--scope", default="")
@@ -954,6 +957,8 @@ def main(argv: list[str] | None = None) -> int:
                 res = records.approval_request(path, a.for_action or "", a.scope)
             elif a.cmd == "approval" and a.action == "session":
                 res = records.session_reset(path, a.session_id or "")
+            elif a.cmd == "approval" and a.action == "batch":
+                res = _approval_batch(a)
             elif a.cmd == "approval" and a.action == "remove":
                 if not a.approver or not a.reason:
                     res = Result("approval-remove", inputs={"manifest": path})
@@ -971,7 +976,12 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     from .expected_diff import add_rule
                     target = a.approvals_file or str(Path(path).parent / "approvals.yaml")
-                    res = add_rule(target, a.rule, a.target or "", a.approver, a.reason, a.ac)
+                    # I121: several targets, one reason, one command (batch C needed 12 lines for 12 moved tests)
+                    items = [t.strip() for t in (a.target or "").split(",") if t.strip()] or [""]
+                    done = [add_rule(target, a.rule, t, a.approver, a.reason, a.ac) for t in items]
+                    res = next((r for r in done if r.status != "PASS"), None) or done[-1]
+                    if res.status == "PASS" and len(done) > 1:
+                        res.summary = f"recorded {a.rule} for {len(done)} targets in {Path(target).name}"
             elif a.cmd == "approval":
                 if not a.approver or not a.reason:
                     res = Result("approval-add", inputs={"manifest": path})
@@ -1085,6 +1095,73 @@ def main(argv: list[str] | None = None) -> int:
     out = res.to_json() if a.json else res.to_text()
     sys.stdout.buffer.write((out + "\n").encode("utf-8"))
     return EXIT[res.status]
+
+
+def _approval_batch(a) -> Result:
+    """I121: the person records a stage's approvals with one command. The agent writes the lines to a file and shows
+    them with the file's sha256; the person runs `approval batch --lines <file> --sha256 <hex>`. A file changed after
+    it was shown does not match and nothing runs. Only `approval add` / `approval remove` lines for this task are
+    accepted, and each runs exactly as if typed, with every check it has alone (an agent approver, a subagent, a missing
+    field). The first line that fails stops the batch; `--from N` resumes there after it is fixed."""
+    import hashlib
+    import shlex
+    res = Result("approval-batch", inputs={"file": a.batch_file or "", "task": a.task_id or a.manifest or ""})
+    if not a.batch_file or not a.batch_sha:
+        res.add("REC-001", BLOCK, "pass --lines <file> and --sha256 <the first 12+ hex shown with it>")
+        return res.finish()
+    if not a.task_id:
+        res.add("REC-001", BLOCK, "pass --id <task>: every line must be for that task")
+        return res.finish()
+    try:
+        raw = Path(a.batch_file).read_bytes().replace(b"\r\n", b"\n")
+    except OSError as e:
+        res.add("REC-001", BLOCK, f"cannot read {a.batch_file}: {e}")
+        return res.finish()
+    digest = hashlib.sha256(raw).hexdigest()
+    want = a.batch_sha.strip().lower()
+    if len(want) < 12 or not digest.startswith(want):
+        res.add("APR-004", BLOCK, f"{a.batch_file} has sha256 {digest[:12]}, not {want[:12]}: it is not the file you "
+                                  "were shown; read it again before running it")
+        return res.finish()
+    plan = []
+    for n, line in enumerate(raw.decode("utf-8").splitlines(), 1):
+        text = line.strip()
+        if not text or text.startswith("#"):
+            continue
+        try:
+            words = shlex.split(text)
+            ops = [w for w in shlex.shlex(text, posix=True, punctuation_chars=True) if w and set(w) <= set("();<>|&")]
+        except ValueError as e:
+            res.add("REC-001", BLOCK, f"line {n} does not parse: {e}")
+            return res.finish()
+        at = next((i for i, w in enumerate(words) if w == "approval"), None)
+        argv = words[at:] if at is not None else []
+        if not argv or len(argv) < 2 or argv[1] not in ("add", "remove") or argv[1:].count("--id") != 1 \
+                or argv[argv.index("--id") + 1] != a.task_id or "--manifest" in argv or "--json" in argv \
+                or "--lines" in argv or ops or any("`" in w or "$(" in w for w in words):
+            res.add("REC-001", BLOCK, f"line {n} is not one `approval add|remove --id {a.task_id} ...` command: {text[:100]}")
+            return res.finish()
+        plan.append((n, argv))
+    if not plan:
+        res.add("REC-001", BLOCK, f"{a.batch_file} has no approval lines")
+        return res.finish()
+    ran = 0
+    for n, argv in plan:
+        if n < a.batch_from:
+            continue
+        sys.stdout.buffer.write(f"-- line {n}\n".encode("utf-8"))
+        sys.stdout.flush()
+        try:
+            code = main(argv)
+        except SystemExit as e:                   # argparse refused the line
+            code = e.code if isinstance(e.code, int) else 2
+        if code != 0:
+            res.add("REC-001", BLOCK, f"line {n} failed; lines before it are recorded. Fix it, then run the batch "
+                                      f"again with --from {n} (and the new --sha256)")
+            return res.finish()
+        ran += 1
+    res.add("REC-002", INFO, f"{ran} approval line(s) recorded from {Path(a.batch_file).name} (sha256 {digest[:12]})")
+    return res.finish()
 
 
 if __name__ == "__main__":

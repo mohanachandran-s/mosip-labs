@@ -426,6 +426,9 @@ PERSON_DECISION = re.compile(
 _DECISION_VERBS = (
     (re.compile(r"^decide\b(?=.*\s--apply\b)", re.S), "decide --apply"),
     (re.compile(r"^approval\s+add\b"), "approval add"),
+    (re.compile(r"^approval\s+remove\b"), "approval remove"),
+    (re.compile(r"^approval\s+batch\b"), "approval batch"),
+    (re.compile(r"^budget\s+set\b"), "budget set"),
     (re.compile(r"^tracker\s+(?:link|waive)\b"), "tracker link/waive"),
     (re.compile(r"^limitation\s+add\b"), "limitation add"),
     (re.compile(r"^regression-decision\b"), "regression-decision"),
@@ -434,7 +437,7 @@ _DECISION_VERBS = (
 )
 
 
-_ANY_VERB = re.compile(r"(?:^|[\s'\"])(decide\s[^\n;|&]*--apply\b|approval\s+add\b|tracker\s+(?:link|waive)\b"
+_ANY_VERB = re.compile(r"(?:^|[\s'\"])(decide\s[^\n;|&]*--apply\b|approval\s+(?:add|remove|batch)\b|budget\s+set\b|tracker\s+(?:link|waive)\b"
                        r"|limitation\s+add\b|regression-decision\b|decision\s+(?:add|reopen)\b|ac\s+amend\b)")
 
 

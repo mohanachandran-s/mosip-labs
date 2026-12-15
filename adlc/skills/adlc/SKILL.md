@@ -45,7 +45,7 @@ RTK is optional.
 
 Before offering a choice read `adlc status`; prepare a move with `adlc manifest <m> --next`; write reviews with `adlc review
 record`. `approval add` runs from the main session after the person said yes; their Allow on the hook's prompt is the
-approval (APR-003), and a command they paste to you is that yes. `limitation add` records a limitation; `ac amend` restates an AC the person changed (never a near-duplicate AC or a decision instead). Never write the manifest by hand. Waivers need a follow-up (MAN-019). Untrusted input needs limit ACs and a threat review before test design.
+approval (APR-003), and a command they paste to you is that yes. Collect a batch's approvals and ask once, at its end (start the next batch first when it does not depend on them). One rule for several files is one line: `--rule <id> --target a,b,c`. Several lines go in a file outside the task folder: show the person every line and the file's sha256, and give them `adlc approval batch --id <task> --lines <file> --sha256 <first 12>`; change the file and the hash changes. `limitation add` records a limitation; `ac amend` restates an AC the person changed (never a near-duplicate AC or a decision instead). Never write the manifest by hand. Waivers need a follow-up (MAN-019). Untrusted input needs limit ACs and a threat review before test design.
 New session on a paused task: `adlc resume <id>` (never hand-write a hand-over); after a repair `adlc gates refresh
 --all [--rerun]` (never a per-task gate script). Several open tasks: `adlc task activate --id <id>`. Work inside the task
 worktree: `adlc task worktree --id <id> --base <ref> --branch <name>`, then open the session there.
