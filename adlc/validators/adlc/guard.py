@@ -301,6 +301,26 @@ def _git_calls(low: str) -> str:
     return "\n".join(m.group(0) for m in GIT_CALL.finditer(low))
 
 
+def _rm_rf(low: str) -> bool:
+    """`rm` with both a recursive and a force option. B192: the options are words of the rm command itself; before,
+    any `-...r` and `-...f` in the line counted, so `git rm admin/admin-service/.../META-INF/MANIFEST.MF` (`-service`,
+    `-inf`) and `git rm -f <file>` were refused as `rm -rf`. `git rm` removes tracked files only, which HEAD still
+    holds, and is the way the deny message itself points to."""
+    for seg in re.split(r"[;&|\n]+", low):
+        words = [w.strip("\"'`()") for w in seg.split()]
+        at = next((i for i, w in enumerate(words) if w in ("rm", "rm.exe", "/bin/rm", "/usr/bin/rm")
+                   and "git" not in words[:i]), None)      # `git [-C dir] rm` is git; `bash -c "rm -rf x"` is not
+        if at is None:
+            continue
+        opts = [w for w in words[at + 1:] if w.startswith("-") and not w.startswith("--")]
+        longs = [w for w in words[at + 1:] if w.startswith("--")]
+        recursive = any("r" in w[1:] for w in opts) or "--recursive" in longs
+        force = any("f" in w[1:] for w in opts) or "--force" in longs
+        if recursive and force:
+            return True
+    return False
+
+
 def _classify_one(text: str, context: str = "") -> str:
     raw = _drop_data_heredocs(text).lower()
     if "task-manifest.json" in raw and _writes_manifest(raw):
@@ -338,8 +358,8 @@ def _classify_one(text: str, context: str = "") -> str:
             return "deny_raw_suite"
     if OS_CMD.search(low) or ("executionpolicy" in low and "bypass" in low):
         return "deny_os"
-    if ((re.search(r"(^|[\s;&|])rm(\.exe)?\s+", low) and re.search(r"-[a-z]*r", low) and re.search(r"-[a-z]*f|--force\b", low))
-            or (re.search(r"\bremove-item\b", low) and "recurse" in low and "force" in low)) and not _rm_only_scratch(text, context):
+    if (_rm_rf(low) or (re.search(r"\bremove-item\b", low) and "recurse" in low and "force" in low)) \
+            and not _rm_only_scratch(text, context):
         return "deny_rm"
     if re.search(r"(\.git/info/exclude|\.git/config|(^|[\s/])\.gitignore)\b", low) and re.search(
             r"(>>|>|tee\b|sed\s+-[a-z]*i|set-content|add-content|out-file)", low):
