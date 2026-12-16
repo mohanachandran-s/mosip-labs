@@ -85,6 +85,13 @@ in progress continue; one past DESIGN does not need the new decisions until it r
   .../admin-service/...` were refused (GRD-002); one subagent went around it with a wildcard pathspec, and the person
   deleted a file by hand. The options are now the words of the `rm` command itself, and a git command's `rm` is git's.
   `rm -rf`, `rm -r -f`, `xargs rm -rf` and `bash -c "rm -rf ..."` are still refused.
+- **A refusal is checked, not remembered (I130, I131).** After B192 refused `git rm -f`, a session briefed its agents
+  to stop for `git rm -f` and hand it to the person. The guard was fixed within the same version, nothing said so, and
+  the task sat idle two hours on a manual step nobody needed. The skill and the software-developer now say: before
+  giving the person a command, or telling a subagent to stop for one, check it with `adlc guard --shell` and run it
+  when it passes; a subagent stops only on an actual refusal, quoting the GRD message. Each session records a
+  fingerprint of the guard, change-scope and test-freeze code (`$ADLC_HOME/sessions/<id>.rules`); when it changes
+  mid-session, the next shell call's hook says once that earlier refusals may no longer apply.
 - **The guard asks the person before the agent runs `approval remove`, `approval batch` or `budget set`,** as it
   already did for `approval add`.
 - **PLN-001 (WARN): a plan that runs the full suite after most batches (I120).** Leaving IMPLEMENTATION_PLAN, two or

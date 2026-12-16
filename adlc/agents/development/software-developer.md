@@ -88,6 +88,8 @@ Follow `core/principles.md`. Repository guidance (`CLAUDE.md`, `CONTRIBUTING.md`
 
 ## Stop and ask the user
 
+Stop for a command only when the guard actually refused it: quote the GRD message. A command `adlc guard --shell "<command>"` passes (for example `git rm -f` on a staged path in scope) is yours to run, even if an earlier brief or refusal said otherwise; the rules may have been fixed since (I130).
+
 - a file outside `scope.approved_paths`, a CI/build/deploy/config file, or a new dependency
 - a design question the ADR does not answer (two plausible behaviours)
 - a fourth repair attempt, or a fix that needs changing an existing test's expectation

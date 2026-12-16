@@ -191,6 +191,7 @@ def handle_plugin(mode: str, payload: dict) -> dict:
             text += f" ADLC Framework {now}."
             stale = version.stale_install()           # I119: say so at the start, not on the first command
             version.register()
+            version.rules_changed(str(payload.get("session_id") or ""))   # I131: this session's view of the rules
             if stale:
                 text += " " + stale + "."
             manifest, why = workspace.active_manifest(cwd=cwd)
@@ -247,12 +248,13 @@ def handle(mode: str, payload: dict, cwd: str | None = None) -> dict:
         if not manifest:
             return {"permission": "allow"}
         from .guard import post_shell
+        changed = version.RULES_CHANGED if version.rules_changed(str(payload.get("session_id") or "")) else ""
         res = post_shell(manifest, _cwd_from(payload))
         blocking = [f for f in res.findings if f.severity == BLOCK and not f.approved_by]
         if not blocking and res.status != "NOT_RUN":
-            return {"permission": "allow"}
+            return {"additional_context": changed} if changed else {"permission": "allow"}
         msg = "ADLC Framework guard: " + "; ".join(f"{f.rule_id}: {f.message}" for f in blocking)
-        return {"additional_context": msg, "user_message": msg}
+        return {"additional_context": (msg + " " + changed).strip(), "user_message": msg}
     if mode == "precompact":
         if manifest:
             from . import handover
