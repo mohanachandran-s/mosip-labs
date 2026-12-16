@@ -109,6 +109,48 @@ def _cli(root: Path) -> str:
     return (root / "bin" / "adlc").as_posix()
 
 
+RULE_FILES = ("guard.py", "change_scope.py", "test_integrity.py")
+
+
+def rules_digest(core: Path = CORE) -> str:
+    """I131: a fingerprint of the code that refuses things (guard, change-scope, test freeze). A fix inside one version
+    gave a running session no signal, so SYNCDATA-INTO-ADMIN kept a workaround learned from a false refusal (B192):
+    its briefs told agents to stop for `git rm -f`, and the task sat idle two hours on a manual step."""
+    import hashlib
+    h = hashlib.sha256()
+    for name in RULE_FILES:
+        try:
+            h.update((core / "validators" / "adlc" / name).read_bytes())
+        except OSError:
+            continue
+    return h.hexdigest()[:16]
+
+
+def rules_changed(session_id: str, core: Path = CORE) -> bool:
+    """Record this session's view of the rules; True once when they changed since the session last looked."""
+    if not session_id or not re.fullmatch(r"[\w.-]{1,128}", session_id):
+        return False
+    path = _home() / "sessions" / f"{session_id}.rules"
+    now = rules_digest(core)
+    try:
+        before = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        before = ""
+    if before == now:
+        return False
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(now + "\n", encoding="utf-8")
+    except OSError:
+        return False
+    return bool(before)
+
+
+RULES_CHANGED = ("ADLC Framework guard rules changed since this session started (same version, a fix). A refusal seen "
+                 "earlier may no longer apply: before telling a subagent to stop or giving the person a command to run, "
+                 "check it with `adlc guard --shell \"<command>\"` and run it yourself when it passes.")
+
+
 def stale_install(core: Path = CORE) -> str:
     """'' or a one-line warning: <cache>/<marketplace>/adlc/<ver>/ has a higher sibling version, or another copy that
     ran on this machine is newer (I119)."""
