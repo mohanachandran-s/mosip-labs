@@ -36,6 +36,16 @@ by_task_type:              # recorded runs went past a flat 3M, so the cap follo
   test-automation: {per_task: 4000000, wall_min: 240}
   incident: {per_task: 2000000, wall_min: 180}
   release: {per_task: 2000000, wall_min: 180}
+  # I127: measured on PMS-, HOTLIST- and SYNCDATA-INTO-ADMIN (weighted): impact analysis 1.0-2.0M, design 1.2-3.9M,
+  # the largest subagent 1.1-2.6M, packets 23-28k chars, implementation 22M (hotlist, 8 batches). With the defaults each
+  # task opened with a budget exception and a `budget set`, a person's round trip with nothing to decide.
+  service-consolidation:
+    per_task: 24000000
+    per_state: 2500000
+    hot_states: {IMPLEMENTATION: 16000000, IMPLEMENTATION_REVIEW: 3000000, FRESH_CONTEXT_REVIEW: 3000000,
+                 SYSTEM_TEST_EXECUTION: 2000000, PR_CLOSEOUT: 2000000, DESIGN: 4000000}
+    per_subagent: 2500000
+    packet_max_chars: 30000
 by_risk:
   L3: {per_task: 12000000, wall_min: 600}
   L4: {per_task: 12000000, wall_min: 600}

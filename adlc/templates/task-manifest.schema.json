@@ -530,6 +530,7 @@
       }
     },
     "retired_approvals": {"type": "array", "items": {"type": "object"}, "description": "B170: incomplete approvals a person retired with approval remove --for"},
+    "inherited_from": {"type": "string", "description": "I127: the task this one was created from with --inherit; the same ticket carries its subtasks waiver"},
     "retired_exceptions": {"type": "array", "items": {"type": "object"}, "description": "B188: incomplete exceptions a person retired with approval remove --for"},
     "approval_requests": {
       "type": "array",
@@ -1367,6 +1368,11 @@
         },
         "consumed_by": {
           "type": "string"
+        },
+        "covers": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "I127, action plan: scope.approved_paths when the person approved the plan; grants its named sensitive areas and accepts new and moved tests under it into the test freeze"
         },
         "follow_up": {
           "type": "string",
