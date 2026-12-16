@@ -80,6 +80,11 @@ in progress continue; one past DESIGN does not need the new decisions until it r
   (24M per task, 2.5M per state and per subagent, 16M for IMPLEMENTATION, 30k packets, from the three consolidations so
   far); a risk tier no longer lowers a number the task type raised. A task made with `--inherit` that links the same
   ticket keeps the source's subtasks waiver. The skill asks for one approval batch per state move.
+- **`git rm` with a hyphenated path is not `rm -rf` (B192).** The guard took any `-...r` and `-...f` in the line as
+  rm options, so `git rm .../kernel-syncdata-service/.../META-INF/MANIFEST.MF` (`-service`, `-inf`) and `git rm -f
+  .../admin-service/...` were refused (GRD-002); one subagent went around it with a wildcard pathspec, and the person
+  deleted a file by hand. The options are now the words of the `rm` command itself, and a git command's `rm` is git's.
+  `rm -rf`, `rm -r -f`, `xargs rm -rf` and `bash -c "rm -rf ..."` are still refused.
 - **The guard asks the person before the agent runs `approval remove`, `approval batch` or `budget set`,** as it
   already did for `approval add`.
 - **PLN-001 (WARN): a plan that runs the full suite after most batches (I120).** Leaving IMPLEMENTATION_PLAN, two or
