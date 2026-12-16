@@ -33,6 +33,41 @@ def _match(path: str, pattern: str) -> bool:
         or (pattern.endswith("/**") and path.startswith(pattern[:-3] + "/")) or path == pattern
 
 
+def plan_covers(doc: dict) -> tuple[str, list[str]] | None:
+    """I127: the newest live `plan` approval: (approver, the approved_paths the person saw when they approved it)."""
+    for a in reversed(doc.get("approvals") or []):
+        if a.get("action") == "plan" and a.get("covers") and all(a.get(k) for k in ("approver", "reason", "timestamp")):
+            return a["approver"], [str(c) for c in a["covers"]]
+    return None
+
+
+def _named_sensitive(entry: str) -> bool:
+    """A plan entry that names a sensitive area on purpose: an exact path, or `<dir>/**` where the directory itself is
+    under a sensitive glob (`helm/admin-hotlist/**`, `.adlc/**`). A wide entry such as `admin/**` reaching a Dockerfile
+    is not the person approving that Dockerfile."""
+    entry = entry.strip().removeprefix("./")
+    root = entry[:-3] if entry.endswith("/**") else entry
+    if any(ch in root for ch in "*?[{"):
+        return False
+    if root == entry:
+        return True
+    return any(_match(root + "/x", s) or _match(root, s) for s in SENSITIVE)
+
+
+def scope_grants(doc: dict) -> list[tuple[str, str]]:
+    """(approver, glob) pairs a person granted beyond approved_paths: every scope_change item, and (I127) the entries of
+    the approved plan that name a sensitive area (see _named_sensitive). HOTLIST-INTO-ADMIN needed 17 scope_change
+    records, most for helm, deploy, CI and .adlc paths its approved plan already listed."""
+    out = []
+    for a in doc.get("approvals") or []:
+        if a.get("action") == "scope_change" and all(a.get(k) for k in ("approver", "reason", "scope", "timestamp")):
+            out += [(a["approver"], item) for item in str(a.get("scope", "")).replace(",", " ").split() if item]
+    plan = plan_covers(doc)
+    if plan:
+        out += [(plan[0], c) for c in plan[1] if _named_sensitive(c)]
+    return out
+
+
 def run(repo: str, base: str, manifest_path: str) -> Result:
     res = Result("change-scope", inputs={"repo": repo, "base": base})
     doc = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
@@ -48,18 +83,16 @@ def run(repo: str, base: str, manifest_path: str) -> Result:
         return Result.not_run("change-scope", str(e))
     rename_sources_set = set(renames.values())
     generated = generated_patterns(repo)
-    grants = [a for a in doc.get("approvals", []) if a.get("action") == "scope_change"
-              and all(a.get(k) for k in ("approver", "reason", "scope", "timestamp"))]
+    grants = scope_grants(doc)
     for pattern in approved:
         if "{" in pattern or "}" in pattern:
             res.add("SCP-005", BLOCK, f"brace glob {pattern} is not supported; write one pattern per alternative",
                     path=pattern)
 
     def granted(path: str) -> str | None:
-        for a in grants:
-            for item in str(a.get("scope", "")).replace(",", " ").split():
-                if item and _match(path, item):
-                    return a["approver"]
+        for who, item in grants:
+            if _match(path, item):
+                return who
         return None
 
     used = set()

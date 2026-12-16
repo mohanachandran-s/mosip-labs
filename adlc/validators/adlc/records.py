@@ -357,7 +357,7 @@ APPROVAL_ACTIONS = frozenset({
     "design", "scope_change", "commit_pr", "push_and_pr", "deploy", "base_branch", "escalation_decision",
     "create_tracker_item", "create_tracker_subtasks", "tracker_comment", "tracker_waiver", "subtasks_waiver",
     "onboarding_review", "migration_review", "tool_permission", "regression_fix", "gate_exception",
-    "standing", "worktree_exception", "test_change", "coverage_decision", "foreign_commit",
+    "standing", "worktree_exception", "test_change", "coverage_decision", "foreign_commit", "plan",
 })
 
 
@@ -585,6 +585,17 @@ def _approval_add_locked(path, action, approver, reason, scope, gate, exception,
         return res.finish()
     settle_requests(doc)
     rec = {"action": action, "approver": approver, "approver_type": "human", "reason": reason, "scope": scope, "timestamp": _now()}
+    if action == "plan":
+        # I127: the person approves the plan as it stands. Its approved_paths are copied, so a path added afterwards is
+        # not approved by this yes. The copy grants the plan's named sensitive areas (no scope_change per file) and
+        # lets new and moved tests under it into the test freeze (no test_change per file); an edit to an accepted
+        # test still needs its own test_change.
+        covers = list((doc.get("scope") or {}).get("approved_paths") or [])
+        if not covers:
+            res.add("REC-001", BLOCK, "a plan approval covers scope.approved_paths, and it is empty: the plan lists "
+                                      "them first (adlc scope set --path ...)")
+            return res.finish()
+        rec["covers"] = covers
     if for_later:
         rec["for_later"] = True
         rec["session"] = doc.get("session_id")
@@ -763,7 +774,31 @@ def tracker_link(path: str, key: str, url: str, confirmed_by: str, title: str | 
     t.update(system=system, key=key, url=url, confirmed_by=confirmed_by, linked_at=_now())
     if title is not None:
         t["title"] = " ".join(title.split())
+    carried = inherit_subtasks_waiver(doc)
+    if carried:
+        res.add("REC-002", INFO, carried)
     return _save(path, doc, res, f"tracker {key}" + (f": {t['title'][:60]}" if t.get("title") else ""))
+
+
+def inherit_subtasks_waiver(doc: dict) -> str:
+    """I127: a task made with --inherit that links the same ticket as its source keeps the person's subtasks waiver.
+    SYNCDATA-INTO-ADMIN linked #1384 like HOTLIST-INTO-ADMIN, whose waiver says #1384 alone tracks the consolidation,
+    and was asked for the same waiver again. Another ticket gets no waiver (B105: the tracker record itself never
+    carries over)."""
+    src_id = doc.get("inherited_from")
+    t = doc.get("tracker") or {}
+    if not src_id or not t.get("key") or t.get("subtasks_waived"):
+        return ""
+    from .task import _load as load_task
+    _, src, _ = load_task(src_id)
+    st = (src or {}).get("tracker") or {}
+    waiver = st.get("subtasks_waived")
+    same = st.get("key") and manifest.tracker_identity(st.get("url") or "", st["key"], st.get("system") or "")[1] == \
+        manifest.tracker_identity(t.get("url") or "", t["key"], t.get("system") or "")[1]
+    if not waiver or not same:
+        return ""
+    t["subtasks_waived"] = {**waiver, "inherited_from": src_id}
+    return f"subtasks waiver carried from {src_id} (same ticket {t['key']}, by {waiver.get('approver')})"
 
 
 def batch_record(path: str, batch_id: str, status: str, files: list[str], containers: list[str],

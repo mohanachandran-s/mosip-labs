@@ -851,11 +851,11 @@ def post_shell(manifest_path: str, cwd: str | None = None) -> Result:
         res.add("GRD-001", BLOCK, f"cannot read task manifest: {e}")
         return res.finish()
     approved = (doc.get("scope") or {}).get("approved_paths") or []
-    grants = [a for a in doc.get("approvals") or [] if a.get("action") == "scope_change"
-              and all(a.get(k) for k in ("approver", "reason", "scope", "timestamp"))]
+    from .change_scope import scope_grants
+    grants = scope_grants(doc)                     # scope_change items and the approved plan's named areas (I127)
 
     def granted(path: str) -> bool:
-        return any(_match(path, g) for a in grants for g in str(a.get("scope", "")).replace(",", " ").split())
+        return any(_match(path, g) for _, g in grants)
 
     seen_file = Path(manifest_path).with_name(".guard-post-seen")
     try:
@@ -987,14 +987,13 @@ def _check_write(path: str, manifest_path: str | None = None, cwd: str | None = 
                             "A person records an exception on gate frozen_file whose scope names the path")
         return res.finish()
     approved = doc.get("scope", {}).get("approved_paths") or []
-    grants = [a for a in doc.get("approvals", []) if a.get("action") == "scope_change"
-              and all(a.get(k) for k in ("approver", "reason", "scope", "timestamp"))]
+    from .change_scope import scope_grants
+    grants = scope_grants(doc)                     # scope_change items and the approved plan's named areas (I127)
 
     def granted(item: str) -> str | None:
-        for a in grants:
-            for g in str(a.get("scope", "")).replace(",", " ").split():
-                if _match(item, g):
-                    return a["approver"]
+        for who, g in grants:
+            if _match(item, g):
+                return who
         return None
 
     if not approved:

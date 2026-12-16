@@ -425,11 +425,8 @@ def _covers(doc: dict, path: str) -> bool | None:
         return None
     if any(_match(path, p) for p in approved):
         return True
-    for a in doc.get("approvals") or []:
-        if a.get("action") == "scope_change" and all(a.get(k) for k in ("approver", "reason", "scope", "timestamp")):
-            if any(_match(path, g) for g in str(a.get("scope", "")).replace(",", " ").split()):
-                return True
-    return False
+    from .change_scope import scope_grants
+    return any(_match(path, g) for _, g in scope_grants(doc))
 
 
 def _dirty_shared(doc: dict, task_id: str) -> str:
@@ -562,6 +559,7 @@ def run(action: str, task_id: str | None = None, task_type: str | None = None,
                                 if a.get("action") in INHERITABLE_APPROVALS and not a.get("consumed_by")]
             doc["exceptions"] = [{**e, "inherited_from": inherit} for e in src.get("exceptions") or []
                                  if e.get("gate") in INHERITABLE_GATES and not e.get("removed_at")]
+            doc["inherited_from"] = inherit
         if from_jira and no_ticket:
             res.add("TSK-002", BLOCK, "pass either --from-jira or --no-ticket, not both")
             return res.finish()
@@ -578,6 +576,11 @@ def run(action: str, task_id: str | None = None, task_type: str | None = None,
         if no_ticket:
             doc["tracker"] = {"waived": {"action": "tracker_waiver", "approver": "user", "approver_type": "human",
                                          "reason": no_ticket, "scope": "no ticket", "timestamp": stamp}}
+        if inherit and doc.get("tracker"):
+            from .records import inherit_subtasks_waiver
+            carried = inherit_subtasks_waiver(doc)
+            if carried:
+                res.add("TSK-004", INFO, carried)
         dest.parent.mkdir(parents=True, exist_ok=True)
         from .audit import append_or_restore, snapshot
         saved = snapshot([dest])

@@ -69,6 +69,17 @@ in progress continue; one past DESIGN does not need the new decisions until it r
   no shell operators, each with every check it has alone; the file must match the sha256 the person was shown, the
   first failing line stops it, and `--from N` resumes. In a measured session, 58% of active time was waiting on the
   person; the skill now says to collect a batch's approvals and ask once, at its end.
+- **One plan approval instead of a record per file (I127).** HOTLIST-INTO-ADMIN asked the person for about 53
+  approval records; most repeated what the approved plan already said. `approval add --for plan --scope
+  packets/IMPLEMENTATION_PLAN.md` copies `scope.approved_paths` as they stand (`covers`; a path added later is not
+  covered). It grants the plan's helm, deploy, CI and `.adlc` entries that name an area on purpose (an exact file, or
+  `<dir>/**` inside a sensitive tree; `admin/**` does not grant a Dockerfile under it) for SCP-002, GRD-004 and GRD-012.
+  In the test freeze, a new test under its paths, a test moved under them that keeps every method and assertion, and a
+  Java/JS/Go edit that only touches comments are accepted without a test_change (TIN-011, INFO). An edit to an accepted
+  test, a weakened move and a test outside the plan are still TIN-009. A service-consolidation task gets its own budget
+  (24M per task, 2.5M per state and per subagent, 16M for IMPLEMENTATION, 30k packets, from the three consolidations so
+  far); a risk tier no longer lowers a number the task type raised. A task made with `--inherit` that links the same
+  ticket keeps the source's subtasks waiver. The skill asks for one approval batch per state move.
 - **The guard asks the person before the agent runs `approval remove`, `approval batch` or `budget set`,** as it
   already did for `approval add`.
 - **PLN-001 (WARN): a plan that runs the full suite after most batches (I120).** Leaving IMPLEMENTATION_PLAN, two or
