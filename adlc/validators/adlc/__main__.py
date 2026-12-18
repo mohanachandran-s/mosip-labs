@@ -227,7 +227,12 @@ def main(argv: list[str] | None = None) -> int:
                    help="honour the task's regression deferrals (regression-decision --defer) as approved")
     p = sub.add_parser("creds", help="merge the user's env values into a worktree config for a run (keys only), and restore it")
     p.add_argument("creds_action", choices=["merge", "restore"])
-    p.add_argument("--from", dest="creds_from", help="for merge: the values file (key=value or key: value)")
+    p.add_argument("--from", dest="creds_from", help="for merge: the values file (key=value or key: value); with no "
+                   "--from and no --from-tracked, <ADLC_HOME>/creds/<repository>.properties")
+    p.add_argument("--from-tracked", dest="creds_tracked",
+                   help="for merge: a file the repository commits (e.g. the local stack's docker-compose.yml)")
+    p.add_argument("--key", dest="creds_keys", action="append", default=[],
+                   help="with --from-tracked: SRC or SRC=DEST, the key to take and the name to write (repeat)")
     p.add_argument("--into", dest="creds_into", action="append", default=[], required=True,
                    help="the worktree's config file (repeat for base and branch)")
     p = sub.add_parser("regression-decision", help="the user's one decision on the full regression: waive, fix, or defer to a bug")
@@ -710,9 +715,8 @@ def main(argv: list[str] | None = None) -> int:
                 Path(a.out).write_text(res.to_json(), encoding="utf-8")
         elif a.cmd == "creds":
             from . import creds
-            res = (creds.merge(a.creds_from, a.creds_into) if a.creds_action == "merge" and a.creds_from
-                   else creds.restore(a.creds_into) if a.creds_action == "restore"
-                   else Result.not_run("creds", "merge needs --from <values file>"))
+            res = (creds.merge(a.creds_from, a.creds_into, a.creds_tracked, a.creds_keys)
+                   if a.creds_action == "merge" else creds.restore(a.creds_into))
         elif a.cmd == "regression-decision":
             from . import regression_decision
             res = regression_decision.run(a.manifest, a.rgd_mode, a.approver, a.reason, a.rgd_repo, a.rgd_base, a.bug,

@@ -1,6 +1,8 @@
 """Put the user's environment values into a worktree's config for a run, and take them out again, without printing them.
 
   adlc creds merge   --from <values file> --into <props> [--into <props> ...]
+  adlc creds merge   --from-tracked <repo file> --key SRC[=DEST] [--key ...] --into <props> [--into ...]
+  adlc creds merge   --into <props> [--into ...]          (no source: the person's file for this repository)
   adlc creds restore --into <props> [--into <props> ...]
 
 `merge` reads `key=value` / `key: value` lines from the values file, sets every key that the target already has and
@@ -9,13 +11,24 @@ the original next to it as `<props>.adlc-orig` (also excluded). Its output names
 `restore` puts the original back and clears skip-worktree. Never run `merge` on the user's own checkout: use the task's
 worktrees.
 
+`--from-tracked` takes values a repository already commits, such as a local stack's dev password in its
+docker-compose.yml (`- POSTGRES_PASSWORD=...`, `KEY: value`, quoted or not), so an agent can fill a rig config for the
+local stack with no step for the person and without the value entering its context: only the keys named with `--key`
+are taken (`SRC=DEST` renames, e.g. `POSTGRES_PASSWORD=postgres-password`), and the file must be tracked by git and
+unchanged from HEAD, so an untracked or edited secrets file is refused (CRD-005). With no `--from` and no
+`--from-tracked`, the values come from the person's own file for the repository,
+`<ADLC_HOME or ~/.adlc>/creds/<repository>.properties`, made once and reused by every task (real environments).
+
   CRD-001  values file or target missing / unreadable                                   BLOCK
   CRD-002  target is not inside a git checkout (cannot be protected from a commit)       BLOCK
   CRD-003  restore: no `<props>.adlc-orig` to restore from                            BLOCK
   CRD-004  merged: keys updated / added (names only)                                     INFO
+  CRD-005  --from-tracked file not tracked by git, or changed from HEAD                  BLOCK
+  CRD-006  --key not found in the --from-tracked file                                    BLOCK
 """
 from __future__ import annotations
 
+import os
 import re
 import shutil
 from pathlib import Path
@@ -38,6 +51,72 @@ def parse(text: str) -> dict[str, str]:
     return out
 
 
+COMPOSE_ITEM = re.compile(r"^\s*-\s+")
+
+
+def _unquote(v: str) -> str:
+    v = v.strip()
+    return v[1:-1] if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'" else v
+
+
+def parse_tracked(text: str) -> dict[str, str]:
+    """`key=value` / `key: value` lines, also as compose list items (`- KEY=value`), quotes removed."""
+    out = {}
+    for line in text.splitlines():
+        line = COMPOSE_ITEM.sub("", line, count=1)
+        if line.lstrip().startswith(("#", "!")):
+            continue
+        m = LINE.match(line)
+        if m and m.group(2):
+            out.setdefault(m.group(1), _unquote(m.group(2)))
+    return out
+
+
+def adlc_home() -> Path:
+    return Path(os.environ.get("ADLC_HOME") or (Path.home() / ".adlc"))
+
+
+def repo_name(path: Path) -> str | None:
+    """The repository's name, the same from every worktree: the folder that holds its common .git."""
+    common = git(path if path.is_dir() else path.parent, "rev-parse", "--path-format=absolute", "--git-common-dir",
+                 check=False).strip()
+    if not common:
+        return None
+    c = Path(common)
+    return (c.parent if c.name == ".git" else c).name.removesuffix(".git")
+
+
+def person_file(path: Path) -> Path | None:
+    name = repo_name(path)
+    return adlc_home() / "creds" / f"{name}.properties" if name else None
+
+
+def _tracked_values(source: str, keys: list[str], res: Result) -> dict[str, str] | None:
+    p = Path(source)
+    if not p.is_file():
+        res.add("CRD-001", BLOCK, f"{source} does not exist")
+        return None
+    top = _top(p)
+    rel = p.resolve().relative_to(top.resolve()).as_posix() if top else None
+    if not top or not git(top, "ls-files", "--error-unmatch", rel, check=False).strip():
+        res.add("CRD-005", BLOCK, f"{source} is not tracked by git: --from-tracked takes only values the repository "
+                "already commits; a real secret goes in the person's file (merge with no source)")
+        return None
+    if git(top, "status", "--porcelain", "--", rel, check=False).strip():
+        res.add("CRD-005", BLOCK, f"{source} differs from HEAD: --from-tracked reads only the committed content")
+        return None
+    found = parse_tracked(p.read_text(encoding="utf-8", errors="replace"))
+    out = {}
+    for spec in keys:
+        src, _, dest = spec.partition("=")
+        src, dest = src.strip(), (dest.strip() or src.strip())
+        if src not in found:
+            res.add("CRD-006", BLOCK, f"{src} is not set in {source}")
+            continue
+        out[dest] = found[src]
+    return out
+
+
 def _top(path: Path) -> Path | None:
     out = git(path.parent, "rev-parse", "--show-toplevel", check=False).strip()
     return Path(out) if out else None
@@ -51,13 +130,36 @@ def _exclude(top: Path, pattern: str) -> None:
         info.write_text("\n".join(have + [pattern]) + "\n", encoding="utf-8")
 
 
-def merge(source: str, targets: list[str]) -> Result:
-    res = Result("creds", inputs={"action": "merge", "targets": targets})
-    try:
-        values = parse(Path(source).read_text(encoding="utf-8", errors="replace"))
-    except OSError as e:
-        res.add("CRD-001", BLOCK, f"cannot read the values file: {e.strerror}")
+def merge(source: str | None, targets: list[str], tracked: str | None = None,
+          keys: list[str] | None = None) -> Result:
+    res = Result("creds", inputs={"action": "merge", "targets": targets, "from_tracked": tracked, "keys": keys or []})
+    values: dict[str, str] = {}
+    if tracked:
+        if not keys:
+            res.add("CRD-006", BLOCK, "--from-tracked needs --key SRC[=DEST] for each value to take")
+            return res.finish()
+        got = _tracked_values(tracked, keys, res)
+        if got is None or any(f.severity == BLOCK for f in res.findings):
+            return res.finish()
+        values.update(got)
+    elif keys:
+        res.add("CRD-006", BLOCK, "--key goes with --from-tracked")
         return res.finish()
+    if not source and not tracked:
+        pf = person_file(Path(targets[0])) if targets else None
+        if pf is None or not pf.is_file():
+            where = pf or "<ADLC_HOME or ~/.adlc>/creds/<repository>.properties"
+            res.add("CRD-001", BLOCK, f"no values file: the person makes {where} once (key=value lines, outside every "
+                    "repository) and every task reuses it; or pass --from, or --from-tracked for values the "
+                    "repository commits")
+            return res.finish()
+        source = str(pf)
+    if source:
+        try:
+            values.update(parse(Path(source).read_text(encoding="utf-8", errors="replace")))
+        except OSError as e:
+            res.add("CRD-001", BLOCK, f"cannot read the values file: {e.strerror}")
+            return res.finish()
     for target in targets:
         p = Path(target)
         if not p.is_file():

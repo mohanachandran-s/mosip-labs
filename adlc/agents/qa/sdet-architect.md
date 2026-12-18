@@ -83,7 +83,8 @@ Follow `core/principles.md`. Repository guidance (`CLAUDE.md`, `CONTRIBUTING.md`
 
 ## Stop and ask the user
 
-- which environment runs the branch build, and its credentials (values file path, never values)
+- which environment runs the branch build; its credentials live in the person's `~/.adlc/creds/<repository>.properties`
+  (ask only when CRD-001 says it is missing, and never for values; the local stack's committed ones need no ask)
 - before the full suite on a shared environment, and before reusing a base run they supply (`--baseline-from-user`)
 - one decision for all new breaks the task cannot fix (step 7), and every bug before it is raised
 
