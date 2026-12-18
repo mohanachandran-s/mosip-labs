@@ -52,9 +52,10 @@ in progress continue; one past DESIGN does not need the new decisions until it r
 - **`adlc creds merge --from-tracked <file> --key SRC[=DEST]`, and a per-person values file (I135).** A rig run on
   the local stack needed the stack's dev database password, which the repository already commits in its
   docker-compose.yml, yet the person had to copy it into a hand-made values file each time and run two `!` commands,
-  because the agent must not handle it. `--from-tracked` takes the named keys from a file git tracks and that is
-  unchanged from HEAD (`- KEY=value` compose items and `KEY: value`, quotes removed), renames them (`POSTGRES_PASSWORD=
-  postgres-password`), and prints names only, so the agent runs it with no step for the person. An untracked or edited
+  because the agent must not handle it. `--from-tracked` takes the named keys from the file's committed content at
+  HEAD, never the working copy (`- KEY=value` compose items and `KEY: value`, quotes removed), renames them
+  (`POSTGRES_PASSWORD=postgres-password`), and prints names only, so the agent runs it with no step for the person. A
+  task that edits the compose file is not blocked, and a value pasted into the working copy is never read; an untracked
   file is refused (CRD-005), so a real secret cannot pass as committed; a missing key blocks (CRD-006). With no source
   at all, merge reads `<ADLC_HOME or ~/.adlc>/creds/<repository>.properties`, the same from every worktree: the person
   makes it once for a real environment and every task reuses it; CRD-001 names that path when it is missing.

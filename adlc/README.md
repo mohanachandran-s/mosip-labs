@@ -1104,7 +1104,7 @@ python -m adlc run --repo <worktree> --cwd <worktree>/api-test --out .adlc-work/
 
 # the user's environment values into the worktree config for the run, then back out (keys only in the output)
 python -m adlc creds merge --from <values file> --into <worktree>/api-test/src/main/resources/config/<module>.properties
-# a local stack's dev value the repository commits (no step for the person; untracked or edited files are refused)
+# a local stack's dev value the repository commits (read from HEAD, not the working copy; untracked files are refused)
 python -m adlc creds merge --from-tracked <worktree>/admin/local-dev-setup/deps/docker-compose.yml \
     --key POSTGRES_PASSWORD=postgres-password --into <worktree>/api-test/target/classes/config/<module>.properties
 # no source: the person's one file for the repository, <ADLC_HOME or ~/.adlc>/creds/<repository>.properties
