@@ -49,6 +49,15 @@ in progress continue; one past DESIGN does not need the new decisions until it r
 
 **Commands**
 
+- **`adlc creds merge --from-tracked <file> --key SRC[=DEST]`, and a per-person values file (I135).** A rig run on
+  the local stack needed the stack's dev database password, which the repository already commits in its
+  docker-compose.yml, yet the person had to copy it into a hand-made values file each time and run two `!` commands,
+  because the agent must not handle it. `--from-tracked` takes the named keys from a file git tracks and that is
+  unchanged from HEAD (`- KEY=value` compose items and `KEY: value`, quotes removed), renames them (`POSTGRES_PASSWORD=
+  postgres-password`), and prints names only, so the agent runs it with no step for the person. An untracked or edited
+  file is refused (CRD-005), so a real secret cannot pass as committed; a missing key blocks (CRD-006). With no source
+  at all, merge reads `<ADLC_HOME or ~/.adlc>/creds/<repository>.properties`, the same from every worktree: the person
+  makes it once for a real environment and every task reuses it; CRD-001 names that path when it is missing.
 - **`adlc ac link --ac AC-n --test <id> [--kind unit|component|system] [--code <path>]` (I117).** The supported way to
   trace a criterion; the session that had none hand-edited the manifest. TRC-001/002/007/008 name it.
 - **`adlc wait --file <log> --until <regex> --timeout <s> [--quiet <s>]` (I112).** Waits on a log from Python.

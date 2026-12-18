@@ -1025,7 +1025,7 @@ flowchart TB
 | `regression` | REG-001..010 | base vs branch from TestRig full reports, DSL TestRig scenario reports (`Scenario_<n>`; another `DSL-<env>-<level>` blocks) or surefire XML; pass-to-fail and failing new tests block; one report per language is paired by `<env>-<module>-<lang>` and a missing branch run blocks (REG-009); `--out` copies the compared reports into the task; `--baseline-from-user --approver` reuses the user's base run (REG-010); `--manifest` honours deferrals |
 | `regression-decision` | RGD-001..004 | the user's one decision: `--waive` (no code change / user waiver), `--fix` (approval `regression_fix`), `--defer --bug <KEY>` (one exception for every break + raised defect) |
 | `service` | SVC-001..008 | `start --name --cwd --ready-url [--copy-from] -- <command>` runs a server in the background (the DSL packet creator) and returns once the URL answers, the process dies (log tail, secrets masked) or `--ready-timeout` passes; refuses a busy port and a `--cwd` git could commit; `health`, `stop` (whole process tree), `list` |
-| `creds` | CRD-001..004 | `merge --from <values> --into <props>`: env values into a worktree config by key, names only in the output, tracked file skip-worktree, original kept; `restore` puts it back |
+| `creds` | CRD-001..006 | `merge --from <values> --into <props>` (or `--from-tracked <committed file> --key SRC=DEST`, or no source: `~/.adlc/creds/<repository>.properties`): env values into a worktree config by key, names only in the output, tracked file skip-worktree, original kept; `restore` puts it back |
 | `branch` · `dco` | BR-001..005 · DCO-001..003 | fork model; signed-off commits; no `Co-authored-by:` trailer (DCO-003) |
 | `secrets` | SEC-001..005 | gitleaks when present; values never printed; the gate scores added lines only; role lists (`mosip.role.*`, `A,B`) are not credentials; reviewed false positives by `sha256:<fingerprint>` in `.adlc/secrets-allow.txt` |
 | `tools` | TOOL-000..003 | capabilities from `core/tools.yaml` + active pack overlay; numbered enable steps; `--task-type` (default: the active task's) skips what only other task types need (TOOL-003) |
@@ -1104,6 +1104,11 @@ python -m adlc run --repo <worktree> --cwd <worktree>/api-test --out .adlc-work/
 
 # the user's environment values into the worktree config for the run, then back out (keys only in the output)
 python -m adlc creds merge --from <values file> --into <worktree>/api-test/src/main/resources/config/<module>.properties
+# a local stack's dev value the repository commits (no step for the person; untracked or edited files are refused)
+python -m adlc creds merge --from-tracked <worktree>/admin/local-dev-setup/deps/docker-compose.yml \
+    --key POSTGRES_PASSWORD=postgres-password --into <worktree>/api-test/target/classes/config/<module>.properties
+# no source: the person's one file for the repository, <ADLC_HOME or ~/.adlc>/creds/<repository>.properties
+python -m adlc creds merge --into <worktree>/api-test/target/classes/config/<module>.properties
 python -m adlc creds restore --into <worktree>/api-test/src/main/resources/config/<module>.properties
 
 # DSL TestRig: a server the run needs, up before the run and down after it (knowledge/frameworks/dsl-testrig.md)

@@ -25,7 +25,9 @@ is more specific. Format and run configuration: `knowledge/frameworks/apitestrig
 - the automation plan and the AC ids (`acceptance_criteria[].system_test_ids` to fill)
 - the module's `CLAUDE.md`, `coverage/AGENTS.md`, `.adlc/qa/profile.yaml`
 - apitest-commons **of the version the module resolves** (`~/.m2/.../apitest-commons-<v>-sources.jar`)
-- from the user, through the orchestrator: `env.user`, `env.endpoint` (`test_plan.environment`), a values file for secrets
+- from the user, through the orchestrator: `env.user`, `env.endpoint` (`test_plan.environment`); secrets come from the
+  person's `~/.adlc/creds/<repository>.properties` (made once, reused), and a local stack's committed dev values through
+  `creds merge --from-tracked`, never from a file the person makes per task
 
 ## Entry checks
 
@@ -59,7 +61,9 @@ is more specific. Format and run configuration: `knowledge/frameworks/apitestrig
    every `$ID:` token has a capturing producer).
 6. **Build**: commons first if it changed, then
    `adlc run --repo <wt> --cwd <wt>/<module>/api-test --stall 10 --out <task>/evidence/build-api-test.json -- mvn -B clean install -Dgpg.skip=true -Dmaven.gitcommitid.skip=true`.
-7. **Targeted run**: `creds merge` the values into the module properties, set `testCasesToExecute` to the new ids **plus
+7. **Targeted run**: `creds merge` the values into the module properties (local stack: `--from-tracked
+   <compose file> --key POSTGRES_PASSWORD=postgres-password`, run it yourself, no step for the person; a real environment:
+   no source, the person's `~/.adlc/creds/<repository>.properties`, made once), set `testCasesToExecute` to the new ids **plus
    their `$ID:` producers** (a consumer without its producer is SKIPPED, not failed), then
    `adlc run --repo <wt> --cwd <wt>/<module>/api-test --stall 15 --fail-on 'HTTP 401|NotAuthorizedException' --out <task>/evidence/system-tests-targeted.json -- java <6b properties> -jar target/apitest-<module>-<ver>-jar-with-dependencies.jar`.
    Read the CLIP-002 digest, not the report.
@@ -81,7 +85,8 @@ is more specific. Format and run configuration: `knowledge/frameworks/apitestrig
 
 ## Stop and ask the user
 
-- for the environment, its credentials, or a values file
+- for the environment, or when `creds merge` reports CRD-001 (the person's file is missing: give them its path, once);
+  never for a value the repository already commits (`--from-tracked`)
 - before running the full suite on a shared environment (it changes test data there)
 - when the only way to pass is to change an expected result or drop an assertion
 
