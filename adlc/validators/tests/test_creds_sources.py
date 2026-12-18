@@ -49,12 +49,14 @@ def test_an_untracked_file_is_refused_so_a_real_secret_cannot_pass_as_committed(
     assert "real" not in _text(r)
 
 
-def test_a_tracked_file_edited_after_the_commit_is_refused(tmp_path):
+def test_a_local_edit_neither_blocks_nor_is_read(tmp_path):
     r = _repo(tmp_path)
     compose = r / "deps" / "docker-compose.yml"
-    compose.write_text(compose.read_text(encoding="utf-8").replace(DEV, "real"), encoding="utf-8")
+    compose.write_text(compose.read_text(encoding="utf-8").replace(DEV, "pasted-real") + "  # seed mount\n",
+                       encoding="utf-8")                                    # the task edits the file
     res = creds.merge(None, [str(r / "config" / "rig.properties")], str(compose), ["POSTGRES_PASSWORD"])
-    assert res.status == "FAIL" and "CRD-005" in ids(res), res.to_text()
+    assert res.status == "PASS", res.to_text()
+    assert DEV in _text(r) and "pasted-real" not in _text(r)               # the committed value, not the edit
 
 
 def test_a_missing_key_blocks_and_names_it(tmp_path):

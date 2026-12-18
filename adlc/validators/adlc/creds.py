@@ -14,8 +14,9 @@ worktrees.
 `--from-tracked` takes values a repository already commits, such as a local stack's dev password in its
 docker-compose.yml (`- POSTGRES_PASSWORD=...`, `KEY: value`, quoted or not), so an agent can fill a rig config for the
 local stack with no step for the person and without the value entering its context: only the keys named with `--key`
-are taken (`SRC=DEST` renames, e.g. `POSTGRES_PASSWORD=postgres-password`), and the file must be tracked by git and
-unchanged from HEAD, so an untracked or edited secrets file is refused (CRD-005). With no `--from` and no
+are taken (`SRC=DEST` renames, e.g. `POSTGRES_PASSWORD=postgres-password`), and they are read from the file's committed
+content at HEAD, never the working copy: an untracked file is refused (CRD-005), and a local edit (a task changing the
+compose file for other reasons, or a secret pasted in) neither blocks nor gets read. With no `--from` and no
 `--from-tracked`, the values come from the person's own file for the repository,
 `<ADLC_HOME or ~/.adlc>/creds/<repository>.properties`, made once and reused by every task (real environments).
 
@@ -23,7 +24,7 @@ unchanged from HEAD, so an untracked or edited secrets file is refused (CRD-005)
   CRD-002  target is not inside a git checkout (cannot be protected from a commit)       BLOCK
   CRD-003  restore: no `<props>.adlc-orig` to restore from                            BLOCK
   CRD-004  merged: keys updated / added (names only)                                     INFO
-  CRD-005  --from-tracked file not tracked by git, or changed from HEAD                  BLOCK
+  CRD-005  --from-tracked file not tracked by git (no committed content at HEAD)         BLOCK
   CRD-006  --key not found in the --from-tracked file                                    BLOCK
 """
 from __future__ import annotations
@@ -102,10 +103,11 @@ def _tracked_values(source: str, keys: list[str], res: Result) -> dict[str, str]
         res.add("CRD-005", BLOCK, f"{source} is not tracked by git: --from-tracked takes only values the repository "
                 "already commits; a real secret goes in the person's file (merge with no source)")
         return None
-    if git(top, "status", "--porcelain", "--", rel, check=False).strip():
-        res.add("CRD-005", BLOCK, f"{source} differs from HEAD: --from-tracked reads only the committed content")
+    committed = git(top, "show", f"HEAD:{rel}", check=False)
+    if not committed:
+        res.add("CRD-005", BLOCK, f"{source} has no committed content at HEAD: --from-tracked reads only that")
         return None
-    found = parse_tracked(p.read_text(encoding="utf-8", errors="replace"))
+    found = parse_tracked(committed)   # the committed content, never the working copy (a local edit cannot inject)
     out = {}
     for spec in keys:
         src, _, dest = spec.partition("=")
