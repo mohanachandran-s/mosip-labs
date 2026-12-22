@@ -9,6 +9,13 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 1.6.2
+
+PATCH. The MOSIP tools check accepts Java 21 or Java 25.
+
+- **`adlc tools` accepts `check.expect` as a string or a list.** A capability still passes when the command output contains the expected text. A list passes when any entry is present, so one check can allow more than one JDK.
+- The MOSIP pack `java21` check accepts `21` or `25`. Enable steps cover installing either JDK. A task can still set `JAVA_HOME` to the JDK that module needs.
+
 ## 1.6.1
 
 PATCH. A Cursor reviewer subagent can record `design_readiness`, `plan_readiness` and `testcase_readiness`.

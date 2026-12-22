@@ -43,6 +43,13 @@ def _types_named(needed_for: list) -> set[str] | None:
     return named or None
 
 
+def _matches_expect(expect, out: str) -> bool:
+    """True when command output contains `expect`, or any entry when `expect` is a list."""
+    if isinstance(expect, (list, tuple)):
+        return any(str(item) in out for item in expect)
+    return str(expect) in out
+
+
 def _active_type() -> str | None:
     from .workspace import active_manifest
     path, _ = active_manifest()
@@ -78,7 +85,7 @@ def run(only: list[str] | None = None, task_type: str | None = None) -> Result:
         if ok:
             p = subprocess.run(cmd, shell=True, capture_output=True, text=True)
             out = (p.stdout + p.stderr).strip()
-            ok = p.returncode == 0 and (check.get("expect", "") in out)
+            ok = p.returncode == 0 and _matches_expect(check.get("expect", ""), out)
         if ok:
             res.add("TOOL-002", INFO, f"{name}: available ({out.splitlines()[0][:60] if out else exe})")
         else:
