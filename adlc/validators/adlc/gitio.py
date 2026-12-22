@@ -146,7 +146,10 @@ def worktree_tree(repo: str | Path) -> str:
             idx = Path(tmp) / "index"
             env = dict(os.environ, GIT_INDEX_FILE=str(idx))
             if real.is_file():
-                shutil.copyfile(real, idx)          # keeps the stat cache: only changed files are hashed again
+                # keeps the stat cache, so only changed files are hashed again; copy2 keeps the index's mtime too,
+                # which git's racy-entry check needs: with a fresh mtime a same-size edit made in the second of the
+                # last index write looked clean and the tree held the old blob (B215)
+                shutil.copy2(real, idx)
             else:
                 subprocess.run(["git", "-C", str(root), "read-tree", "HEAD"], env=env, check=True, capture_output=True)
             subprocess.run(["git", "-C", str(root), "add", "-A"], env=env, check=True, capture_output=True)

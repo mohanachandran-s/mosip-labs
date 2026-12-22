@@ -90,3 +90,27 @@ def test_the_guard_lets_the_agent_run_the_tracked_merge():
     if res is not None:
         assert "GRD-002" not in ids(res), res.to_text()
     assert not guard._SECRET_PRINT.search(cmd)
+
+
+def test_save_keeps_the_file_so_later_merges_take_no_source(tmp_path, monkeypatch):
+    """I162: the person runs one --save merge; every later merge (another rig, a rebuilt target/, a later task) has no
+    source and is the agent's."""
+    monkeypatch.setenv("ADLC_HOME", str(tmp_path / "home"))
+    r = _repo(tmp_path)
+    mine = tmp_path / "mine.properties"
+    mine.write_text("postgres-password=person-value-9\n", encoding="utf-8")
+    rig = str(r / "config" / "rig.properties")
+    res = creds.merge(None, [rig])
+    assert "CRD-001" in ids(res) and "--save" in res.findings[0].remediation and rig in res.findings[0].remediation
+    res = creds.merge(str(mine), [rig], save=True)
+    assert res.status == "PASS" and "CRD-007" in ids(res) and "person-value-9" not in res.to_text()
+    creds.restore([rig])
+    res = creds.merge(None, [rig])
+    assert res.status == "PASS" and "person-value-9" in _text(r)
+
+
+def test_save_needs_a_from_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("ADLC_HOME", str(tmp_path / "home"))
+    r = _repo(tmp_path)
+    res = creds.merge(None, [str(r / "config" / "rig.properties")], save=True)
+    assert res.status == "FAIL" and "CRD-001" in ids(res)

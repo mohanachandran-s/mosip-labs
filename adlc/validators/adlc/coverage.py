@@ -38,7 +38,8 @@ ACTIONS = {"check", "init", "sync"}
 DECIDE = ("ask the user, then record the answer (`adlc approval add --for coverage_decision --reason "
           "<create|update|skip>`): create the matrix (`adlc coverage --action init --manifest <m>`), update it "
           "(`--action sync`, then fill the rows), or skip with `adlc approval add --exception --gate "
-          "deterministic_validation --follow-up <ticket>`")
+          "deterministic_validation --scope <api-test path> --follow-up <ticket> --for-repo` (I159: later tasks that "
+          "change nothing under that path are covered too, until the follow-up lands)")
 
 
 def matrix_dir(module_root: str) -> Path:

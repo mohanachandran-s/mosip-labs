@@ -240,7 +240,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--key", dest="creds_keys", action="append", default=[],
                    help="with --from-tracked: SRC or SRC=DEST, the key to take and the name to write (repeat)")
     p.add_argument("--into", dest="creds_into", action="append", default=[], required=True,
-                   help="the worktree's config file (repeat for base and branch)")
+                   help="the worktree's config file (repeat for base and branch, and for every rig of the run)")
+    p.add_argument("--save", dest="creds_save", action="store_true",
+                   help="for merge --from: keep the file as the person's file for this repository, so later merges "
+                        "take no source (I162)")
     p = sub.add_parser("regression-decision", help="the user's one decision on the full regression: waive, fix, or defer to a bug")
     p.add_argument("--manifest", required=True)
     mode = p.add_mutually_exclusive_group(required=True)
@@ -463,6 +466,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="keep this allow for later actions on the same object until the task session resets")
     p.add_argument("--session", dest="session_id", help="for session: the new task session id")
     p.add_argument("--exception", action="store_true", help="a gate exception (with --gate)"); p.add_argument("--gate")
+    p.add_argument("--for-repo", dest="for_repo", action="store_true",
+                   help="with --exception --gate deterministic_validation --scope <paths> --follow-up: also covers later "
+                        "tasks in this repository that change nothing under those paths (I159)")
     p.add_argument("--follow-up"); p.add_argument("--no-follow-up")
     p.add_argument("--human-evidence", help="kept for older calls; a subagent still cannot record an approval")
     p.add_argument("--targets", help="comma-separated finding ids the user named")
@@ -734,6 +740,7 @@ def main(argv: list[str] | None = None) -> int:
                                   candidate_sha256=systest.report_sha256(cand_copy),
                                   commit=systest.repo_head(a.candidate),     # REG-007 checks these
                                   worktree_digest=systest.repo_digest(a.candidate),
+                                  tree=systest.repo_tree(a.candidate),                # B215: survives the commit
                                   dirty_paths=systest.repo_dirty_paths(a.candidate),   # I140: inert-only edits
                                   tested_commit=systest.tested_commit_from_runs(Path(a.out).parent, a.candidate))
                 Path(a.out).parent.mkdir(parents=True, exist_ok=True)
@@ -743,7 +750,7 @@ def main(argv: list[str] | None = None) -> int:
             res = review_guide.run(a.repo, a.base, a.rvg_out, a.rvg_why)
         elif a.cmd == "creds":
             from . import creds
-            res = (creds.merge(a.creds_from, a.creds_into, a.creds_tracked, a.creds_keys)
+            res = (creds.merge(a.creds_from, a.creds_into, a.creds_tracked, a.creds_keys, a.creds_save)
                    if a.creds_action == "merge" else creds.restore(a.creds_into))
         elif a.cmd == "regression-decision":
             from . import regression_decision
@@ -1015,6 +1022,10 @@ def main(argv: list[str] | None = None) -> int:
                     res = records.approval_retire(path, a.for_action, a.approver, a.reason)
                 else:
                     res = records.approval_remove(path, a.gate or "", a.approver, a.reason)
+            elif a.cmd == "approval" and a.rule == "TIN-009":
+                # B214: TIN-009 is cleared only by test_change records. ARCH-REVIEW-FIXES wrote --rule TIN-009 for five
+                # files into approvals.yaml, where TIN-009 is never read, so the person's yes counted for nothing.
+                res = _test_change_records(a, path, a.target or "")
             elif a.cmd == "approval" and a.rule:
                 if not a.approver or not a.reason:
                     res = Result("approval-rule", inputs={"manifest": path})
@@ -1037,22 +1048,17 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     targets = [t for t in (a.targets or "").split(",") if t]
                     gates = [g for g in (a.gates or "").split(",") if g]
-                    # B165: --target names the object as --scope does (TIN-009's remediation says --target)
-                    scopes = [a.scope or a.target or ""]
-                    if a.for_action == "test_change" and "," in scopes[0]:
-                        # I91: a batch's test files in one command (one Allow prompt), one record per file
-                        scopes = [s.strip() for s in scopes[0].split(",") if s.strip()] or [""]
-                    results = [records.approval_add(path, a.for_action or "", a.approver, a.reason, scope,
-                                                    a.gate, a.exception,
-                                                    a.follow_up, a.no_follow_up, a.human_evidence, targets, gates,
-                                                    a.expires, a.for_later, budget_limit=a.budget_limit)
-                               for scope in scopes]
-                    res = results[0]
-                    for more in results[1:]:
-                        res.findings.extend(more.findings)
-                    if len(results) > 1:
-                        res.summary = ""
-                        res.finish()
+                    if a.for_action == "test_change":
+                        # B214: a test_change counts by its file, so --target wins over a free-text --scope (before,
+                        # --scope won and the five --target files of ARCH-REVIEW-FIXES were dropped without a word)
+                        res = _test_change_records(a, path, a.target or a.scope or "")
+                    else:
+                        # B165: --target names the object as --scope does (TIN-009's remediation says --target)
+                        res = records.approval_add(path, a.for_action or "", a.approver, a.reason, a.scope or a.target or "",
+                                                   a.gate, a.exception,
+                                                   a.follow_up, a.no_follow_up, a.human_evidence, targets, gates,
+                                                   a.expires, a.for_later, budget_limit=a.budget_limit,
+                                                   for_repo=getattr(a, "for_repo", False))
             else:
                 res = records.limitation_add(path, a.lim, a.text, a.ref, a.follow_up, a.no_follow_up, a.lim_by)
         elif a.cmd == "ci-coverage":
@@ -1142,6 +1148,28 @@ def main(argv: list[str] | None = None) -> int:
     out = res.to_json() if a.json else res.to_text()
     sys.stdout.buffer.write((out + "\n").encode("utf-8"))
     return EXIT[res.status]
+
+
+def _test_change_records(a, path: str, files: str) -> Result:
+    """One test_change record per file named (I91: several comma-separated, one command). A free-text --scope given
+    beside --target is kept as the record's note."""
+    from . import records
+    if not a.approver or not a.reason:
+        res = Result("approval-add", inputs={"manifest": path})
+        res.add("REC-001", BLOCK, "pass --approver and --reason")
+        return res.finish()
+    scopes = [s.strip() for s in files.split(",") if s.strip()] or [""]
+    note = a.scope if a.scope and a.target and a.scope != a.target else None
+    results = [records.approval_add(path, "test_change", a.approver, a.reason, scope, note=note) for scope in scopes]
+    res = results[0]
+    for more in results[1:]:
+        res.findings.extend(more.findings)
+    if len(results) > 1:
+        res.summary = ""
+        res.finish()
+        if res.status == "PASS":
+            res.summary = f"recorded test_change for {len(results)} files"
+    return res
 
 
 def _approval_batch(a) -> Result:

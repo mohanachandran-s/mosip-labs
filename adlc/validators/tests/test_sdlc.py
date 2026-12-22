@@ -1213,7 +1213,10 @@ def test_adding_tests_passes_and_strict_blocks_edits(svc):
     p = svc / "src/test/java/x/SvcTest.java"
     p.write_text(p.read_text().replace("}\n}\n", "}\n  @Test\n  void three() { assertTrue(true); }\n}\n"))
     assert test_integrity.run(str(svc), "HEAD").status == "PASS"
-    assert "TIN-005" in ids(test_integrity.run(str(svc), "HEAD", strict=True))   # refactor: no test edits at all
+    strict = test_integrity.run(str(svc), "HEAD", strict=True)
+    assert "TIN-012" in ids(strict) and "TIN-005" not in ids(strict)   # I160: a refactor may add tests
+    p.write_text(p.read_text().replace("assertEquals(1, new Svc().f())", "assertEquals(1, new Svc().f() * 1)"))
+    assert "TIN-005" in ids(test_integrity.run(str(svc), "HEAD", strict=True))   # editing a test still blocks
 
 
 # --- migration pairing -----------------------------------------------------------------------------------

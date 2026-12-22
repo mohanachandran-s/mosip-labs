@@ -86,8 +86,10 @@ is more specific. Format and run configuration: `knowledge/frameworks/apitestrig
 
 ## Stop and ask the user
 
-- for the environment, or when `creds merge` reports CRD-001 (the person's file is missing: give them its path, once);
-  never for a value the repository already commits (`--from-tracked`)
+- for the environment, or when `creds merge` reports CRD-001 (the person's file is missing): give the person its one
+  remediation line, once, with an `--into` for every rig config of the run (`creds merge --from <their file> --save
+  --into <rig 1> --into <rig 2>`); after it, merge with no source yourself for every later rig, rebuild and task (I162);
+  never ask for a value the repository already commits (`--from-tracked`)
 - before running the full suite on a shared environment (it changes test data there)
 - when the only way to pass is to change an expected result or drop an assertion
 

@@ -755,6 +755,13 @@ def _required_gates(ctx: Ctx, res: Result, rule: str = "MAN-012") -> None:
             continue
         if name in excepted and name not in NEVER_WAIVABLE:
             continue
+        from .exceptions import repo_standing
+        carried = repo_standing(ctx.doc, name)
+        if carried:
+            res.add("MAN-028", INFO, f"required gate {name} is covered by the repository exception {carried['from_task']} "
+                                     f"recorded ({carried['approver']}, follow-up {carried['follow_up']}): this task "
+                                     f"changes nothing under {carried['scope']}")
+            continue
         home = _gate_home(name)
         detail = f" ({ctx.doc.get('task_type') or DEFAULT_TYPE} template)"
         if not home:

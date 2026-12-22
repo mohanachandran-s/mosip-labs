@@ -39,6 +39,7 @@ needs no guess of the total run time. The record says `stopped` and why.
   EVD-025  a run declared a tracked file it switches and restores (--switched, B186)  INFO when recorded; BLOCK
            when the file is not back at its staged content as of the run's start (or is product source) when the
            record is checked
+  EVD-026  still valid: the files are the ones the run tested (same git tree), only the commit is new (B215)  INFO
 Inert files: `*.md`, `*.adoc`, `docs/**`, LICENSE, NOTICE, `.adlc-work/**`, plus `evidence.inert` in module.yaml. A record
 made before 0.12.0 has no `dirty_paths`, so for it any change is stale, as before.
 """
@@ -979,6 +980,26 @@ def show(record: str) -> Result:
     return res.finish()
 
 
+_TREES: dict[tuple[str, str, str], str] = {}
+
+
+def _tree_now(repo: str) -> str:
+    """B215: the git tree of the working state. A clean checkout is HEAD's tree (cheap); otherwise it is built once
+    per HEAD and uncommitted state, as several records are checked in one gates refresh."""
+    from .gitio import git, top
+    try:
+        root = str(top(repo))
+        dirty = dirty_paths(repo)
+        if not dirty and not git(root, "ls-files", "--others", "--exclude-standard").strip():
+            return git(root, "rev-parse", "HEAD^{tree}").strip()
+        key = (root, head(repo), worktree_digest(repo))
+    except RuntimeError:
+        return ""
+    if key not in _TREES:
+        _TREES[key] = worktree_tree(repo)
+    return _TREES[key]
+
+
 def run(record: str, repo: str) -> Result:
     res = Result("evidence", inputs={"record": record, "repo": repo})
     try:
@@ -1006,7 +1027,12 @@ def run(record: str, repo: str) -> Result:
             stale = f"recorded at {rec['commit'][:10]}, HEAD is {head(repo)[:10]}: re-run on HEAD"
         elif rec.get("worktree_digest") and rec["worktree_digest"] != worktree_digest(repo, swapped):
             stale = "uncommitted changes differ from what was tested: re-run"
-        if stale:
+        if stale and rec.get("tree") and not swapped and _tree_now(repo) == rec["tree"]:
+            # B215: committing the tested files changes the commit, not what was tested. ARCH-REVIEW-FIXES re-ran the
+            # build, 4,414 unit tests, the component tests and both API rigs (~45 min) after a commit of the same files.
+            res.add("EVD-026", INFO, f"still valid: the files are the ones tested at {rec['commit'][:10]} "
+                                     f"(tree {rec['tree'][:10]}); only the commit is new")
+        elif stale:
             unaffected, why, hits = scope_changes(rec, repo)
             if unaffected:
                 res.add("EVD-019", INFO, f"still valid: {why} since the run ({', '.join(unaffected[:5])}"

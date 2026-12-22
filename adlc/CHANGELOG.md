@@ -58,6 +58,23 @@ in progress continue; one past DESIGN does not need the new decisions until it r
   approvals. It now moves incomplete exceptions of that action to `retired_exceptions` as well, and MAN-005 says whether
   the record is an approval or an exception, which gate, and the command. A complete record is never retired.
 
+- **Committing the tested files keeps their records (B215).** A run record holds the git tree of what it tested
+  (I155); when HEAD moved but the files are the same tree, the record stays valid (EVD-026 INFO), and a
+  full-regression record now stores the tree too (REG-007). ARCH-REVIEW-FIXES committed the tested working tree and
+  then re-ran the build, 4,414 unit tests, the component tests and both API rigs, about 45 minutes, for no file
+  changed. A file changed or left out of the commit is still stale.
+- **A test file that only gains tests needs no approval (I160).** In strict mode (refactor) an existing test file whose
+  change only adds test methods, with their helpers and imports, between members, and no setup, fixture, extension or
+  mock-bean wiring, is TIN-012 INFO, not TIN-005. After the freeze the same change is accepted without a test_change
+  (TIN-011), and the freeze now keeps the accepted text of uncommitted tests as git blobs (`test_freeze.blobs`), so a
+  later addition is compared with it. ARCH-REVIEW-FIXES asked the person for the same five files three times as the
+  reviewers asked for more tests; any other edit, a changed expected value included, still needs a person.
+- **A test renamed with the same body is a rename (B213).** TIN-013 INFO instead of TIN-001 BLOCK, for Java, JS and Go.
+- **The repository's api-test exception is asked once (I159).** `adlc approval add --exception --gate
+  deterministic_validation --scope <api-test path> --follow-up <ticket> --for-repo` also covers later tasks in the
+  same task folder whose change touches nothing under that path (MAN-028 INFO names the task and follow-up); a task
+  that changes it is asked again, and an edited record does not count. COV-011's remediation says so.
+
 **Commands**
 
 - **The person approves a plan once, budget included (I158).** `adlc budget estimate [--like <task>]... [--scale F]`
@@ -165,6 +182,16 @@ in progress continue; one past DESIGN does not need the new decisions until it r
   the 0.13 checkout sat on the same machine, and the cache-only check said nothing.
 
 **Guards and limits**
+
+- **A test_change counts by the file it names (B214).** `--target` now wins over a free-text `--scope` (kept as the
+  record's `note`); a test_change whose scope is a sentence is refused (REC-001) instead of recorded and never
+  honoured; and `approval add --rule TIN-009 --target <files>` records test_change records, since TIN-009 never reads
+  approvals.yaml. In ARCH-REVIEW-FIXES a batch recorded both lines as PASS and cleared nothing.
+- **GRD-004 reads a redirect for what it writes (B213).** `... --manifest <m> ... > $D/tin.txt` writes tin.txt, so it
+  is no longer refused as a manifest write; a bare variable that may hold the manifest path still is.
+- **The person's values file is given once (I162).** `adlc creds merge --from <file> --save --into <rig> --into
+  <rig>` keeps it as `~/.adlc/creds/<repository>.properties` (CRD-007), so every later rig, rebuild and task merges
+  with no source and the agent runs it; CRD-001 gives the one line with every `--into`.
 
 - **GRD-002 refuses a printed secret, not prose about one (B195).** It refused any text where `secret`, `password`,
   `token` or `authorization` was followed by `:` or `=`: implementation review 11 could not save its report twice for

@@ -230,10 +230,27 @@ REDIRECT_TARGET = re.compile(r"(?:>>|(?:^|(?<=[\s;(]))>|\btee(?:\s+-a)?|set-cont
                              r"(?:-(?:literal)?(?:file)?path\s+)?['\"]?([^\s'\";|&)]+)")
 
 
+def _target_may_be_manifest(target: str, raw: str) -> bool:
+    """B213: `> $D/tin.txt` names tin.txt, never the manifest, whatever $D is; only a bare variable (`$M`, `${M}`,
+    `%M%`) may hold the manifest path, and not when the command itself sets it to something else. ARCH-REVIEW-FIXES
+    was refused `adlc test-integrity --manifest <m> ... > $D/tin.txt` and re-ran without --manifest, losing the 47
+    approved test changes."""
+    if "task-manifest.json" in target:
+        return True
+    if not target.startswith(("$", "%")):
+        return False
+    bare = re.fullmatch(r"\$\{?(\w+)\}?|%(\w+)%", target)
+    if not bare:
+        return False
+    name = bare.group(1) or bare.group(2)
+    set_to = re.findall(rf"(?:^|[\s;&(])(?:export\s+|set\s+)?{name}=(['\"]?)([^\s'\";&|]*)\1", raw)
+    return not set_to or any("task-manifest" in v for _, v in set_to)
+
+
 def _writes_manifest(raw: str) -> bool:
     if re.search(MANIFEST_WRITE, raw):
         return True
-    return any("task-manifest.json" in t or t.startswith(("$", "%")) for t in REDIRECT_TARGET.findall(raw))
+    return any(_target_may_be_manifest(t, raw) for t in REDIRECT_TARGET.findall(raw))
 
 
 HEREDOC_OPEN = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")

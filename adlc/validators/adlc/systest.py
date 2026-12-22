@@ -232,6 +232,15 @@ def _only_inert_since(inputs: dict, cand: str) -> bool:
     return bool(paths) and all(path_ignored(p, pats) for p in paths)
 
 
+def repo_tree(path: str | Path) -> str:
+    """B215: the git tree of the checkout holding `path` as it is now (committed + uncommitted), "" if unknown."""
+    try:
+        from .evidence import _tree_now
+        return _tree_now(str(_existing_dir(path)))
+    except Exception:  # noqa: BLE001 - cannot tell: the commit and digest decide
+        return ""
+
+
 def stale_reason(inputs: dict) -> str:
     """Why a full-regression record no longer describes the branch, or "" when it still does."""
     cand, base = inputs.get("candidate") or "", inputs.get("baseline") or ""
@@ -251,4 +260,6 @@ def stale_reason(inputs: dict) -> str:
         why = "the uncommitted changes differ from the ones it ran on"
     if why and _only_inert_since(inputs, cand):
         return ""
+    if why and inputs.get("tree") and repo_tree(cand) == inputs["tree"]:
+        return ""                                  # B215: the same files, committed since: the comparison still holds
     return why

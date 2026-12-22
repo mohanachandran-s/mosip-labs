@@ -143,6 +143,11 @@
             "files": {
               "type": "object",
               "additionalProperties": {"type": "string"}
+            },
+            "blobs": {
+              "type": "object",
+              "description": "I160: git blob ids of accepted tests HEAD does not hold, to compare a later edit against",
+              "additionalProperties": {"type": "string"}
             }
           }
         },
@@ -1409,6 +1414,14 @@
         "no_follow_up": {
           "type": "string",
           "description": "for a gate exception: why none is needed, as the user accepted it"
+        },
+        "repo_standing": {
+          "type": "boolean",
+          "description": "I159: a deterministic_validation exception that also covers later tasks changing nothing under its scope paths"
+        },
+        "note": {
+          "type": "string",
+          "description": "B214: a free-text --scope given beside --target on a test_change; the scope is the file"
         },
         "deferred_to": {
           "type": "string",

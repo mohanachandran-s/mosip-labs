@@ -3,6 +3,7 @@
   adlc creds merge   --from <values file> --into <props> [--into <props> ...]
   adlc creds merge   --from-tracked <repo file> --key SRC[=DEST] [--key ...] --into <props> [--into ...]
   adlc creds merge   --into <props> [--into ...]          (no source: the person's file for this repository)
+  adlc creds merge   --from <values file> --save --into <props> [--into ...]   (I162: keep it as the person's file)
   adlc creds restore --into <props> [--into <props> ...]
 
 `merge` reads `key=value` / `key: value` lines from the values file, sets every key that the target already has and
@@ -26,6 +27,11 @@ compose file for other reasons, or a secret pasted in) neither blocks nor gets r
   CRD-004  merged: keys updated / added (names only)                                     INFO
   CRD-005  --from-tracked file not tracked by git (no committed content at HEAD)         BLOCK
   CRD-006  --key not found in the --from-tracked file                                    BLOCK
+  CRD-007  --save: the values file is now the person's file for this repository (path only)    INFO
+
+I162: ARCH-REVIEW-FIXES asked the person to run `creds merge --from <their file>` once per rig, after every rebuild
+that reset target/. `--save` copies the person's values file to `<ADLC_HOME or ~/.adlc>/creds/<repository>.properties`
+when they run it, so every later merge, rig and task takes no source and the agent runs it itself.
 """
 from __future__ import annotations
 
@@ -133,8 +139,11 @@ def _exclude(top: Path, pattern: str) -> None:
 
 
 def merge(source: str | None, targets: list[str], tracked: str | None = None,
-          keys: list[str] | None = None) -> Result:
+          keys: list[str] | None = None, save: bool = False) -> Result:
     res = Result("creds", inputs={"action": "merge", "targets": targets, "from_tracked": tracked, "keys": keys or []})
+    if save and (not source or tracked):
+        res.add("CRD-001", BLOCK, "--save keeps a --from values file as the person's file; it needs --from")
+        return res.finish()
     values: dict[str, str] = {}
     if tracked:
         if not keys:
@@ -153,15 +162,31 @@ def merge(source: str | None, targets: list[str], tracked: str | None = None,
             where = pf or "<ADLC_HOME or ~/.adlc>/creds/<repository>.properties"
             res.add("CRD-001", BLOCK, f"no values file: the person makes {where} once (key=value lines, outside every "
                     "repository) and every task reuses it; or pass --from, or --from-tracked for values the "
-                    "repository commits")
+                    "repository commits",
+                    remediation="the person runs, once, with every config this run needs: adlc creds merge --from "
+                                "<their values file> --save " + " ".join(f"--into {t}" for t in targets))
             return res.finish()
         source = str(pf)
     if source:
         try:
-            values.update(parse(Path(source).read_text(encoding="utf-8", errors="replace")))
+            text = Path(source).read_text(encoding="utf-8", errors="replace")
+            values.update(parse(text))
         except OSError as e:
             res.add("CRD-001", BLOCK, f"cannot read the values file: {e.strerror}")
             return res.finish()
+        pf = person_file(Path(targets[0])) if save and targets else None
+        if save and pf is None:
+            res.add("CRD-002", BLOCK, f"{targets[0] if targets else '--into'} is not in a git checkout: no repository "
+                                      "to keep the values file for")
+            return res.finish()
+        if pf is not None and Path(source).resolve() != pf.resolve():
+            pf.parent.mkdir(parents=True, exist_ok=True)
+            pf.write_text(text, encoding="utf-8")
+            try:
+                os.chmod(pf, 0o600)
+            except OSError:
+                pass
+            res.add("CRD-007", INFO, f"saved as {pf}: later merges for this repository take no source")
     for target in targets:
         p = Path(target)
         if not p.is_file():

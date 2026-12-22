@@ -549,7 +549,7 @@ def approval_add(path: str, action: str, approver: str, reason: str, scope: str,
                  exception: bool = False, follow_up: str | None = None, no_follow_up: str | None = None,
                  evidence: str | None = None, targets: list[str] | None = None,
                  gates: list[str] | None = None, expires: str | None = None, for_later: bool = False,
-                 budget_limit: int | None = None) -> Result:
+                 budget_limit: int | None = None, note: str | None = None, for_repo: bool = False) -> Result:
     if exception and not action:
         action = "gate_exception"            # B156: --exception is a gate exception; --for is implied
     if exception and gate and not scope:
@@ -572,6 +572,19 @@ def approval_add(path: str, action: str, approver: str, reason: str, scope: str,
         # B165: TIN-009 clears only a test_change whose scope names the file, so an empty one is recorded and never honoured
         res.add("REC-001", BLOCK, "a test_change names the test file it covers: pass --target <repository-relative path>")
         return res.finish()
+    if action == "test_change" and (any(ch.isspace() for ch in scope.strip()) or "," in scope):
+        # B214: TIN-009 matches the scope against a file path, so a sentence is recorded and never honoured
+        res.add("REC-001", BLOCK, f"a test_change scope is one test file's repository-relative path, not text: {scope[:80]!r}",
+                remediation="pass --target <path>[,<path>...] (one record per file); put the explanation in --reason")
+        return res.finish()
+    if for_repo:
+        from .exceptions import REPO_STANDING_GATES
+        if not exception or gate not in REPO_STANDING_GATES or not follow_up or not scope or scope == gate \
+                or any(ch.isspace() for ch in scope):
+            res.add("REC-001", BLOCK, "--for-repo is an exception on " + ", ".join(sorted(REPO_STANDING_GATES))
+                    + " that names the repository paths it is about (--scope api-test[,<path>]) and its follow-up "
+                      "(--follow-up <ticket>)")
+            return res.finish()
     if os.environ.get("ADLC_SUBAGENT") == "1":
         res.add("APR-003", BLOCK, "an approval is recorded only from a human terminal",
                 remediation="the person runs adlc approval add; a subagent cannot record it, even with a quoted answer")
@@ -585,11 +598,13 @@ def approval_add(path: str, action: str, approver: str, reason: str, scope: str,
         return res.finish()
     with manifest_lock(path):
         return _approval_add_locked(path, action, approver, reason, scope, gate, exception, follow_up,
-                                    no_follow_up, evidence, targets, gates, expires, for_later, budget_limit, res)
+                                    no_follow_up, evidence, targets, gates, expires, for_later, budget_limit, res, note,
+                                    for_repo)
 
 
 def _approval_add_locked(path, action, approver, reason, scope, gate, exception, follow_up,
-                         no_follow_up, evidence, targets, gates, expires, for_later, budget_limit, res) -> Result:
+                         no_follow_up, evidence, targets, gates, expires, for_later, budget_limit, res,
+                         note=None, for_repo=False) -> Result:
     doc = _load(path)
     named = [t for t in (targets or []) if t]
     if named:
@@ -628,7 +643,7 @@ def _approval_add_locked(path, action, approver, reason, scope, gate, exception,
         if req.get("status") == "open" and req.get("action") == action and (not scope or req.get("scope") == scope):
             req["status"] = "answered"
     for key, val in (("gate", gate), ("follow_up", follow_up), ("no_follow_up", no_follow_up),
-                     ("human_evidence", evidence), ("expires", expires)):
+                     ("human_evidence", evidence), ("expires", expires), ("note", note)):
         if val:
             rec[key] = val
     if budget_limit:
@@ -646,6 +661,8 @@ def _approval_add_locked(path, action, approver, reason, scope, gate, exception,
     if gates:
         rec["gates"] = gates
         rec["task_id"] = doc.get("task_id")
+    if for_repo:
+        rec["repo_standing"] = True
     if exception:
         from .exceptions import bind
         bind(rec)
