@@ -480,7 +480,13 @@ def main(argv: list[str] | None = None) -> int:
                    help="for link: the tracker; derived from --url (github.com/.../issues/N, .../browse/KEY-1) when left out")
     p = sub.add_parser("budget", help="budget set: the person sets this task's usage limits (per_subagent, "
                                       "context_warn, packet_max_chars, ...) with a reason (I118)")
-    p.add_argument("action", choices=["set"]); task_arg(p)
+    p.add_argument("action", choices=["set", "estimate"]); task_arg(p)
+    p.add_argument("--like", dest="bud_like", action="append", default=[], metavar="TASK",
+                   help="estimate: size from these earlier tasks (default: the same task type)")
+    p.add_argument("--scale", dest="bud_scale", type=float, default=1.0,
+                   help="estimate: this plan's size against theirs, e.g. 0.2")
+    p.add_argument("--hot-state", dest="bud_hot", action="append", default=[], metavar="STATE=N",
+                   help="raise one state's cap (repeat); `budget estimate` prints these from earlier tasks (I158)")
     for key in ("per_state", "per_subagent", "context_warn", "context_warn_1m", "packet_max_chars", "wall_min"):
         p.add_argument("--" + key.replace("_", "-"), dest="bud_" + key, type=token_count, metavar="N")
     p.add_argument("--approver", dest="bud_approver"); p.add_argument("--reason", dest="bud_reason")
@@ -940,10 +946,13 @@ def main(argv: list[str] | None = None) -> int:
                 res = records.ac_import(path, a.ac_file or "")
             elif a.cmd == "ac" and a.action == "amend":
                 res = records.ac_amend(path, a.ac_id or "", a.ac_text or "", a.ac_by or "", a.ac_reason or "")
+            elif a.cmd == "budget" and a.action == "estimate":
+                from . import budget_plan
+                res = budget_plan.estimate(path, a.bud_like, a.bud_scale)
             elif a.cmd == "budget":
                 res = records.budget_set(path, {k[4:]: v for k, v in vars(a).items() if k.startswith("bud_")
-                                                and k not in ("bud_approver", "bud_reason")},
-                                         a.bud_approver or "", a.bud_reason or "")
+                                                and k not in ("bud_approver", "bud_reason", "bud_hot", "bud_like", "bud_scale")},
+                                         a.bud_approver or "", a.bud_reason or "", hot=a.bud_hot)
             elif a.cmd == "ac" and a.action == "link":
                 res = records.ac_link(path, a.ac_id or "", a.ac_tests, a.ac_kind, a.ac_code)
             elif a.cmd == "ac" and a.action == "remove":
@@ -1172,12 +1181,15 @@ def _approval_batch(a) -> Result:
         except ValueError as e:
             res.add("REC-001", BLOCK, f"line {n} does not parse: {e}")
             return res.finish()
-        at = next((i for i, w in enumerate(words) if w == "approval"), None)
+        # I158: the plan stage's person decisions in one file: approvals, the budget sized from the plan, a waiver
+        at = next((i for i, w in enumerate(words) if w in ("approval", "budget", "tracker")), None)
         argv = words[at:] if at is not None else []
-        if not argv or len(argv) < 2 or argv[1] not in ("add", "remove") or argv[1:].count("--id") != 1 \
+        allowed = {"approval": ("add", "remove"), "budget": ("set",), "tracker": ("waive",)}
+        if not argv or len(argv) < 2 or argv[1] not in allowed.get(argv[0], ()) or argv[1:].count("--id") != 1 \
                 or argv[argv.index("--id") + 1] != a.task_id or "--manifest" in argv or "--json" in argv \
                 or "--lines" in argv or ops or any("`" in w or "$(" in w for w in words):
-            res.add("REC-001", BLOCK, f"line {n} is not one `approval add|remove --id {a.task_id} ...` command: {text[:100]}")
+            res.add("REC-001", BLOCK, f"line {n} is not one `approval add|remove`, `budget set` or `tracker waive` command "
+                                      f"with --id {a.task_id}: {text[:100]}")
             return res.finish()
         plan.append((n, argv))
     if not plan:

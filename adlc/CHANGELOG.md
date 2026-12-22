@@ -60,6 +60,15 @@ in progress continue; one past DESIGN does not need the new decisions until it r
 
 **Commands**
 
+- **The person approves a plan once, budget included (I158).** `adlc budget estimate [--like <task>]... [--scale F]`
+  sizes each remaining state's cap and the task total from what earlier tasks of the same type (or the ones named)
+  really used, in their usage.json, scaled to this plan, and prints the lines to approve. `budget set` takes
+  `--hot-state STATE=N` to raise one state's cap. `approval batch` now also runs `budget set` and `tracker waive`
+  lines, each with its own checks, so the plan's approval, base branch, test changes, subtask waiver and budget are
+  one command. The orchestrator asks once at the plan and does not stop mid-task for a budget the plan could have
+  sized. Every consolidation and ARCH-REVIEW-FIXES stopped on a per-state budget after the work was done (3.76M
+  against 1M, the full suite already green) and asked the person again; sized from SYNCDATA-INTO-ADMIN at 0.15, its
+  implementation cap would have been 4M.
 - **A refactor's baseline unit run is reused, not re-run, when another task already tested the same files (I155).**
   `adlc run` now records `tree`, the git tree id of exactly what it tested (committed, uncommitted and untracked
   files; built in a temporary index, so the real one is untouched). Entering IMPLEMENTATION without its own

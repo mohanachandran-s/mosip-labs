@@ -117,6 +117,13 @@ At the start of every session, before any move. Stop with WAITING_FOR_USER on th
    ask. Tell the user once that mixing unrelated changes in one PR can slow review; follow their choice.
 5. Linked changes (service + shared library, module + apitest-commons): one base-branch approval, worktree, branch, gate set and PR per repo; dependency PR first; record `version_link`.
 6. IMPLEMENTATION_PLAN: the software-developer subagent writes `packets/IMPLEMENTATION_PLAN.md` and records `plan_readiness` (REC-003). Get `scope.approved_paths` from the plan (non-empty; IMPLEMENTATION is refused if the list is empty). Any later change outside them -> impact analysis + approval `scope_change` (`adlc change-scope`).
+   **Ask the person once for the whole plan (I158).** Write one batch file with every person decision this plan needs and
+   show it with its sha256: the `plan` approval (it covers approved_paths, so the test changes the plan lists need no
+   separate `test_change`), `base_branch`, a `test_change` line only for a test the plan's paths do not cover, the
+   `tracker waive --subtasks` line when #<ticket> alone tracks the work, and the budget lines from
+   `adlc budget estimate` (`--like <comparable task> --scale <this plan's size against it>` when no task of the same
+   type has run here). The person runs `approval batch --id <task> --lines <file> --sha256 <hex>` once. Do not stop
+   mid-task for a budget the plan could have sized; a later request is only for something the plan did not foresee.
 6b. Before IMPLEMENTATION_REVIEW: `python -m adlc coding-standards --repo <dir> --base <base> --manifest <m>`,
     `python -m adlc robustness --repo <dir> --base <base> --manifest <m>`, and
     `python -m adlc requirement-fit --repo <dir> --base <base> --manifest <m>`. Missing linters, debug leftovers,

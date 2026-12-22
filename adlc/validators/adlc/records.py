@@ -484,14 +484,26 @@ def session_reset(path: str, session_id: str) -> Result:
 BUDGET_KEYS = ("per_state", "per_subagent", "context_warn", "context_warn_1m", "packet_max_chars", "wall_min")
 
 
-def budget_set(path: str, values: dict[str, int], approver: str, reason: str) -> Result:
+def budget_set(path: str, values: dict[str, int], approver: str, reason: str, hot: list[str] | None = None) -> Result:
     """I118: the person sets a task's usage.budget overlay. HOTLIST-INTO-ADMIN had no command for per_subagent,
     context_warn or packet_max_chars, so the agent wrote three Python scripts into its scratchpad and the person ran them
     against task-manifest.json, around MAN-023. Each change is kept in usage.budget_changes with who, why and the old
     value. per_task stays a token_budget exception (`approval add --budget-limit`), as it always was."""
     res = Result("budget-set", inputs={"manifest": path, "values": dict(values)})
     values = {k: v for k, v in (values or {}).items() if v is not None}
-    if not values:
+    hot_caps: dict[str, int] = {}
+    for item in hot or []:                     # I158: one state's cap, sized from the plan (`budget estimate`)
+        state, _, n = str(item).partition("=")
+        raw = n.strip().replace("_", "").replace(",", "")
+        scale = {"k": 1_000, "m": 1_000_000, "g": 1_000_000_000}.get(raw[-1:].lower(), 1)
+        try:
+            hot_caps[state.strip()] = int(round(float(raw[:-1] if scale > 1 else raw) * scale))
+        except ValueError:
+            hot_caps[state.strip()] = 0
+        if state.strip() not in manifest.load_workflow()["states"] or hot_caps[state.strip()] < 1:
+            res.add("REC-001", BLOCK, f"--hot-state {item}: give STATE=N with a workflow state and a positive number")
+            return res.finish()
+    if not values and not hot_caps:
         res.add("REC-001", BLOCK, "pass at least one of: " + ", ".join(f"--{k.replace('_', '-')}" for k in BUDGET_KEYS))
         return res.finish()
     unknown = sorted(set(values) - set(BUDGET_KEYS))
@@ -520,6 +532,16 @@ def budget_set(path: str, values: dict[str, int], approver: str, reason: str) ->
         log.append({"key": key, "from": budget.get(key), "to": int(value), "by": approver, "reason": reason, "at": when})
         budget[key] = int(value)
         res.add("REC-002", INFO, f"usage.budget.{key} = {int(value):,} by {approver}")
+    if hot_caps:
+        from .usage import load_budget
+        current = load_budget(doc)["hot_states"]          # keep the template's own hot states; raise only these
+        merged = dict(current)
+        for state, value in sorted(hot_caps.items()):
+            log.append({"key": f"hot_states.{state}", "from": current.get(state), "to": value, "by": approver,
+                        "reason": reason, "at": when})
+            merged[state] = value
+            res.add("REC-002", INFO, f"usage.budget.hot_states.{state} = {value:,} by {approver}")
+        budget["hot_states"] = merged
     return _save(path, doc, res, "task budget set by " + approver)
 
 
