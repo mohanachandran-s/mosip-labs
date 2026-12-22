@@ -13,7 +13,7 @@ because Claude Code updates an installed plugin only when that version changes. 
 
 MINOR. Fixes from two service consolidations (PMS, then hotlist and syncdata, into admin-services), ported from the
 0.13.1 fixes that were never released, and the gaps they found. Prepared as 1.4.0 on a branch while develop released
-its own 1.4.0 to 1.6.1, so it ships as 1.7.0 on top of them. Two rules are stricter: GRD-020 now also sees a script or a git command that
+its own 1.4.0 to 1.6.2, so it ships as 1.7.0 on top of them. Two rules are stricter: GRD-020 now also sees a script or a git command that
 changes ADLC, and GRD-023 refuses `tail -f /dev/null`. A service consolidation decides two more checklist items. Tasks
 in progress continue; one past DESIGN does not need the new decisions until it reaches a CON-001 check again.
 
@@ -212,6 +212,13 @@ in progress continue; one past DESIGN does not need the new decisions until it r
 - **Service consolidation (I109).** CON-001 also needs `local_stack_inventory` (each source stack's services, stubs, DB
   init and seeds, with keep / port / drop) and `test_baselines` (the recorded source test results the merged run is
   compared with).
+
+## 1.6.2
+
+PATCH. The MOSIP tools check accepts Java 21 or Java 25.
+
+- **`adlc tools` accepts `check.expect` as a string or a list.** A capability still passes when the command output contains the expected text. A list passes when any entry is present, so one check can allow more than one JDK.
+- The MOSIP pack `java21` check accepts `21` or `25`. Enable steps cover installing either JDK. A task can still set `JAVA_HOME` to the JDK that module needs.
 
 ## 1.6.1
 

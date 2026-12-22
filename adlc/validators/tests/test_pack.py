@@ -32,6 +32,52 @@ def test_core_tools_have_no_mosip_stack():
     assert "mosip" not in str(caps["jira_connector"]).lower()
 
 
+def test_mosip_java_check_accepts_21_or_25(monkeypatch):
+    monkeypatch.delenv("ADLC_PACK", raising=False)
+    cap = pack.merged_tools()["capabilities"]["java21"]
+    assert cap["check"]["expect"] == ["21", "25"]
+    enable = " ".join(cap["enable"])
+    assert "21" in enable and "25" in enable
+
+
+def test_tools_expect_accepts_string_or_list(monkeypatch):
+    spec = {"capabilities": {
+        "jdk": {"needed_for": ["QUALITY_GATE"],
+                "check": {"command": "java -version", "expect": ["21", "25"]},
+                "enable": ["install a JDK"]},
+        "git": {"needed_for": ["QUALITY_GATE"],
+                "check": {"command": "git --version", "expect": "git"},
+                "enable": ["install git"]},
+    }}
+    monkeypatch.setattr(tools.pack, "merged_tools", lambda: spec)
+    monkeypatch.setattr(tools.shutil, "which", lambda exe: exe)
+
+    class Proc:
+        def __init__(self, out):
+            self.returncode = 0
+            self.stdout = ""
+            self.stderr = out
+
+    real_run = tools.subprocess.run
+
+    def run_cmd(cmd, **kwargs):
+        if isinstance(cmd, str) and cmd.startswith("java"):
+            return Proc(run_cmd.java_out)
+        if isinstance(cmd, str) and cmd.startswith("git"):
+            return Proc("git version 2.47.0")
+        return real_run(cmd, **kwargs)
+
+    monkeypatch.setattr(tools.subprocess, "run", run_cmd)
+
+    run_cmd.java_out = 'openjdk version "25" 2025-09-16'
+    assert tools.run(["jdk"], task_type="dependency-upgrade").status == "PASS"
+    run_cmd.java_out = 'openjdk version "21.0.8" 2025-07-15'
+    assert tools.run(["jdk"], task_type="dependency-upgrade").status == "PASS"
+    run_cmd.java_out = 'openjdk version "17.0.12" 2024-07-16'
+    assert tools.run(["jdk"], task_type="dependency-upgrade").status == "FAIL"
+    assert tools.run(["git"], task_type="dependency-upgrade").status == "PASS"
+
+
 def test_mosip_merge_adds_stack_and_keeps_enable_steps(monkeypatch):
     monkeypatch.delenv("ADLC_PACK", raising=False)
     merged = pack.merged_tools()["capabilities"]
