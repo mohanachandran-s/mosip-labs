@@ -353,10 +353,30 @@ def _open_questions(manifest_path: str, doc: dict, res: Result) -> None:
                 path=str(path), remediation="adlc decision add --key <question> --value <answer> --by <person>")
 
 
+def _baseline_bases(doc: dict) -> list[str]:
+    scope = doc.get("scope") or {}
+    bases = [scope["base_commit"]] if scope.get("base_commit") else []
+    for entry in scope.get("repositories") or []:
+        for key in ("baseline_commit", "base_commit"):
+            if isinstance(entry, dict) and entry.get(key):
+                bases.append(entry[key])
+    return bases
+
+
 def _baseline_unit(manifest_path: str, doc: dict, res: Result) -> None:
     path = Path(manifest_path).resolve().parent / "evidence" / "baseline-unit.json"
     if not path.is_file():
-        res.add("BLN-001", BLOCK, "refactor needs evidence/baseline-unit.json recorded on the base commit",
+        repos = [e.get("path") for e in (doc.get("scope") or {}).get("repositories") or []
+                 if isinstance(e, dict) and e.get("path")]
+        bases = _baseline_bases(doc)
+        from . import baseline
+        hit = baseline.reuse(manifest_path, bases, repos[0]) if bases and repos else None
+        if hit:
+            res.add("BLN-002", INFO, f"baseline taken from {hit[0].parent.parent.name}/{hit[0].name}, a passing full "
+                                     f"unit run of {hit[1]} as the base commit; not re-run (I155)", path=str(path))
+    if not path.is_file():
+        res.add("BLN-001", BLOCK, "refactor needs evidence/baseline-unit.json recorded on the base commit "
+                "(no earlier passing full unit run in this workspace tested the same files; I155)",
                 remediation="adlc run --role baseline --kind unit --out <task>/evidence/baseline-unit.json -- <unit tests>")
         return
     try:
@@ -378,16 +398,11 @@ def _baseline_unit(manifest_path: str, doc: dict, res: Result) -> None:
         if cases is not None and not cases.get("total"):
             res.add("BLN-001", BLOCK, "baseline-unit.json ran 0 tests (B159)",
                     remediation="re-run the baseline so the log shows `Tests run: N`")
-    bases = []
-    scope = doc.get("scope") or {}
-    if scope.get("base_commit"):
-        bases.append(scope["base_commit"])
-    for entry in scope.get("repositories") or []:
-        for key in ("baseline_commit", "base_commit"):
-            if entry.get(key):
-                bases.append(entry[key])
+    bases = _baseline_bases(doc)
     commit = rec.get("commit") or ""
-    if bases and commit and commit not in bases:
+    # B212: a short base hash (8226a8eb8c) names the same commit as the record's full id
+    if bases and commit and not any(commit.lower().startswith(b.lower()) or b.lower().startswith(commit.lower())
+                                    for b in bases if len(b) >= 7):
         res.add("BLN-001", BLOCK, f"baseline-unit.json commit {commit[:12]} is not the base commit")
 
 

@@ -55,7 +55,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import clip
-from .gitio import changed_files, dirty_paths, head, path_ignored, worktree_digest
+from .gitio import changed_files, dirty_paths, head, path_ignored, worktree_digest, worktree_tree
 from .result import BLOCK, INFO, WARN, Result
 
 REQUIRED = ("command", "exit_code", "started_at", "commit", "worktree_digest", "log")
@@ -744,7 +744,7 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
            "repo": str(Path(repo).resolve()),
            "started_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
            "commit": head(repo), "worktree_digest": worktree_digest(repo, swapped),
-           "dirty_paths": dirty_paths(repo, swapped),
+           "dirty_paths": dirty_paths(repo, swapped), "tree": "" if swapped else worktree_tree(repo),
            "exclude_digest": _exclude_digest(repo), "log": str(log.resolve())}
     if swapped:
         from .gitio import git as _git, top as _top

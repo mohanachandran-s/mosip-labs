@@ -60,6 +60,16 @@ in progress continue; one past DESIGN does not need the new decisions until it r
 
 **Commands**
 
+- **A refactor's baseline unit run is reused, not re-run, when another task already tested the same files (I155).**
+  `adlc run` now records `tree`, the git tree id of exactly what it tested (committed, uncommitted and untracked
+  files; built in a temporary index, so the real one is untouched). Entering IMPLEMENTATION without its own
+  baseline-unit.json, a refactor or service consolidation takes the newest passing full unit run from any task in
+  the workspace whose tree is the base commit's tree, or differs from it only in inert files, generated files, files
+  outside the module folder the run builds, or files of a folder that was not a module of the run's pom (an old
+  module deleted after the run). It is copied to evidence/baseline-unit.json with `reused_from` (BLN-002). A test
+  filter (`-Dtest=`, `--tests`), switched files, or a record without `tree` is never reused, and any difference in
+  a built file still needs a run. ARCH-REVIEW-FIXES had re-run the whole suite (20-30 minutes) on the commit
+  SYNCDATA-INTO-ADMIN had just tested; that record predates `tree`, so the saving starts with runs from 1.7.0.
 - **A review round is one small task, not one full pipeline per comment (I154).** New task type `review-round`: the
   comments of one review (a PR, an architect, a team lead) are collected with `adlc round add --comment <id> --summary
   <text> --class local|code|behaviour|design`, and the person runs `adlc round close --approver <name> --reason <why>`

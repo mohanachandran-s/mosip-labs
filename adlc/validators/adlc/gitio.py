@@ -131,6 +131,32 @@ def dirty_paths(repo: str | Path, switched: list[str] | tuple = ()) -> list[str]
     return sorted(n for n in names if n and not path_ignored(n, skip) and n not in set(switched))
 
 
+def worktree_tree(repo: str | Path) -> str:
+    """I155: the git tree id of the working state (committed + uncommitted + untracked, ignored files left out),
+    built in a temporary index so the real one is untouched. Equal to `<commit>^{tree}` exactly when the files are
+    the same, so a later task can tell that a run tested its base commit. "" when it cannot be built."""
+    import os
+    import shutil
+    import tempfile
+    try:
+        root = top(repo)
+        real = Path(git(root, "rev-parse", "--git-path", "index").strip())
+        real = real if real.is_absolute() else root / real
+        with tempfile.TemporaryDirectory() as tmp:
+            idx = Path(tmp) / "index"
+            env = dict(os.environ, GIT_INDEX_FILE=str(idx))
+            if real.is_file():
+                shutil.copyfile(real, idx)          # keeps the stat cache: only changed files are hashed again
+            else:
+                subprocess.run(["git", "-C", str(root), "read-tree", "HEAD"], env=env, check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(root), "add", "-A"], env=env, check=True, capture_output=True)
+            out = subprocess.run(["git", "-C", str(root), "write-tree"], env=env, check=True, capture_output=True,
+                                 text=True)
+            return out.stdout.strip()
+    except (RuntimeError, OSError, subprocess.CalledProcessError):
+        return ""
+
+
 PATHSPEC_CHARS = 6000
 
 
