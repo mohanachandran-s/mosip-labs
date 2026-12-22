@@ -9,6 +9,152 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 1.7.0
+
+MINOR. Fixes from two service consolidations (PMS, then hotlist and syncdata, into admin-services), ported from the
+0.13.1 fixes that were never released, and the gaps they found. Prepared as 1.4.0 on a branch while develop released
+its own 1.4.0 to 1.6.1, so it ships as 1.7.0 on top of them. Two rules are stricter: GRD-020 now also sees a script or a git command that
+changes ADLC, and GRD-023 refuses `tail -f /dev/null`. A service consolidation decides two more checklist items. Tasks
+in progress continue; one past DESIGN does not need the new decisions until it reaches a CON-001 check again.
+
+**Evidence and gates**
+
+- **A record goes stale only when one of its own inputs changes (I140).** A Maven build, unit or component record
+  (`adlc run --kind build|unit|component -- mvn -f admin/pom.xml ...`) reads the module folder it builds, so a change
+  outside it (an API-test rig YAML, a seed script, a chart) or to docs now leaves it valid (EVD-019, which names the
+  files). Any `pom.xml` and `.mvn/` stay inputs, and a run of the whole repository or a system run is not scoped. A
+  full-regression record (`adlc regression --out`) now stores `dirty_paths` and stays valid when only docs or task
+  notes changed since it, as run records already did, so a docs-only fix round no longer forces both rigs to run again
+  before COMMIT_PR (REG-007). When a record is stale, EVD-002 names the changed inputs. In SYNCDATA-INTO-ADMIN a
+  two-line rig YAML edit and nine rounds of guide edits each re-ran the ~20 minute Maven chain. Older regression records
+  without `dirty_paths` stay strict.
+
+- **`adlc run --switched <file>` (B186, EVD-025).** A rig run that switches a tracked file for its length (the test
+  gateway mapping `run-local-stack.sh gateway app` rewrites) had a tree digest no clean tree could match, so the
+  system_tests gate refused every passing rig run as stale. The named file is left out of the digest; the record stores
+  its staged blob at the start of the run, and checking the record needs the file back at that content. Only a tracked
+  file outside any `src/` folder can be named. A branch change to the file must be staged before the run.
+- **COMMIT_PR's base comparison follows renames (B187).** The practice findings that gate COMMIT_PR are matched with the
+  base by rule and message, and the message starts with the file path, so code a task moved never matched its own base
+  finding: 29 blocks on a module move. A finding in a moved file (`git diff -M`) now matches under the old path and is a
+  WARN that names it. A changed finding, or the same finding in another file, still blocks.
+- **CON-002 reads the newest record of each analysis (B182).** A superseded FAIL from an earlier milestone blocked although
+  the latest record of the same analysis passed. Records are grouped by what they analysed (their inputs, without the
+  decisions); a record of another module still counts on its own.
+- **`adlc beans --decision <Type>[=<why>]` (B182).** A provider type that changed between the trees and has a recorded
+  decision is INFO; without one it still blocks, and the message names the option.
+- **A secrets allow-list edit keeps run records current (I115).** `.adlc/secrets-allow.txt` is read by the secrets gate
+  when it runs, so it is left out of the tree digest; editing it no longer forces the build, the suite and Trivy again.
+- **`fresh-review` summarises an oversized diff stat (B184).** A 1,975-file merge wrote 117,935 characters of
+  `--stat` into the packet, which PKT-001 then refused. Past its share of half `packet_max_chars` the stat becomes the
+  totals, the share per folder and the command for the full list.
+- **STK-001 ignores OpenAPI display links (B185).** `openapi.info.license.url` and the contact, external-docs and
+  terms-of-service links are shown in Swagger, not called. Server URLs and every other key still block.
+- **Retire an incomplete approval (B170); `adlc ac remove` (I96); `mocks` skips the task folder, git and installed
+  packages (B169); the task's Maven cache reads `~/.m2` through the read-only tail (B172); `ci-coverage` reads `mvn -f`
+  and skips a module whose tests moved (B174).** First made for 1.0.1 (PR 184), ported here.
+- **An incomplete exception can be retired too (B188).** A token_budget exception recorded through an older CLI had no
+  scope; MAN-005 blocked every transition, named no command, and `approval remove --for gate_exception` looked only at
+  approvals. It now moves incomplete exceptions of that action to `retired_exceptions` as well, and MAN-005 says whether
+  the record is an approval or an exception, which gate, and the command. A complete record is never retired.
+
+**Commands**
+
+- **`adlc review-guide --repo <dir> --base <ref> --out <md> [--why <reasons.yaml>]` (I145).** Groups a change's
+  files by content as moved unchanged, moved and edited, new, edited in place or deleted (GitHub shows a large move as
+  added and deleted files, because git stops detecting renames past its limit), with lines added and removed, and a
+  Why column filled from the agent's `path: reason` file. RVG-001 warns for each new or edited source file without a
+  reason. The orchestrator writes it at COMMIT_PR and puts it in the PR description. After SYNCDATA-INTO-ADMIN's PR the
+  person spent about 2.5 hours asking why each new class existed and which files had moved; on that commit it finds 257
+  moved unchanged, 60 moved and edited, 75 new, 55 edited and 26 deleted.
+
+- **`adlc creds merge --from-tracked <file> --key SRC[=DEST]`, and a per-person values file (I135).** A rig run on
+  the local stack needed the stack's dev database password, which the repository already commits in its
+  docker-compose.yml, yet the person had to copy it into a hand-made values file each time and run two `!` commands,
+  because the agent must not handle it. `--from-tracked` takes the named keys from the file's committed content at
+  HEAD, never the working copy (`- KEY=value` compose items and `KEY: value`, quotes removed), renames them
+  (`POSTGRES_PASSWORD=postgres-password`), and prints names only, so the agent runs it with no step for the person. A
+  task that edits the compose file is not blocked, and a value pasted into the working copy is never read; an untracked
+  file is refused (CRD-005), so a real secret cannot pass as committed; a missing key blocks (CRD-006). With no source
+  at all, merge reads `<ADLC_HOME or ~/.adlc>/creds/<repository>.properties`, the same from every worktree: the person
+  makes it once for a real environment and every task reuses it; CRD-001 names that path when it is missing.
+- **`adlc ac link --ac AC-n --test <id> [--kind unit|component|system] [--code <path>]` (I117).** The supported way to
+  trace a criterion; the session that had none hand-edited the manifest. TRC-001/002/007/008 name it.
+- **`adlc wait --file <log> --until <regex> --timeout <s> [--quiet <s>]` (I112).** Waits on a log from Python.
+  `read -t 5 < <(tail -f /dev/null)` loops left 443 `tail.exe` running on Git Bash; GRD-023 refuses that form.
+- **`--budget-limit` takes `140M` or `1.5G` (I111),** and says which format it expects.
+- **`adlc budget set --per-subagent 1.5M --packet-max-chars 30k --approver <person> --reason <why>` (I118).** The person
+  sets a task's usage limits (`per_state`, `per_subagent`, `context_warn`, `context_warn_1m`, `packet_max_chars`,
+  `wall_min`); each change is kept in `usage.budget_changes` with who, why and the old value. A subagent or an agent
+  name is refused. `per_task` stays a token_budget exception. A session with no such command wrote three Python scripts
+  that edited `task-manifest.json` and had the person run them, around MAN-023. USE-007 and the skill now name it.
+- **`adlc task worktree --id <id> --base <ref>` records an in-place task's base (I118):** `base_ref`, `baseline_commit`
+  and the checked-out branch, after the person's base_branch approval. The schema now accepts `checkout_mode: in_place`,
+  which `task worktree` itself wrote. `task worktree` and `task close` now update the manifest checksum when they write,
+  so the next check no longer reports them as a hand edit (MAN-023).
+- **Fewer approval round trips (I121).** `approval add --rule <id> --target a,b,c` records one approval per file with
+  one reason (a consolidation's batch needed 12 TIN-005 lines). `adlc approval batch --id <task> --lines <file>
+  --sha256 <first 12>` runs a stage's approval lines with one command: only `approval add|remove` lines for that task,
+  no shell operators, each with every check it has alone; the file must match the sha256 the person was shown, the
+  first failing line stops it, and `--from N` resumes. In a measured session, 58% of active time was waiting on the
+  person; the skill now says to collect a batch's approvals and ask once, at its end.
+- **One plan approval instead of a record per file (I127).** HOTLIST-INTO-ADMIN asked the person for about 53
+  approval records; most repeated what the approved plan already said. `approval add --for plan --scope
+  packets/IMPLEMENTATION_PLAN.md` copies `scope.approved_paths` as they stand (`covers`; a path added later is not
+  covered). It grants the plan's helm, deploy, CI and `.adlc` entries that name an area on purpose (an exact file, or
+  `<dir>/**` inside a sensitive tree; `admin/**` does not grant a Dockerfile under it) for SCP-002, GRD-004 and GRD-012.
+  In the test freeze, a new test under its paths, a test moved under them that keeps every method and assertion, and a
+  Java/JS/Go edit that only touches comments are accepted without a test_change (TIN-011, INFO). An edit to an accepted
+  test, a weakened move and a test outside the plan are still TIN-009. A service-consolidation task gets its own budget
+  (24M per task, 2.5M per state and per subagent, 16M for IMPLEMENTATION, 30k packets, from the three consolidations so
+  far); a risk tier no longer lowers a number the task type raised. A task made with `--inherit` that links the same
+  ticket keeps the source's subtasks waiver. The skill asks for one approval batch per state move.
+- **`git rm` with a hyphenated path is not `rm -rf` (B192).** The guard took any `-...r` and `-...f` in the line as
+  rm options, so `git rm .../kernel-syncdata-service/.../META-INF/MANIFEST.MF` (`-service`, `-inf`) and `git rm -f
+  .../admin-service/...` were refused (GRD-002); one subagent went around it with a wildcard pathspec, and the person
+  deleted a file by hand. The options are now the words of the `rm` command itself, and a git command's `rm` is git's.
+  `rm -rf`, `rm -r -f`, `xargs rm -rf` and `bash -c "rm -rf ..."` are still refused.
+- **A refusal is checked, not remembered (I130, I131).** After B192 refused `git rm -f`, a session briefed its agents
+  to stop for `git rm -f` and hand it to the person. The guard was fixed within the same version, nothing said so, and
+  the task sat idle two hours on a manual step nobody needed. The skill and the software-developer now say: before
+  giving the person a command, or telling a subagent to stop for one, check it with `adlc guard --shell` and run it
+  when it passes; a subagent stops only on an actual refusal, quoting the GRD message. Each session records a
+  fingerprint of the guard, change-scope and test-freeze code (`$ADLC_HOME/sessions/<id>.rules`); when it changes
+  mid-session, the next shell call's hook says once that earlier refusals may no longer apply.
+- **The guard asks the person before the agent runs `approval remove`, `approval batch` or `budget set`,** as it
+  already did for `approval add`.
+- **PLN-001 (WARN): a plan that runs the full suite after most batches (I120).** Leaving IMPLEMENTATION_PLAN, two or
+  more batches before the last that name a full test-suite run warn. The software-developer instructions now say: each
+  batch's exit is its targeted and context tests; the full suite runs once after the last batch (unit_tests and
+  full_regression read that run), and after a batch that changes shared code only. A consolidation plan ran the whole
+  suite after every batch, 8-18 minutes each plus re-runs.
+- **VER-005 names a newer copy outside the plugin cache (I119).** Every copy that runs records its root and version in
+  `~/.adlc/copies.json` (or `$ADLC_HOME`). A copy warns, on each command and now at session start too, when a recorded
+  copy that still exists is newer, and gives its `bin/adlc` path. A session had run the 0.10.0 plugin for a day while
+  the 0.13 checkout sat on the same machine, and the cache-only check said nothing.
+
+**Guards and limits**
+
+- **GRD-002 refuses a printed secret, not prose about one (B195).** It refused any text where `secret`, `password`,
+  `token` or `authorization` was followed by `:` or `=`: implementation review 11 could not save its report twice for
+  "the callback secret: value not read", and a smoke script was refused for `curl -b "Authorization=$T"`. A value read
+  from a variable or a command (`$T`, `$(tok)`), a `<placeholder>` or a `***` mask no longer counts. In text that `cat`
+  or `tee` writes to a file, only a line shaped like a setting counts (`db.password=x`, `- token: x`,
+  `export API_KEY=x`). `echo password=hunter2`, a literal bearer token and a settings line with a value are still
+  refused.
+
+- **GRD-020 sees scripts and git changes (B183).** A task session changed ADLC through `python fix.py` and a new branch
+  there; only a direct Edit was refused. A script (file or inline) that names the ADLC root and writes, and a git command
+  that changes it (`git -C <root>` or after `cd <root>`), are refused. Running `bin/adlc` or reading the root is not.
+- **GRD-002 deploy rule (B181).** A helm/kubectl command that changes a cluster is matched as a command, outside quotes,
+  so `helm template -f values-live.yaml` is no deploy; the environment word is read with its quotes, so
+  `--kube-context "prod"` is refused as well.
+- **USE-019 in a 1M-context session (I116).** `context_warn_1m` (400k) applies when `ADLC_CONTEXT_WINDOW` says 1M, the
+  model id has `[1m]`, or a call already held more than 200k. A 200k session still compacts at `context_warn`.
+- **Service consolidation (I109).** CON-001 also needs `local_stack_inventory` (each source stack's services, stubs, DB
+  init and seeds, with keep / port / drop) and `test_baselines` (the recorded source test results the merged run is
+  compared with).
+
 ## 1.6.1
 
 PATCH. A Cursor reviewer subagent can record `design_readiness`, `plan_readiness` and `testcase_readiness`.
