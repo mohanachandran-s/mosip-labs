@@ -880,6 +880,7 @@ flowchart LR
 | `documentation` | L2 | 16 | docs-only change in a module repo (e.g. publishing reviewed `.adlc/development/`/`.adlc/qa/`); one independent review; `full_regression` not applicable (template `not_applicable_gates`) | deterministic, secrets, change scope |
 | `dev-tooling` | L1 | 13 | scripts, compose and docs; smoke checks, not the feature acceptance loop | secrets, change scope, token budget |
 | `bug-fix-fast` | L1 | 12 | confirmed root cause: failing test, fix, one review. A wider fix uses `bug-fix` | reproduction, unit, secrets, change scope, token budget |
+| `review-round` | L2 | 14 | the comments of one review fixed together: the person closes the round, a design comment gets its own task, the API rigs run only for a behaviour comment (`adlc round`) | build, unit, deterministic, coding standards, secrets, change scope, token budget |
 | `service-consolidation` | L3 | 21 | two services into one deployable with no behaviour change: everything `refactor` proves, plus a decision for each clash (Helm, beans, properties, schedulers, URLs, rollback, local run) when leaving DESIGN, `compatibility` / `config-merge` / `beans` evidence, and a local run with mocks when `local_run` asks for one | design, build, unit, diff coverage, component, deterministic, coding standards, test integrity, full regression, system tests, secrets, change scope |
 
 A request that mixes types takes the stricter template or is split (`adlc split` flags a refactor plus a dependency upgrade). The risk tier comes from the template
@@ -1621,6 +1622,7 @@ flowchart TB
 | `discover` | DSC-001..009, ONB-008..010 | module onboarding drafts. After discovery, a missing dependency scanner, a missing `local-dev-setup/docker-compose.yml`, or no `helm` on PATH is a warning. A `helm/**` change needs `evidence/helm-template.json` with `helm template` and `ct lint` (HELM-001) |
 | `guard` | GRD-001..017 | commit/push/PR gated; **GRD-005** `git commit -s` because DCO checks the human author; **GRD-010** refuses `Co-authored-by` for the same reason; **GRD-014** `packet submit` only from a specialist (`ADLC_SUBAGENT=1`); **GRD-015** the orchestrator does not write `packets/<STATE>.md`; **GRD-016** the orchestrator does not `sed` `src/` or tests; **GRD-017** a tracker write needs its approval first; **GRD-011** a dirty path outside `approved_paths` after a shell |
 | `manifest --next` / `status` | NXT-001..004, STS-001 | every legal move and each precondition with its state; repair attempts left, open approvals. Read these before offering the user a choice |
+| `round` | RVR-001..007 | a `review-round` task's comments: `add --comment <id> --summary <t> --class local\|code\|behaviour\|design`, `close --approver <person> --reason <r>` (the person, when the review is complete; the round cannot start coding before it), `resolve --comment <id> --status fixed\|replied --note <commit or reply>`, `plan` (steps and typical minutes from earlier tasks) |
 | `review` / `approval` / `limitation` / `tracker` / `ac` / `paths` / `decision` / `batch` | REC-001..005 | write records through a command. `review record` accepts `PASS_CONDITIONAL` with `--condition` and `--evidence`. `approval add --for standing` names gates and an expiry. `approval add` runs from the main session after the person said yes, and their Allow on the hook prompt is the approval (APR-003). `approval request` waits 30 minutes and then becomes a refusal; `approval list` prints what is still open; `task stop` cancels those requests. `wall_min` pauses while the task is in `WAITING_FOR_USER` or a `wait:` step. `ac add` requires `WHEN <event> THE SYSTEM SHALL <response>`; `ac amend --ac <id> --text <t> --by <person> --reason <r>` restates one the person changed and keeps the old text in `amended[]`. `decision add/reopen` and `ac amend` are person decisions under APR-003 too. `approval add --exception --gate <g>` implies `--for gate_exception` and scope `<g>`. `tracker preview` lists what a write would create. `paths set` / `paths base`, `decision add`, `batch record` |
 | `ci-coverage` | CIC-001..003 | test suites the task ran that no CI workflow runs (checked on the move to FINAL_REPORT) |
 | `resume` | TSK-009 | `adlc resume [<id>]`: writes `HANDOVER.md` from the manifest (state, open findings, attempts, next commands) and makes the task active; run it instead of writing a hand-over |
@@ -1747,6 +1749,12 @@ python -m adlc creds restore --into <worktree>/api-test/src/main/resources/confi
 # at COMMIT_PR: which files moved, which are new, and why each new or edited source file exists, for the PR description
 python -m adlc review-guide --repo <worktree> --base <base_commit> \
     --out .adlc-work/tasks/<id>/packets/reviewer-guide.md --why .adlc-work/tasks/<id>/packets/reviewer-why.yaml
+
+# review comments on finished work: one review-round task per review, never one task per comment
+python -m adlc round add --comment C1 --summary "move the search classes back into masterdata" --class code --source <comment url>
+python -m adlc round close --approver "<person>" --reason "all comments from the architect review"   # the person, when the review is complete
+python -m adlc round plan                       # the steps this round runs and their typical minutes, before any work
+python -m adlc round resolve --comment C1 --status fixed --note <commit>
 
 # DSL TestRig: a server the run needs, up before the run and down after it (knowledge/frameworks/dsl-testrig.md)
 python -m adlc service start --name packetcreator --cwd .adlc-work/tasks/<id>/services/packetcreator \
@@ -2169,7 +2177,7 @@ adlc/
 ├── core/
 │   ├── principles.md            39 rules (18 from the SDET pilot, 21 for the full SDLC)
 │   ├── workflow.yaml            the state machine, guards, forced escalation, linked changes
-│   ├── workflows/               feature · bug-fix · bug-fix-fast · refactor · dependency-upgrade · database-migration · incident · release · test-automation · module-onboarding · documentation · dev-tooling · service-consolidation
+│   ├── workflows/               feature · bug-fix · bug-fix-fast · review-round · refactor · dependency-upgrade · database-migration · incident · release · test-automation · module-onboarding · documentation · dev-tooling · service-consolidation
 │   ├── models.yaml              default model for every state (top / opus); a module overrides one state in its own .adlc/models.yaml
 │   ├── dependency-policy.yaml   removed symbols and end-of-life majors (`adlc practice`)
 │   ├── principles.summary.md    the short form read after INTAKE

@@ -1,0 +1,17 @@
+task_type: review-round
+risk_tier: L2
+summary: One round of review comments on finished work, fixed together - collect -> the person closes the round -> plan -> code -> unit tests -> one review -> quality gate -> commit on the same PR. No impact analysis, design or second review per comment.
+path: [S0_BOOTSTRAP_CHECK, INTAKE, INPUT_VALIDATION, IMPLEMENTATION_PLAN, REPO_READY, IMPLEMENTATION,
+       DETERMINISTIC_VALIDATION, UNIT_INTEGRATION_TEST, IMPLEMENTATION_REVIEW, QUALITY_GATE, COMMIT_PR, PR_CLOSEOUT,
+       FINAL_REPORT, DONE]
+subtasks: [implementation, review, pr]
+required_gates: [build, unit_tests, deterministic_validation, coding_standards, secrets, change_scope, token_budget]
+not_applicable_gates:
+  full_regression: the unit suite runs on the branch and records stay valid where their inputs did not change (EVD-019); a comment classed behaviour needs system-tests evidence before COMMIT_PR (SYS-001)
+notes: >-
+  One task per review round, never one per comment. `adlc round add` collects each comment with its class (local,
+  code, behaviour, design); the person runs `adlc round close` when the review is complete, and only then does the
+  round leave IMPLEMENTATION_PLAN (RVR-001). A design comment is refused here (RVR-003): it gets its own refactor or
+  feature task. `adlc round plan` shows the steps and their typical minutes before any work starts. Every comment
+  is fixed or replied to (`adlc round resolve`) before COMMIT_PR (RVR-004). Comments that arrive after the close go
+  in the next round.

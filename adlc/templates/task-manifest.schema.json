@@ -773,9 +773,37 @@
         "documentation",
         "dev-tooling",
         "bug-fix-fast",
-        "service-consolidation"
+        "service-consolidation",
+        "review-round"
       ],
       "description": "selects core/workflows/<task_type>.yaml; absent = test-automation (SDET assistant manifests)"
+    },
+    "review_round": {
+      "type": "object",
+      "description": "review-round tasks: the comments of one review, fixed together (adlc round)",
+      "properties": {
+        "comments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "summary", "class", "status"],
+            "properties": {
+              "id": {"type": "string"},
+              "summary": {"type": "string"},
+              "class": {"enum": ["local", "code", "behaviour", "design"]},
+              "status": {"enum": ["open", "fixed", "replied"]},
+              "source": {"type": "string"},
+              "files": {"type": "array", "items": {"type": "string"}},
+              "note": {"type": "string"},
+              "added_at": {"type": "string"},
+              "resolved_at": {"type": "string"}
+            }
+          }
+        },
+        "intake_closed_by": {"type": "string"},
+        "intake_closed_at": {"type": "string"},
+        "intake_reason": {"type": "string"}
+      }
     },
     "risk_tier": {
       "enum": [

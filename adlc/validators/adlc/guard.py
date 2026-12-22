@@ -470,11 +470,12 @@ _DECISION_VERBS = (
     (re.compile(r"^regression-decision\b"), "regression-decision"),
     (re.compile(r"^decision\s+(?:add|reopen)\b"), "decision add/reopen"),
     (re.compile(r"^ac\s+amend\b"), "ac amend"),
+    (re.compile(r"^round\s+close\b"), "round close"),
 )
 
 
 _ANY_VERB = re.compile(r"(?:^|[\s'\"])(decide\s[^\n;|&]*--apply\b|approval\s+(?:add|remove|batch)\b|budget\s+set\b|tracker\s+(?:link|waive)\b"
-                       r"|limitation\s+add\b|regression-decision\b|decision\s+(?:add|reopen)\b|ac\s+amend\b)")
+                       r"|limitation\s+add\b|regression-decision\b|decision\s+(?:add|reopen)\b|ac\s+amend\b|round\s+close\b)")
 
 
 _HELP = re.compile(r"(?:^|\s)(?:-h|--help)(?=\s|$)")

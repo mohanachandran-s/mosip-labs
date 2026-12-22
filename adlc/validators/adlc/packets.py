@@ -36,7 +36,7 @@ import json
 import re
 from pathlib import Path
 
-from . import systest
+from . import review_round, systest
 from .result import BLOCK, INFO, WARN, Result
 from .usage import DUMP_RX, load_budget
 
@@ -401,12 +401,18 @@ def enforce(manifest_path: str, to_state: str, doc: dict, res: Result) -> None:
         _require_packet(manifest_path, "DESIGN", doc, res, why="leaving DESIGN")
     if src == "IMPLEMENTATION_PLAN":
         _plan_test_cadence(manifest_path, res)
+        if (doc.get("task_type") or "") == review_round.TASK_TYPE:
+            review_round.check_start(doc, res)
     if src in SPECIALIST_STATES:
         _require_specialist_packet(manifest_path, src, doc, res)
     if src == "SYSTEM_TEST_EXECUTION":
         _require_system_tests(manifest_path, doc, res, to_triage=to_state == "FAILURE_TRIAGE")
     if src == "QUALITY_GATE" and to_state == "COMMIT_PR":
         _require_full_regression(manifest_path, doc, res)
+        if (doc.get("task_type") or "") == review_round.TASK_TYPE:
+            review_round.check_done(doc, res)
+            if review_round.needs_system_tests(doc):
+                _require_system_tests(manifest_path, doc, res)
     task_type = doc.get("task_type") or ""
     if to_state == "IMPLEMENTATION_PLAN" and task_type == "bug-fix":
         _require_reproduction(manifest_path, res)

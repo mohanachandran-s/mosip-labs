@@ -46,7 +46,7 @@ ID_RX = re.compile(r"^[A-Za-z0-9._-]+$")
 KNOWN_TYPES = (
     "feature", "bug-fix", "refactor", "dependency-upgrade", "database-migration",
     "incident", "release", "test-automation", "module-onboarding", "documentation",
-    "dev-tooling", "bug-fix-fast", "service-consolidation",
+    "dev-tooling", "bug-fix-fast", "service-consolidation", "review-round",
 )
 
 

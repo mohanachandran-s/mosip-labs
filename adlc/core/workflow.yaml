@@ -171,7 +171,7 @@ forced_escalation:
 failure_classes: [AUTOMATION, CODE_UNDER_CHANGE, APPLICATION, TEST_DATA, ENVIRONMENT, SPECIFICATION, UNKNOWN, SECURITY]
 gate_statuses: [PASS, FAIL, BLOCKED, NOT_RUN, NOT_APPLICABLE]
 task_outcomes: [SUCCESS, PARTIAL, BLOCKED, ESCALATED, FAILED]
-task_types: [feature, bug-fix, refactor, dependency-upgrade, database-migration, incident, release, test-automation, module-onboarding, documentation]
+task_types: [feature, bug-fix, refactor, dependency-upgrade, database-migration, incident, release, test-automation, module-onboarding, documentation, review-round]
 
 # Linked changes across repositories (module + apitest-commons, service + kernel lib, ...), enforced by
 # `adlc manifest` MAN-006..009:

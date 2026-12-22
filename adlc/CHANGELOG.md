@@ -60,6 +60,18 @@ in progress continue; one past DESIGN does not need the new decisions until it r
 
 **Commands**
 
+- **A review round is one small task, not one full pipeline per comment (I154).** New task type `review-round`: the
+  comments of one review (a PR, an architect, a team lead) are collected with `adlc round add --comment <id> --summary
+  <text> --class local|code|behaviour|design`, and the person runs `adlc round close --approver <name> --reason <why>`
+  when the review is complete (a person decision under the guard, like `approval add`). Only then does the round leave
+  IMPLEMENTATION_PLAN (RVR-001). It runs plan, code, unit tests, one review and the quality gate, and commits on the
+  same PR: no impact analysis, design, test-case design, second review or full regression. A comment classed `design`
+  is refused (RVR-003) and gets its own refactor or feature task; one classed `behaviour` needs system-tests evidence
+  before COMMIT_PR, so the API rigs run only then; every comment is `adlc round resolve`d as fixed or replied before
+  COMMIT_PR (RVR-004); a comment after the close goes in the next round (RVR-005). `adlc round plan` shows the steps
+  and their typical minutes from the earlier tasks in the same folder before any work starts. Three architect comments
+  on the syncdata merge had been opened as a refactor task, which walked impact analysis and design and was still
+  writing its plan an hour later.
 - **`adlc review-guide --repo <dir> --base <ref> --out <md> [--why <reasons.yaml>]` (I145).** Groups a change's
   files by content as moved unchanged, moved and edited, new, edited in place or deleted (GitHub shows a large move as
   added and deleted files, because git stops detecting renames past its limit), with lines added and removed, and a
