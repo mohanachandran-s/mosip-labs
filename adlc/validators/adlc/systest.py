@@ -207,6 +207,31 @@ def repo_digest(path: str | Path) -> str:
         return ""
 
 
+def repo_dirty_paths(path: str | Path) -> list[str]:
+    """dirty_paths of the checkout holding `path`, so a later check can tell an inert-only change (I140)."""
+    try:
+        from .gitio import dirty_paths
+        return dirty_paths(str(_existing_dir(path)))
+    except Exception:  # noqa: BLE001 - not a git checkout
+        return []
+
+
+def _only_inert_since(inputs: dict, cand: str) -> bool:
+    """I140: every file changed since the record (committed, uncommitted, or uncommitted then) is inert (docs, task
+    notes), so the system run it compares still describes the branch. A record without dirty_paths cannot tell."""
+    if "dirty_paths" not in inputs or not inputs.get("commit"):
+        return False
+    try:
+        from .evidence import _inert_patterns
+        from .gitio import changed_files, path_ignored
+        repo = str(_existing_dir(cand))
+        paths = set(changed_files(repo, inputs["commit"])) | set(inputs.get("dirty_paths") or [])
+        pats = _inert_patterns(repo)
+    except Exception:  # noqa: BLE001 - cannot tell: stays stale
+        return False
+    return bool(paths) and all(path_ignored(p, pats) for p in paths)
+
+
 def stale_reason(inputs: dict) -> str:
     """Why a full-regression record no longer describes the branch, or "" when it still does."""
     cand, base = inputs.get("candidate") or "", inputs.get("baseline") or ""
@@ -219,8 +244,11 @@ def stale_reason(inputs: dict) -> str:
         return "compares a report with itself"
     if report_sha256(cand_report) != inputs["candidate_sha256"] or report_sha256(base_report) != inputs["baseline_sha256"]:
         return "a report changed or is gone since the record was written"
+    why = ""
     if repo_head(cand) != inputs["commit"]:
-        return f"ran at {inputs['commit'][:12]}, HEAD is now {repo_head(cand)[:12] or 'unknown'}"
-    if repo_digest(cand) != inputs["worktree_digest"]:
-        return "the uncommitted changes differ from the ones it ran on"
-    return ""
+        why = f"ran at {inputs['commit'][:12]}, HEAD is now {repo_head(cand)[:12] or 'unknown'}"
+    elif repo_digest(cand) != inputs["worktree_digest"]:
+        why = "the uncommitted changes differ from the ones it ran on"
+    if why and _only_inert_since(inputs, cand):
+        return ""
+    return why

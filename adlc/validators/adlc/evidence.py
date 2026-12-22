@@ -29,7 +29,8 @@ needs no guess of the total run time. The record says `stopped` and why.
   EVD-007  a report path could not be copied                                     WARN
   EVD-008  `-f` pom is missing, or reports were also collected from its directory INFO/WARN
   EVD-009  a rerun would use a different JDK, so the passing record was kept      BLOCK
-  EVD-019  still valid: only inert files (docs, task notes) changed since the run  INFO
+  EVD-019  still valid: only inert files (docs, task notes) changed since the run, or (I140) for a Maven build, unit
+           or component run only files outside the module folder it builds (any pom.xml and .mvn/ stay inputs)  INFO
   EVD-020  pre-flight: a system run that the system_tests gate would refuse       BLOCK (before the stack starts)
   EVD-021  a test run that ignores test failures or skips tests                   WARN when recorded, BLOCK in the
            unit_tests / component_tests gate (B112)
@@ -542,19 +543,83 @@ def _inert_patterns(repo: str) -> list[str]:
     return INERT + ([extra] if isinstance(extra, str) else list(extra))
 
 
-def _only_inert_changes(rec: dict, repo: str) -> list[str]:
-    """Paths that changed since the run, when every one is inert (docs, task notes); [] when any input changed or the
-    record cannot tell (no `dirty_paths`: then the tested uncommitted state is unknown, so it stays stale)."""
+# I140: a Maven build, unit or component run reads the module tree it builds (`-f admin/pom.xml` -> admin/), so a file
+# outside it (a rig YAML under api-test/, a seed script, a chart) cannot change its result. Any pom.xml and the
+# Maven wrapper stay inputs wherever they are: a parent POM may sit above the module.
+MODULE_KINDS = ("build", "unit", "component")
+BUILD_FILES = ["pom.xml", "**/pom.xml", ".mvn/**", "mvnw", "mvnw.cmd"]
+
+
+def _argv(rec: dict) -> list[str]:
+    argv = rec.get("argv")
+    if isinstance(argv, list):
+        return [str(a) for a in argv]
+    return str(rec.get("command") or "").split()
+
+
+def input_root(rec: dict, repo: str) -> str:
+    """Repo-relative folder a Maven build/unit/component run builds; "" when the run reads the whole repository (or
+    its kind or tool is not one whose inputs are known)."""
+    if rec.get("kind") not in MODULE_KINDS:
+        return ""
+    argv = _argv(rec)
+    if not argv or not Path(argv[0]).name.lower().startswith(("mvn", "mvnw")):
+        return ""
+    from .gitio import top
+    try:
+        root = Path(top(repo)).resolve()
+    except RuntimeError:
+        return ""
+    base = Path(rec.get("cwd") or repo)
+    pom = ""
+    for i, a in enumerate(argv):
+        if a in ("-f", "--file") and i + 1 < len(argv):
+            pom = argv[i + 1]
+        elif a.startswith("--file="):
+            pom = a.split("=", 1)[1]
+    folder = base
+    if pom:
+        p = Path(pom) if Path(pom).is_absolute() else base / pom
+        folder = p if p.is_dir() or not p.suffix else p.parent
+    try:
+        rel = folder.resolve().relative_to(root).as_posix()
+    except (ValueError, OSError):
+        return ""
+    return "" if rel in ("", ".") else rel
+
+
+def scope_changes(rec: dict, repo: str) -> tuple[list[str], str, list[str]]:
+    """(paths changed since the run, why they leave it valid, []) when none can change its result; ([], "", hits)
+    otherwise, with `hits` the changed inputs (empty when the record cannot tell: without `dirty_paths` the tested
+    uncommitted state is unknown, so it stays stale)."""
     if "dirty_paths" not in rec or not rec.get("commit"):
-        return []
+        return [], "", []
     try:
         paths = set(changed_files(repo, rec["commit"])) | set(rec.get("dirty_paths") or [])
     except RuntimeError:
-        return []
-    pats = _inert_patterns(repo)
-    if not paths or not all(path_ignored(p, pats) for p in paths):
-        return []
-    return sorted(paths)
+        return [], "", []
+    if not paths:
+        return [], "", []
+    inert, root = _inert_patterns(repo), input_root(rec, repo)
+    outside, hits = [], []
+    for p in sorted(paths):
+        if path_ignored(p, inert):
+            continue
+        if root and not (p == root or p.startswith(root + "/")) and not path_ignored(p, BUILD_FILES):
+            outside.append(p)
+            continue
+        hits.append(p)
+    if hits:
+        return [], "", hits
+    why = (f"only files outside {root}/, which this run builds, or inert files changed" if outside
+           else "only inert files changed")
+    return sorted(paths), why, []
+
+
+def _only_inert_changes(rec: dict, repo: str) -> list[str]:
+    """Paths that changed since the run, when none of them is an input of it (inert files, or for a Maven
+    build/unit/component run files outside the module it builds); [] otherwise."""
+    return scope_changes(rec, repo)[0]
 
 
 def _not_restored(rec: dict, repo: str, swapped: list[str]) -> list[str]:
@@ -942,11 +1007,13 @@ def run(record: str, repo: str) -> Result:
         elif rec.get("worktree_digest") and rec["worktree_digest"] != worktree_digest(repo, swapped):
             stale = "uncommitted changes differ from what was tested: re-run"
         if stale:
-            inert = _only_inert_changes(rec, repo)
-            if inert:
-                res.add("EVD-019", INFO, f"still valid: only inert files changed since the run ({', '.join(inert[:5])}"
-                                         f"{', …' if len(inert) > 5 else ''})")
+            unaffected, why, hits = scope_changes(rec, repo)
+            if unaffected:
+                res.add("EVD-019", INFO, f"still valid: {why} since the run ({', '.join(unaffected[:5])}"
+                                         f"{', …' if len(unaffected) > 5 else ''})")
             else:
+                if hits:      # I140: say which changed file made it stale
+                    stale += f" (changed inputs: {', '.join(hits[:5])}{', …' if len(hits) > 5 else ''})"
                 res.add("EVD-002", BLOCK, stale)
         if rec.get("exclude_digest") and rec["exclude_digest"] != _exclude_digest(repo):
             res.add("EVD-010", WARN, "exclude rules changed after the run (.gitignore, .git/info/exclude, or .git/config)")

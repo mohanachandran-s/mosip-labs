@@ -75,8 +75,18 @@ DENY_RULE = {
 HARD_STOPS = frozenset({
     "deny_hooks", "deny_force", "deny_destructive", "deny_stash", "deny_delete", "deny_merge", "deny_prod",
 })
+# B195: a key followed by a literal value. A value read from a variable or a command (`$T`, `$(tok)`, `${X}`), a
+# `<placeholder>` or a `***` mask is no secret in the command, so it is not one.
 _SECRET_PRINT = re.compile(
-    r"""(?i)\b(api[_-]?key|password|secret|token|authorization)\b\s*['"]?\s*[:=]"""
+    r"""(?i)\b(api[_-]?key|password|secret|token|authorization)\b\s*['"]?\s*[:=]\s*['"]?"""
+    r"""(?!\s|\$|<|\*{3}|['"]|$|(?:bearer|basic)\s+(?:\$|<))"""
+)
+# B195: in text that `cat`/`tee` writes to a file (a report, a script), only a line shaped like a setting counts:
+# `password=x`, `db.password: x`, `- token: x` at the start of a line. Prose such as "the callback secret: value not
+# read" is a sentence, not a credential (implementation-review-11 was refused twice for it).
+_SECRET_SETTING = re.compile(
+    r"""(?im)^[ \t]*(?:-[ \t]+)?(?:export[ \t]+)?["']?[\w.\[\]-]*(api[_-]?key|password|passwd|secret|token)"""
+    r"""[\w.\[\]-]*["']?[ \t]*[:=][ \t]*["']?(?![ \t]|\$|<|\*{3}|["']|$)\S"""
 )
 _COMMIT_MSG = re.compile(
     r"""(?i)((?:-m|--message)\s+)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)"""
@@ -233,7 +243,12 @@ def _drop_data_heredocs(text: str) -> str:
     """The body of a heredoc fed to `cat` or `tee` is text being written, not a command (B99): a packet that mentions
     task-manifest.json is not a manifest write. The line that opens it stays, so its own redirect target is still read.
     A heredoc fed to python, node, a shell or anything else is code and is kept."""
-    lines, out, i = text.splitlines(), [], 0
+    return _split_data_heredocs(text)[0]
+
+
+def _split_data_heredocs(text: str) -> tuple[str, str]:
+    """`_drop_data_heredocs`, plus the dropped bodies (B195: they are still read for setting-shaped secrets)."""
+    lines, out, bodies, i = text.splitlines(), [], [], 0
     while i < len(lines):
         line = lines[i]
         out.append(line)
@@ -244,13 +259,14 @@ def _drop_data_heredocs(text: str) -> str:
             end = m.group(2)
             j = i + 1
             while j < len(lines) and lines[j].strip() != end:
+                bodies.append(lines[j])
                 j += 1
             if j < len(lines):
                 out.append(lines[j])
             i = j + 1
             continue
         i += 1
-    return "\n".join(out)
+    return "\n".join(out), "\n".join(bodies)
 
 
 SCRATCH_DIR = re.compile(r"(^|[/\\])(tmp|temp|scratchpad)([/\\]|$)", re.I)
@@ -505,7 +521,8 @@ def hard_stop(command: str) -> Result | None:
     visible = command or ""
     if re.search(r"(?i)(^|[\s;&|'\"(|])git(\.exe)?\s", visible) and re.search(r"(?i)\bcommit\b", visible):
         visible = _COMMIT_MSG.sub(r"\1''", visible)
-    if _SECRET_PRINT.search(visible):
+    code, written = _split_data_heredocs(visible)
+    if _SECRET_PRINT.search(code) or _SECRET_SETTING.search(written):
         res = Result("guard", inputs={"command": command, "action": "secret"})
         res.add("GRD-002", BLOCK, "printing a secret is denied (stays denied when ADLC=off)")
         return res.finish()

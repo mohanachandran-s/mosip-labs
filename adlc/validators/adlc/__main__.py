@@ -225,6 +225,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--max-age-days", dest="max_age_days", type=float, default=14)
     p.add_argument("--manifest", dest="reg_manifest",
                    help="honour the task's regression deferrals (regression-decision --defer) as approved")
+    p = sub.add_parser("review-guide", help="group a change's files as moved / moved and edited / new / edited / "
+                       "deleted by content, with a why line per source file, for the PR (I145)")
+    p.add_argument("--repo", required=True)
+    p.add_argument("--base", required=True, help="the PR's base (e.g. upstream/<branch> or the task's base_commit)")
+    p.add_argument("--out", dest="rvg_out", help="where to write the markdown guide (e.g. <task>/packets/reviewer-guide.md)")
+    p.add_argument("--why", dest="rvg_why", help="YAML/JSON map path: why it exists / what breaks without it")
     p = sub.add_parser("creds", help="merge the user's env values into a worktree config for a run (keys only), and restore it")
     p.add_argument("creds_action", choices=["merge", "restore"])
     p.add_argument("--from", dest="creds_from", help="for merge: the values file (key=value or key: value); with no "
@@ -710,9 +716,13 @@ def main(argv: list[str] | None = None) -> int:
                                   candidate_sha256=systest.report_sha256(cand_copy),
                                   commit=systest.repo_head(a.candidate),     # REG-007 checks these
                                   worktree_digest=systest.repo_digest(a.candidate),
+                                  dirty_paths=systest.repo_dirty_paths(a.candidate),   # I140: inert-only edits
                                   tested_commit=systest.tested_commit_from_runs(Path(a.out).parent, a.candidate))
                 Path(a.out).parent.mkdir(parents=True, exist_ok=True)
                 Path(a.out).write_text(res.to_json(), encoding="utf-8")
+        elif a.cmd == "review-guide":
+            from . import review_guide
+            res = review_guide.run(a.repo, a.base, a.rvg_out, a.rvg_why)
         elif a.cmd == "creds":
             from . import creds
             res = (creds.merge(a.creds_from, a.creds_into, a.creds_tracked, a.creds_keys)

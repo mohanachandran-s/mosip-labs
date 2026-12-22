@@ -1744,6 +1744,10 @@ python -m adlc creds merge --from-tracked <worktree>/admin/local-dev-setup/deps/
 python -m adlc creds merge --into <worktree>/api-test/target/classes/config/<module>.properties
 python -m adlc creds restore --into <worktree>/api-test/src/main/resources/config/<module>.properties
 
+# at COMMIT_PR: which files moved, which are new, and why each new or edited source file exists, for the PR description
+python -m adlc review-guide --repo <worktree> --base <base_commit> \
+    --out .adlc-work/tasks/<id>/packets/reviewer-guide.md --why .adlc-work/tasks/<id>/packets/reviewer-why.yaml
+
 # DSL TestRig: a server the run needs, up before the run and down after it (knowledge/frameworks/dsl-testrig.md)
 python -m adlc service start --name packetcreator --cwd .adlc-work/tasks/<id>/services/packetcreator \
     --copy-from <worktree>/mosip-packet-creator/src/main/resources/dockersupport/centralized/mosip-packet-creator \
