@@ -518,6 +518,29 @@ _ANY_VERB = re.compile(r"(?:^|[\s'\"])(decide\s[^\n;|&]*--apply\b|approval\s+(?:
 _HELP = re.compile(r"(?:^|\s)(?:-h|--help)(?=\s|$)")
 
 
+_ECHO_ARG = re.compile(r"""(?i)(\b(?:echo|printf|write-output|write-host)\b(?:\s+-\S+)*(?:\s+(?:"[^"]*"|'[^']*'))*\s+)("[^"]*"|'[^']*')""")
+
+
+def _drop_echo_text(text: str) -> str:
+    """B221: `echo "adlc approval add ..." > batch.txt` writes the person's lines to a file; it records nothing, and
+    asking the person to allow it looked like recording approvals. A quoted echo/printf argument is text, unless it
+    runs a command itself ($(...) or a backtick inside double quotes)."""
+    if re.search(r"(?i)\|\s*(?:bash|sh|zsh|dash|pwsh|powershell|cmd|iex|invoke-expression|xargs|python3?)\b"
+                 r"|\b(?:eval|source|invoke-expression|iex)\b|(^|\s)\.\s", text):
+        return text                       # the echoed text is run: still the person's decision
+    def blank(m: re.Match) -> str:
+        arg = m.group(2)
+        if arg.startswith('"') and ("$(" in arg or "`" in arg):
+            return m.group(0)
+        return m.group(1) + "''"
+    for _ in range(20):
+        new = _ECHO_ARG.sub(blank, text)
+        if new == text:
+            return text
+        text = new
+    return text
+
+
 def person_decision(command: str) -> str:
     """The decision command this shell line runs (e.g. "decide --apply"), or "" when it records nothing for a person.
 
@@ -525,7 +548,7 @@ def person_decision(command: str) -> str:
     and runs the verb through a variable (PowerShell `& $c decide ... --apply`) counts as well: asking once too often
     costs the person a click, missing one records a decision nobody made.
     """
-    text = _drop_data_heredocs(command or "")
+    text = _drop_echo_text(_drop_data_heredocs(command or ""))
     if re.search(r"(?i)(^|[\s;&|'\"(|])git(\.exe)?\s", text) and re.search(r"(?i)\bcommit\b", text):
         text = _COMMIT_MSG.sub(r"\1''", text)             # a commit message is text, not a command
     for m in PERSON_DECISION.finditer(text):

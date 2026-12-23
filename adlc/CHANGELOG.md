@@ -203,6 +203,11 @@ in progress continue; one past DESIGN does not need the new decisions until it r
 - **ADLC's own files stay out of product PRs (I166).** `.adlc/` and `.claude/` added or edited in a 1.7.0 task's
   change is refused (SCP-008); they go in `.git/info/exclude`, and only an approval `ship_adlc_files` naming them,
   in a task of its own, ships them. Deleting them is allowed.
+- **Writing the person's batch lines is not a decision (B221).** `echo "adlc approval add ..." > batch.txt` raised the
+  person-decision prompt, because the quoted text matched: the person was asked to allow a file write that looked
+  like recording approvals, and the session waited 19 minutes on it. A quoted echo/printf/Write-Output argument is
+  now text; it still prompts when the text runs (`$(...)` or a backtick inside it, or piped to a shell, eval,
+  source or iex).
 - **Four frictions from the review round (B216, B218, I161, I164).**
   - **B218:** GRD-004 refused a read-only `grep ... .gitignore .git/info/exclude 2>/dev/null` as an edit of the
     ignore files, because it saw any `>`. It now refuses only a write whose target is an ignore file (a redirect,
