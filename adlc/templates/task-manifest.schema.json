@@ -801,6 +801,7 @@
               "fix": {"type": "string", "description": "I163: what will change, as agreed"},
               "why": {"type": "string", "description": "I163: why it is fixed, or why it is dropped"},
               "decided_at": {"type": "string"},
+              "summary_agreed": {"type": "string", "description": "I167: the point as finally agreed, when it changed in the discussion"},
               "follow_up": {"type": "string", "description": "I165: the task or ticket that takes a deferred point"},
               "impacts": {"type": "array", "items": {"type": "string"}, "description": "I163: other areas the point touches, found in the discussion"},
               "source": {"type": "string"},

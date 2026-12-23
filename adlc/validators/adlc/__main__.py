@@ -959,7 +959,8 @@ def main(argv: list[str] | None = None) -> int:
                 elif a.action in ("agree", "drop", "defer"):
                     res = review_round.decide(path, a.rr_id, {"agree": "agreed", "drop": "dropped",
                                                               "defer": "deferred"}[a.action],
-                                              a.rr_why, a.rr_fix, a.rr_impacts, a.rr_files, a.rr_follow_up)
+                                              a.rr_why, a.rr_fix, a.rr_impacts, a.rr_files, a.rr_follow_up,
+                                              a.rr_summary or "")
                 else:
                     res = review_round.resolve(path, a.rr_id, a.rr_status or "", a.rr_note)
             elif a.cmd == "decide":

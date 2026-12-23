@@ -6,7 +6,8 @@ analysis, design, test-case design, the second review and the full regression ar
 changes the design does not belong in a round: it gets its own refactor or feature task.
 
   adlc round add     --comment C1 --summary <text> --class local|code|behaviour|design [--source <url|who>] [--file <path>]...
-  adlc round agree   --comment C1 --fix <what will change> --why <why> [--impact <area>]... [--file <path>]...
+  adlc round agree   --comment C1 --fix <what will change> --why <why> [--summary <the point as agreed>]
+                     [--impact <area>]... [--file <path>]...
                                                              the person agreed to this fix in the discussion
   adlc round add     --comment C1 --impact <area> [--file <path>]...      note more impacted areas found while discussing
   adlc round drop    --comment C1 --why <why not>                          the person decided not to fix it
@@ -40,6 +41,8 @@ Classes: `local` wording, a comment, a rename inside one file; `code` a code cha
   RVR-008  a point still under discussion (no agree or drop) at the close or the start of fixing  BLOCK
   RVR-009  the fix list changed after the person closed the round                                  BLOCK
   RVR-010  the fix list: each agreed point with its fix and why, then open and dropped points     INFO
+  RVR-011  the session is near or over context_warn during the discussion: the points are on disk, ask the person to
+           /compact now (at the close it is also the moment, before the plan)                       WARN
 """
 from __future__ import annotations
 
@@ -82,7 +85,7 @@ def _to_fix(doc: dict) -> list[dict]:
 
 def _list_sha(doc: dict) -> str:
     import hashlib
-    rows = sorted((str(c.get("id")), str(c.get("summary") or ""), str(c.get("class") or ""), str(c.get("fix") or ""),
+    rows = sorted((str(c.get("id")), str(c.get("summary_agreed") or c.get("summary") or ""), str(c.get("class") or ""), str(c.get("fix") or ""),
                    str(c.get("why") or ""), tuple(sorted(c.get("files") or [])), tuple(c.get("impacts") or []))
                   for c in _to_fix(doc))
     return hashlib.sha256(json.dumps(rows, ensure_ascii=False).encode("utf-8")).hexdigest()
@@ -91,10 +94,10 @@ def _list_sha(doc: dict) -> str:
 def _show(doc: dict, res: Result) -> None:
     for c in _comments(doc):
         d = _decision(c)
-        if d == "agreed":
-            line = f"fix {c.get('id')} ({c.get('class')}): {c.get('summary')}"
-            if c.get("fix"):
-                line += f" -> {c['fix']}"
+        if d == "agreed":                                    # I167: the agreed fix first, the first wording only if no fix
+            line = f"fix {c.get('id')} ({c.get('class')}): {c.get('fix') or c.get('summary')}"
+            if c.get("fix") and c.get("summary_agreed"):
+                line = f"fix {c.get('id')} ({c.get('class')}): {c['summary_agreed']} -> {c['fix']}"
             if c.get("why"):
                 line += f" (why: {c['why']})"
             if c.get("impacts"):
@@ -204,8 +207,26 @@ def add(path: str, cid: str, summary: str, cls: str, source: str = "", files: li
         return _save_locked(path, doc, res, f"{cid} ({cls}) {_decision(rec)}; {len(items)} point(s)")
 
 
+def _checkpoint(path: str, doc: dict, res: Result, closing: bool = False) -> None:
+    """I168: a long discussion fills the context before the round can move (USE-019 at 197k after 22 points). The
+    points are on disk, so the moment to compact is during the discussion or right at the close, not after."""
+    try:
+        from . import usage
+        cur = usage.current_context(path, doc)
+        cap = int(usage.load_budget(doc).get("context_warn") or 0)
+    except Exception:                                    # no transcript (tests, another client): nothing to say
+        cur, cap = None, 0
+    ctx = cur[0] if cur else 0
+    if cap and ctx > cap * 0.75:
+        res.add("RVR-011", WARN, f"session context {ctx:,} tokens (context_warn {cap:,}): the points are saved; ask "
+                                 f"the person to /compact now, then `adlc round list` to carry on",
+                remediation="stop and ask for /compact; nothing is lost")
+    elif closing:
+        res.add("RVR-011", INFO, "the fix list is bound and on disk: a good moment to /compact before the plan")
+
+
 def decide(path: str, cid: str, decision: str, why: str, fix: str = "", impacts: list[str] | None = None,
-           files: list[str] | None = None, follow_up: str = "") -> Result:
+           files: list[str] | None = None, follow_up: str = "", summary: str = "") -> Result:
     """I163: the outcome of discussing one point with the person: agreed (with the fix and why) or dropped (why not).
     The agent records it as the person said it; the person's `round close` then binds the whole list."""
     from .records import _load, _save_locked, manifest_lock
@@ -229,6 +250,8 @@ def decide(path: str, cid: str, decision: str, why: str, fix: str = "", impacts:
             res.add("REC-001", BLOCK, f"no point {cid}: adlc round add --comment {cid} ... first")
             return res.finish()
         rec.update(decision=decision, why=why, decided_at=_now())
+        if summary:
+            rec["summary_agreed"] = " ".join(summary.split())
         _note(rec, impacts, files)
         if decision == "agreed":
             rec["fix"] = fix
@@ -240,6 +263,7 @@ def decide(path: str, cid: str, decision: str, why: str, fix: str = "", impacts:
             rec.pop("follow_up", None)
         left = _undecided(doc)
         _show(doc, res)
+        _checkpoint(path, doc, res)
         return _save_locked(path, doc, res, f"{cid} {decision}; {len(_to_fix(doc))} to fix, "
                                             f"{len(left)} still under discussion")
 
@@ -280,6 +304,7 @@ def close(path: str, approver: str, reason: str) -> Result:
         rr.update(intake_closed_by=approver, intake_closed_at=_now(), intake_reason=reason,
                   fix_list_sha256=_list_sha(doc))
         _show(doc, res)
+        _checkpoint(path, doc, res, closing=True)
         return _save_locked(path, doc, res, f"round closed by {approver}: {len(_to_fix(doc))} point(s) to fix, "
                                             f"{len(_comments(doc)) - len(_to_fix(doc))} dropped")
 

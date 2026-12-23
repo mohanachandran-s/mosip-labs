@@ -203,6 +203,12 @@ in progress continue; one past DESIGN does not need the new decisions until it r
 - **ADLC's own files stay out of product PRs (I166).** `.adlc/` and `.claude/` added or edited in a 1.7.0 task's
   change is refused (SCP-008); they go in `.git/info/exclude`, and only an approval `ship_adlc_files` naming them,
   in a task of its own, ships them. Deleting them is allowed.
+- **The fix list reads as agreed, and a long discussion compacts in time (I167, I168).** `round list` shows each
+  agreed point's fix first; `round agree --summary <the point as agreed>` restates a point that changed in the
+  discussion (bound by the close like the fix). Each round decision checks the session's context: over three
+  quarters of context_warn it warns (RVR-011) that the points are saved and the person can /compact now, and the
+  close says it is the moment before the plan. A 22-point round had reached 197k and stopped on USE-019 between the
+  last point and the approval batch.
 - **`adlc round defer --comment C5 --follow-up <task> --why <direction>` (I165).** A point agreed for its own task
   keeps the direction in the round and is listed in the handover, not only in an agent's memory.
 - **`adlc pr record --pr <url>` reads the PR's state from GitHub (B217).** Nothing wrote the manifest's `pr` block,

@@ -179,3 +179,34 @@ def test_impacted_areas_are_noted_on_the_point_and_shown(tmp_path):
         assert part in line
     assert review_round.close(m, "Mohanachandran S", "discussion done").status == "PASS"
     assert review_round.add(m, "C1", "", "", impacts=["late"]).status == "FAIL"           # bound at the close
+
+
+def test_the_list_shows_the_point_as_agreed(tmp_path):
+    """I167: a point that changed in the discussion reads as agreed, not as first raised."""
+    m = _m(tmp_path)
+    review_round.add(m, "C18", "OPEN: interceptor key, discuss at the end", "behaviour")
+    res = review_round.decide(m, "C18", "agreed", "the key Hibernate reads", "pass it as AvailableSettings.INTERCEPTOR",
+                              summary="syncdata and PMS: interceptor under the correct key")
+    line = next(f.message for f in res.findings if f.rule_id == "RVR-010")
+    assert "OPEN" not in line and "correct key" in line and "AvailableSettings" in line
+    review_round.close(m, "Mohanachandran S", "done")
+    d = _doc(m)
+    d["review_round"]["comments"][0]["summary_agreed"] = "something else"      # bound by the close
+    Path(m).write_text(json.dumps(d), encoding="utf-8")
+    assert "RVR-009" in _ids(_enforce(m, "REPO_READY"))
+
+
+def test_a_long_discussion_is_told_to_compact(tmp_path, monkeypatch):
+    """I168: near context_warn the round says the points are saved and the person can /compact now."""
+    from adlc import usage
+    m = _m(tmp_path)
+    review_round.add(m, "C1", "x", "local")
+    monkeypatch.setattr(usage, "current_context", lambda *a: (190_000, "t.jsonl"))
+    res = review_round.decide(m, "C1", "agreed", "why", "fix")
+    assert any(f.rule_id == "RVR-011" and f.severity == "WARN" for f in res.findings)
+    monkeypatch.setattr(usage, "current_context", lambda *a: (20_000, "t.jsonl"))
+    review_round.add(m, "C2", "y", "local")
+    quiet = review_round.decide(m, "C2", "agreed", "why", "fix")
+    assert not any(f.rule_id == "RVR-011" for f in quiet.findings)
+    closed = review_round.close(m, "Mohanachandran S", "done")
+    assert any(f.rule_id == "RVR-011" and f.severity == "INFO" for f in closed.findings)
