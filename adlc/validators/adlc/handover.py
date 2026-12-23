@@ -102,6 +102,12 @@ def build(path: Path, doc: dict) -> str:
     say += ["", "## What is open"]
     blocks = [f for f in check.findings if f.severity == BLOCK and not f.approved_by] if check else []
     say += [f"- {f.rule_id}: {f.message}" for f in blocks] or [f"- nothing blocks the move to {nxt}" if nxt else "- nothing"]
+    deferred = [c for c in ((doc.get("review_round") or {}).get("comments") or [])
+                if isinstance(c, dict) and c.get("decision") == "deferred"]
+    if deferred:                                                         # I165: agreed points for their own task
+        say += ["", "## Review points for their own task"]
+        say += [f"- {c.get('id')} -> {c.get('follow_up')}: {c.get('summary')} (direction: {c.get('why') or '-'})"
+                for c in deferred]
     if open_gates:
         say.append(f"- gates not PASS: {', '.join(open_gates)}")
     stale = _stale(doc, commit)

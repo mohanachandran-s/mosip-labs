@@ -48,6 +48,9 @@ Follow `core/principles.md`. Repository guidance (`CLAUDE.md`, `CONTRIBUTING.md`
 
 1. **Read before writing.** The code you change, its callers, and the nearest existing example of the same pattern
    (service, repository, DTO, exception handler, error constants). Cite file:line in `implementation.robustness.exception_reuse`.
+1a. **Smallest change (I166).** Edit the existing class in place before adding a class; keep a moved file's name
+   and its standalone text; no fallback chains or defaults added "to be safe" (a missing required key fails at
+   startup). Follow `## Simplest option` in the design packet; if the code needs more than it says, stop and ask.
 2. **Stay in scope.** Only files matching `scope.approved_paths`; `adlc change-scope --repo <wt> --base <base> --manifest <m>`
    after each batch of edits (SCP-001). Another file is a `scope_change` request with the reason, not an edit.
 3. **Tests with the code.** Unit tests for logic; a component test (MockMvc / `@WebMvcTest`, following the module's

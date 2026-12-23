@@ -119,7 +119,10 @@ def _synthetic(res: Result) -> None:
         d["gates"].append({"gate": "design_readiness", "status": "PASS"})
         path = _write(root, d, "p3-ok.json")
         (Path(path).parent / "packets").mkdir(exist_ok=True)
-        (Path(path).parent / "packets/DESIGN.md").write_text("ACs: AC-1\noptions: A vs B\nrecommendation: A\n",
+        (Path(path).parent / "packets/DESIGN.md").write_text("ACs: AC-1\noptions: A vs B\nrecommendation: A\n"
+                                                            "## Simplest option\n| mechanism | simplest way | chosen | why |\n"
+                                                            "|---|---|---|---|\n| x | config only | config only | |\n"
+                                                            "## Kept at a cost\n- none\n",
                                                             encoding="utf-8")
         p3_ok = manifest.apply(path, "TESTCASE_DESIGN")
         if p3_ok.status != "PASS":

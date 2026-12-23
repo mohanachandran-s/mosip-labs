@@ -189,6 +189,22 @@ in progress continue; one past DESIGN does not need the new decisions until it r
   approvals.yaml. In ARCH-REVIEW-FIXES a batch recorded both lines as PASS and cleared nothing.
 - **GRD-004 reads a redirect for what it writes (B213).** `... --manifest <m> ... > $D/tin.txt` writes tin.txt, so it
   is no longer refused as a manifest write; a bare variable that may hold the manifest path still is.
+- **Designs start from the simplest way, and keeping behaviour the same is a decision (I166).** An architect's
+  review of a three-service merge found it over-built: wrappers to keep existing classes untouched, per-module error
+  bodies and actuator aliases for paths nobody calls, audience code where the earlier merge used one config line,
+  config solved in Java because the config repository was "separate, later", and moved code under new names. For a
+  task started on 1.7.0, leaving IMPACT_ANALYSIS needs `## Prior art` (how the same change was done before here) and
+  `## Other repositories` (each change for a config repo or shared library is the person's decision); leaving DESIGN
+  needs `## Simplest option` (one row per mechanism: config only, then an edit in place, then a new class; a heavier
+  choice says why, PRO-002), `## Kept at a cost` (each place where keeping behaviour exactly costs code is the
+  person's decision, PRO-003) and, for a service consolidation, `## Settings of each service` (one key per service,
+  its standalone default, no fallback chain). The architect, developer and both reviewers check proportion. Older
+  tasks are not held to it.
+- **ADLC's own files stay out of product PRs (I166).** `.adlc/` and `.claude/` added or edited in a 1.7.0 task's
+  change is refused (SCP-008); they go in `.git/info/exclude`, and only an approval `ship_adlc_files` naming them,
+  in a task of its own, ships them. Deleting them is allowed.
+- **`adlc round defer --comment C5 --follow-up <task> --why <direction>` (I165).** A point agreed for its own task
+  keeps the direction in the round and is listed in the handover, not only in an agent's memory.
 - **`adlc pr record --pr <url>` reads the PR's state from GitHub (B217).** Nothing wrote the manifest's `pr` block,
   so a task whose CI failed could not leave PR_CLOSEOUT: PR_CLOSEOUT -> FAILURE_TRIAGE needs `pr.ci_status` FAIL. The
   command reads the url, title, head commit, every check (FAIL when one failed, PENDING while one runs, PASS otherwise,

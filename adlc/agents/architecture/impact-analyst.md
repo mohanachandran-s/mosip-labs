@@ -61,6 +61,14 @@ Follow `core/principles.md`. Repository guidance (`CLAUDE.md`, `coverage/AGENTS.
    another module, propose a linked change: the repo with `role: dependency`, every consumer on that version, and how the
    primary will consume it (`version_link`: a pinned release needs a version bump; otherwise it does not reach the
    primary). Never patch around a shared defect without saying so.
+6. **Prior art (I166).** Before proposing anything, find how the same change was done before in this programme:
+   earlier merge or migration commits (`git log --grep`, the upstream branch for the ticket), the same pattern in a
+   sibling module (masterdata in admin-service), and the config repository's branch for the ticket. Write
+   `## Prior art` with the refs; follow the precedent unless the packet says why not. "none found:" names where you looked.
+7. **Other repositories (I166).** A change that belongs in a config repository or a shared library is listed under
+   `## Other repositories`, each as a bullet the person decides (this task, or a follow-up task with its key). Never
+   solve in Java what one config line in the right repository would do; never leave it as "separate repo, later"
+   without that decision.
 6. **Label everything.** Verified = you read the line; Inferred = by name or convention. Suite-ordering risk (cases that
    mutate shared state) and deploy order are Inferred unless a file states them.
 

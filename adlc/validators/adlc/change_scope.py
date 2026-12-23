@@ -3,6 +3,8 @@
   SCP-001  file changed outside scope.approved_paths (no scope_change approval names it)      BLOCK
   SCP-002  sensitive path changed (CI workflows, build/deploy config, secrets-like files)      BLOCK unless approved
   SCP-003  approved path matched nothing in the change (plan and diff disagree)                INFO
+  SCP-008  an ADLC or Claude Code file (.adlc/, .claude/) added or edited in a product change: they stay on the
+           developer's machine (.git/info/exclude); only an approval ship_adlc_files naming it ships one (I166)  BLOCK
 
 approved_paths are globs relative to the repository root (`**` crosses directories). A human approval with
 action `scope_change` whose `scope` contains the path (or a glob matching it) covers SCP-001/SCP-002.
@@ -124,6 +126,19 @@ def run(repo: str, base: str, manifest_path: str) -> Result:
                 f = res.add("SCP-007", BLOCK, f"{path} runs helm uninstall or kubectl delete", path=path,
                             remediation="an operator records a scope_change approval that names this file")
                 f.approved_by = granted(path)
+    from . import proportion
+    if proportion.applies(doc):
+        shipped = [(x.get("approver"), item) for x in doc.get("approvals") or []
+                   if x.get("action") == "ship_adlc_files" and all(x.get(k) for k in ("approver", "reason", "scope"))
+                   for item in str(x.get("scope", "")).replace(",", " ").split()]
+        for path, kind in sorted(changed.items()):
+            posix = "/" + path.replace("\\", "/")
+            if kind == "D" or not ("/.adlc/" in posix or "/.claude/" in posix):
+                continue
+            f = res.add("SCP-008", BLOCK, f"{kind} {path}: ADLC and Claude Code files stay local, not in the PR",
+                        path=path, remediation="git rm --cached <path>; add /.adlc/ and /.claude/ to .git/info/exclude "
+                                               "(the person's line); or the person approves ship_adlc_files naming it")
+            f.approved_by = next((who for who, item in shipped if _match(path, item)), None)
     for p in approved:
         if p not in used:
             res.add("SCP-003", INFO, f"approved path {p} has no change")

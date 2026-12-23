@@ -36,7 +36,7 @@ import json
 import re
 from pathlib import Path
 
-from . import review_round, systest
+from . import proportion, review_round, systest
 from .result import BLOCK, INFO, WARN, Result
 from .usage import DUMP_RX, load_budget
 
@@ -410,10 +410,12 @@ def enforce(manifest_path: str, to_state: str, doc: dict, res: Result) -> None:
     src = doc.get("current_state")
     if src == "IMPACT_ANALYSIS":
         _open_questions(manifest_path, doc, res)
+        proportion.check_impact(packet_path(manifest_path, "IMPACT_ANALYSIS"), doc, res)      # I166
     if to_state == "IMPLEMENTATION" and (doc.get("task_type") or "") in systest.BEHAVIOUR_PRESERVING:
         _baseline_unit(manifest_path, doc, res)
     if src == "DESIGN":
         _require_packet(manifest_path, "DESIGN", doc, res, why="leaving DESIGN")
+        proportion.check_design(packet_path(manifest_path, "DESIGN"), doc, res)                # I166
     if src == "IMPLEMENTATION_PLAN":
         _plan_test_cadence(manifest_path, res)
         if (doc.get("task_type") or "") == review_round.TASK_TYPE:

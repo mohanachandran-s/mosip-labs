@@ -60,7 +60,7 @@ Stop with NEEDS_INPUT on the first that fails.
 7. Record remaining findings as baseline debt in `.adlc/qa/known-issues.md` (KI-<MOD>-NNN), Verified with file:line.
 8. Ask the module owner (or the user acting for them) to review the drafts; approval `onboarding_review`.
 9. `adlc gates refresh` decides `onboarding_discovery` and `onboarding_baseline`; never write either gate by hand.
-10. Publishing is a separate `documentation` task with its own PR: copy the reviewed `.adlc/` into the repository
+10. ADLC's files stay on the developer's machine by default (I166): `.adlc/` and `.claude/` go in `.git/info/exclude` (the person's line), never in a feature, merge or review PR (SCP-008). Publishing them is a separate `documentation` task with its own PR and an approval `ship_adlc_files`: copy the reviewed `.adlc/` into the repository
     and, if the owner agrees, add `.claude/settings.json` from `templates/module-claude-settings.json` (merge into an
     existing file, never replace it); for Cursor, `templates/module-cursor/` as `.cursor/adlc.py`,
     `.cursor/hooks.json` (merged) and `.cursor/rules/adlc.mdc`.

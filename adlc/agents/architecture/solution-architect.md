@@ -55,6 +55,18 @@ Stop with NEEDS_INPUT on the first that fails.
    one recommendation.
 3. API impact (fields, errors, versions, consumers): when anything external changes, hand it to the
    api-contract-designer. Data impact: to the database-engineer. UI impact: to the ux-designer.
+3a. **Simplest option first (I166).** `## Simplest option` in `packets/DESIGN.md`: one row per mechanism,
+   `| mechanism | simplest way | chosen | why not the simplest |`. The order is config only, then an edit of the
+   existing class in place, then a new class; a wrapper, alias, resolver, post-processor or fallback chain is a new
+   class. Choose the simplest that meets the ACs; a heavier choice needs its reason (PRO-002).
+3b. **Kept at a cost (I166).** "Behaviour unchanged" is a default, not an absolute: list under `## Kept at a cost`
+   each place where keeping today's behaviour exactly costs new code (unmapped-path error bodies, per-module actuator
+   aliases, audience isolation), as a bullet the person decides (PRO-003). Follow the precedent from the impact packet.
+3c. **Edit in place.** Keep each moved class's file and name; change only what the new home needs, so the PR reads as
+   a diff against the original. Do not edit the base service's files for comments or cross-references.
+3d. **Settings of each service** (service-consolidation): a table of every setting each service had on its own
+   (pool sizes, dialect, application name, timeouts) and its key in the merged app: one key per service with its
+   standalone default, required when standalone required it, never a fallback to another service's key.
 4. Rollback: feature flag, config toggle, revert-safe migration, or why none is needed.
 5. Write `packets/DESIGN.md` and the ADR drafts. Ask for approval `design` when the design changes a contract, a
    schema, a shared library or a security control.

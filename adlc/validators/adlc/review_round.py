@@ -10,6 +10,8 @@ changes the design does not belong in a round: it gets its own refactor or featu
                                                              the person agreed to this fix in the discussion
   adlc round add     --comment C1 --impact <area> [--file <path>]...      note more impacted areas found while discussing
   adlc round drop    --comment C1 --why <why not>                          the person decided not to fix it
+  adlc round defer   --comment C5 --follow-up <task or ticket> --why <the direction agreed>
+                                                             agreed, but in its own task (a design point); kept for the handover
   adlc round list                                            the fix list so far: agreed, still under discussion, dropped
   adlc round close   --approver <person> --reason <why>     the person says the discussion is done: the round starts
   adlc round resolve --comment C1 --status fixed|replied --note <commit, or the reply given>
@@ -69,8 +71,8 @@ def _comments(doc: dict) -> list[dict]:
 
 
 def _decision(c: dict) -> str:
-    """proposed (still being discussed), agreed (on the fix list) or dropped. A comment recorded before I163 has no
-    decision and counts as agreed, as it did then."""
+    """proposed (still being discussed), agreed (on the fix list), dropped, or deferred (agreed for its own task).
+    A comment recorded before I163 has no decision and counts as agreed, as it did then."""
     return str(c.get("decision") or "agreed")
 
 
@@ -101,6 +103,9 @@ def _show(doc: dict, res: Result) -> None:
                 line += "; files: " + ", ".join(c["files"])
         elif d == "dropped":
             line = f"dropped {c.get('id')}: {c.get('summary')} (why not: {c.get('why') or '-'})"
+        elif d == "deferred":
+            line = (f"own task {c.get('follow_up')} for {c.get('id')}: {c.get('summary')} "
+                    f"(direction: {c.get('why') or '-'})")
         else:
             line = f"still under discussion {c.get('id')}: {c.get('summary')}"
         res.add("RVR-010", INFO, line, evidence=str(c.get("id")))
@@ -200,11 +205,15 @@ def add(path: str, cid: str, summary: str, cls: str, source: str = "", files: li
 
 
 def decide(path: str, cid: str, decision: str, why: str, fix: str = "", impacts: list[str] | None = None,
-           files: list[str] | None = None) -> Result:
+           files: list[str] | None = None, follow_up: str = "") -> Result:
     """I163: the outcome of discussing one point with the person: agreed (with the fix and why) or dropped (why not).
     The agent records it as the person said it; the person's `round close` then binds the whole list."""
     from .records import _load, _save_locked, manifest_lock
-    res = Result(f"round-{'agree' if decision == 'agreed' else 'drop'}", inputs={"manifest": path, "id": cid})
+    verb = {"agreed": "agree", "dropped": "drop", "deferred": "defer"}[decision]
+    res = Result(f"round-{verb}", inputs={"manifest": path, "id": cid})
+    if decision == "deferred" and not follow_up:
+        res.add("REC-001", BLOCK, "defer needs --follow-up <the task or ticket that takes it> and --why <the direction>")
+        return res.finish()
     if not why or (decision == "agreed" and not fix):
         res.add("REC-001", BLOCK, "agree needs --fix <what will change> and --why <why>; drop needs --why <why not>")
         return res.finish()
@@ -225,6 +234,10 @@ def decide(path: str, cid: str, decision: str, why: str, fix: str = "", impacts:
             rec["fix"] = fix
         else:
             rec.pop("fix", None)
+        if decision == "deferred":
+            rec["follow_up"] = follow_up
+        else:
+            rec.pop("follow_up", None)
         left = _undecided(doc)
         _show(doc, res)
         return _save_locked(path, doc, res, f"{cid} {decision}; {len(_to_fix(doc))} to fix, "

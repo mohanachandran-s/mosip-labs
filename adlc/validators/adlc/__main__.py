@@ -562,7 +562,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--checkout", dest="pr_checkout", help="the local checkout, to warn when CI ran on another commit")
     p = sub.add_parser("round", help="review round: collect one review's comments, close the round (the person), "
                                      "resolve each comment, or preview the steps and their typical minutes")
-    p.add_argument("action", choices=["add", "agree", "drop", "list", "close", "resolve", "plan"]); task_arg(p)
+    p.add_argument("action", choices=["add", "agree", "drop", "defer", "list", "close", "resolve", "plan"]); task_arg(p)
     p.add_argument("--comment", dest="rr_id", help="comment id, e.g. C1 (add, resolve)")
     p.add_argument("--summary", dest="rr_summary"); p.add_argument("--class", dest="rr_class",
                    choices=["local", "code", "behaviour", "design"])
@@ -573,6 +573,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--status", dest="rr_status", choices=["fixed", "replied"])
     p.add_argument("--note", dest="rr_note", default="", help="resolve: the commit, or the reply given")
     p.add_argument("--fix", dest="rr_fix", default="", help="agree: what will change, as agreed with the person")
+    p.add_argument("--follow-up", dest="rr_follow_up", default="", help="defer: the task or ticket that takes the point")
     p.add_argument("--why", dest="rr_why", default="", help="agree: why; drop: why it is not fixed")
     p.add_argument("--impact", dest="rr_impacts", action="append", default=[],
                    help="add/agree: another area the point touches (callers, tests, config, docs, the same pattern "
@@ -955,9 +956,10 @@ def main(argv: list[str] | None = None) -> int:
                 elif a.action == "add":
                     res = review_round.add(path, a.rr_id, a.rr_summary or "", a.rr_class or "", a.rr_source, a.rr_files,
                                            a.rr_impacts)
-                elif a.action in ("agree", "drop"):
-                    res = review_round.decide(path, a.rr_id, "agreed" if a.action == "agree" else "dropped",
-                                              a.rr_why, a.rr_fix, a.rr_impacts, a.rr_files)
+                elif a.action in ("agree", "drop", "defer"):
+                    res = review_round.decide(path, a.rr_id, {"agree": "agreed", "drop": "dropped",
+                                                              "defer": "deferred"}[a.action],
+                                              a.rr_why, a.rr_fix, a.rr_impacts, a.rr_files, a.rr_follow_up)
                 else:
                     res = review_round.resolve(path, a.rr_id, a.rr_status or "", a.rr_note)
             elif a.cmd == "decide":

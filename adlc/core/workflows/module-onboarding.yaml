@@ -12,4 +12,4 @@ notes: >-
   IMPACT_ANALYSIS runs `adlc discover` and reads every guidance file it reports (DSC-006). KNOWLEDGE_UPDATE
   turns the drafts into reviewed files: confirm or correct each Inferred row, fill extra_id_fields_by_class from
   DEP-001 findings, run the baseline again with the reviewed profile, and record existing debt as baseline.
-  Copying .adlc/ into the module repository is a separate L2 task with its own branch and PR.
+  ADLC's .adlc/ and .claude/ stay local (.git/info/exclude); shipping them is a separate L2 task with its own branch, PR and approval ship_adlc_files, never part of a feature or merge PR (SCP-008).
