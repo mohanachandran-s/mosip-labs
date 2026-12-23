@@ -56,7 +56,8 @@ worktree: `adlc task worktree --id <id> --base <ref> --branch <name>`, then open
    and, for test work, `.adlc/qa/module-context.md`, `coverage/README.md`, `coverage/AGENTS.md`.
    Repository guidance wins where it is more specific.
 2. INTAKE: classify the request into one task type (`${CLAUDE_PLUGIN_ROOT}/core/workflows/`: feature, bug-fix, refactor,
-   dependency-upgrade, database-migration, incident, release, test-automation) and its risk tier. Create the task manifest
+   dependency-upgrade, database-migration, incident, release, test-automation) and its risk tier. A version upgrade starts
+   as `dependency-upgrade-fast` (orchestrator step 1b): one approval, one review; the diff decides if it must widen. Create the task manifest
    (`${CLAUDE_PLUGIN_ROOT}/templates/task-manifest.schema.json`) in the task workspace `<clone>/.adlc-work/tasks/<id>/`, never in a repository.
    **Tracker ticket before design or code** (INPUT_VALIDATION, every task; MAN-017): link the user-confirmed GitHub
    issue / Jira item, or draft one and create it in the system the user picks only on approval `create_tracker_item`,

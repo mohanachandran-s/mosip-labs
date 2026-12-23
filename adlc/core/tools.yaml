@@ -60,7 +60,7 @@ capabilities:
       - 'Run `helm version`. Cluster access (kubeconfig) for the NON-production environment is given by your platform team; never production.'
 
   dependency_scanner:
-    needed_for: [dependency-upgrade, service-consolidation, feature (when dependencies change)]
+    needed_for: [dependency-upgrade, dependency-upgrade-fast, service-consolidation, feature (when dependencies change)]
     check: {adapter: "the repository CI runs CodeQL / dependency review, or a local scanner the module records in .adlc/development"}
     enable:
       - 'Preferred: rely on the CI security checks on the PR and read their results with `gh pr checks`.'

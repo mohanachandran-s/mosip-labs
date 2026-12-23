@@ -39,7 +39,8 @@ model for the current state. Switch this chat to that model before the state. Fr
    and, for test work, `.adlc/qa/module-context.md`, `coverage/README.md`, `coverage/AGENTS.md`.
    Repository guidance wins where it is more specific.
 2. INTAKE: classify the request into one task type (`{{CORE}}/core/workflows/`: feature, bug-fix, refactor,
-   dependency-upgrade, database-migration, incident, release, test-automation) and its risk tier. Create the task manifest
+   dependency-upgrade, database-migration, incident, release, test-automation) and its risk tier. A version upgrade starts
+   as `dependency-upgrade-fast` (orchestrator step 1b): one approval, one review; the diff decides if it must widen. Create the task manifest
    (`{{CORE}}/templates/task-manifest.schema.json`) in the task workspace `<clone>/.adlc-work/tasks/<id>/` (excluded from git through .git/info/exclude; never committed).
    Before offering a choice: `python -m adlc status`. Prepare a move: `python -m adlc manifest <m> --next`. Write records with
    `review record`, `approval add`, `limitation add`, not by hand. Waivers need a follow-up (MAN-019).

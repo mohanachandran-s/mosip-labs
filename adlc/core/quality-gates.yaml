@@ -109,8 +109,8 @@ gates:
     requires: [each hard_dependencies entry is a repo plus a commit SHA that git merge-base --is-ancestor shows is on the chosen base branch in that repo; an empty list passes; a pull-request URL or a missing SHA fails]
     on_fail: REPO_READY
     note: >-
-      Feature only. The feature template requires this gate to enter IMPLEMENTATION, so it is checked on leaving
-      REPO_READY. A person supplies the SHA. A hand-written merged flag is not accepted. This is not the linked-change
+      The feature template requires this gate to enter IMPLEMENTATION, so it is checked on leaving REPO_READY. A
+      dependency upgrade needs no stamp: the same check runs on that move and again at COMMIT_PR (I175). A person supplies the SHA. A hand-written merged flag is not accepted. This is not the linked-change
       rule (MAN-006..009): that one is a pull request this task will open.
       gates refresh stores inputs_hash of hard_dependencies and the chosen base branches. COMMIT_PR refuses the PASS
       when that hash no longer matches, or checked_at_commit is not the branch head (MAN-020).

@@ -589,6 +589,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--impact", dest="rr_impacts", action="append", default=[],
                    help="add/agree: another area the point touches (callers, tests, config, docs, the same pattern "
                         "in another module); repeat")
+    p = sub.add_parser("upgrade", help="fast dependency upgrade: classify the change, write the plan's one approval "
+                                       "batch, find a base run to reuse, or widen to the full path")
+    p.add_argument("action", choices=["classify", "deps", "approve", "baseline", "widen"]); task_arg(p)
+    p.add_argument("--target", dest="up_target", type=int, default=0, help="deps: the Java version the module moves to")
+    p.add_argument("--module", dest="up_modules", action="append", default=[], help="deps: folder of the upgraded module "
+                   "(repeat; default the whole repository)")
+    p.add_argument("--approver", dest="up_approver", default="", help="approve: the person who will run the batch")
+    p.add_argument("--base", dest="up_base", default="", help="approve: the upstream base branch, e.g. upstream/develop")
+    p.add_argument("--reason", dest="up_reason", default="", help="widen: what the fast path could not cover")
     p = sub.add_parser("limitation", help="limitation add: a known limitation and its follow-up")
     p.add_argument("action", choices=["add"]); task_arg(p)
     p.add_argument("--lim", required=True, help="limitation id, e.g. KL-PYSDK-001"); p.add_argument("--text")
@@ -951,7 +960,7 @@ def main(argv: list[str] | None = None) -> int:
             from . import slices
             res = slices.run(a.action, a.manifest, units=a.units, unit_id=a.slice_id, mode=a.mode, text=a.text,
                              repo=a.repo, base=a.base, packet=a.packet, heading=a.heading, to=a.rewind_to, note=a.note)
-        elif a.cmd in ("status", "review", "approval", "limitation", "tracker", "exclude", "ac", "budget", "scope", "decision", "decide", "packet", "refs", "round", "pr",
+        elif a.cmd in ("status", "review", "approval", "limitation", "tracker", "exclude", "ac", "budget", "scope", "decision", "decide", "packet", "refs", "round", "upgrade", "pr",
                        "fresh-review", "as-built",
                        "results", "impl", "triage", "input-readiness", "quality-gate", "paths", "batch", "test-plan"):
             from . import records
@@ -975,6 +984,17 @@ def main(argv: list[str] | None = None) -> int:
             elif a.cmd == "pr":
                 from . import pr_record
                 res = pr_record.record(path, a.pr_ref, a.pr_gh_repo, repo_dir=a.pr_checkout)
+            elif a.cmd == "upgrade":
+                from . import upgrade
+                if a.action == "approve":
+                    res = upgrade.approve_lines(path, a.up_approver, a.up_base)
+                elif a.action == "deps":
+                    from . import javalevel
+                    res = javalevel.record(path, a.up_target, a.up_modules)
+                elif a.action == "widen":
+                    res = upgrade.widen(path, a.up_reason)
+                else:
+                    res = (upgrade.find_baseline if a.action == "baseline" else upgrade.show_class)(path)
             elif a.cmd == "round":
                 from . import review_round
                 if a.action == "plan" and a.rr_write:

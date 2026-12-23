@@ -853,7 +853,7 @@ flowchart LR
 
     R["Request"] --> SP{"adlc split"}
     SP --> FULL["Full path<br/>feature · bug-fix · refactor<br/>dependency-upgrade · database-migration<br/>test-automation · release"]
-    SP --> SHORT["Short path<br/>bug-fix-fast · dev-tooling<br/>documentation · incident<br/>module-onboarding"]
+    SP --> SHORT["Short path<br/>dependency-upgrade-fast<br/>bug-fix-fast · dev-tooling<br/>documentation · incident<br/>module-onboarding"]
     SP --> MERGE["service-consolidation<br/>one decision per clash"]
     class R c0
     class SP c1
@@ -872,6 +872,7 @@ flowchart LR
 | `bug-fix` | L2 | 23 | a test that **fails on the base** first (`reproduction`); minimal fix | reproduction, build, unit, diff coverage, component, deterministic, coding standards, test integrity, traceability, full regression, secrets, change scope |
 | `refactor` | L2 | 21 | strict test integrity: no test may change | design, build, unit, diff coverage, component, deterministic, coding standards, test integrity, full regression, secrets, change scope |
 | `dependency-upgrade` | L2 | 21 | analysis of the **resolved** version; dependency security | design, build, unit, deterministic, test integrity, dependency security, full regression, secrets, change scope |
+| `dependency-upgrade-fast` | L2 | 16 | the start for every version bump: build, CI, image and docs files only, one approval batch, one review. The diff decides: a change to what ships needs one smoke run against the base, a check/test/publish plugin bump does not; a source change widens to `dependency-upgrade` (`adlc upgrade`) | build, unit, dependency security, branch environment, secrets, change scope, token budget |
 | `database-migration` | L3 | 26 | paired upgrade/rollback; approval `migration_review`; disposable-DB staged validation | design, testcase, migration pairing, build, unit, diff coverage, component, deterministic, test integrity, system tests, full regression, secrets, change scope, release readiness |
 | `incident` | L0 | 7 | read-only: telemetry, timeline, hypotheses, postmortem; a fix becomes a new bug-fix task | secrets |
 | `release` | L3 | 10 | readiness, rollback plan, non-production deploy only, post-deployment checks | release readiness, post deployment |
@@ -1625,6 +1626,8 @@ flowchart TB
 | `budget` | BUD-001..002, REC-001 | `set` (the person's limits; `--hot-state STATE=N` raises one state's cap), `estimate [--like <task>] [--scale F]` (caps and task total sized from earlier tasks' usage.json, with the lines to approve with the plan; I158) |
 | `pr` | PRR-001..007 | `record --pr <url>`: the PR's url, title, head, CI checks (FAIL / PENDING / PASS, the failing ones named) and unresolved threads, read with `gh` into `pr`. Only the checks the base branch requires decide `pr.ci_status`; every check does when that list is empty or unreadable. An optional failure is PRR-006, a required check that never reported PRR-007. A failing DCO check is told apart: GitHub could not read the PR (PRR-004, a maintainer sets it) or a sign-off is missing (PRR-005). PR_CLOSEOUT -> FAILURE_TRIAGE needs `pr.ci_status` FAIL or a failing optional check |
 | `round` | RVR-001..011 | a `review-round` task's points, discussed first: `add --comment <id> --summary <t> --class local\|code\|behaviour\|design [--impact <area>] [--file <path>]`, `agree --fix <what> --why <why> [--summary <as agreed>]`, `drop --why <why not>`, `defer --follow-up <task> --why <direction>`, `list`, `close --approver <person> --reason <r>` (the person, when the review is complete; the round cannot start coding before it), `resolve --comment <id> --status fixed\|replied --note <commit or reply>`, `plan` (steps and typical minutes from earlier tasks) |
+| `upgrade deps` | JLV-001..010 | a Java level change, on both upgrade types: the class-file level of every resolved, packaged and runtime-loaded jar and the Java of the image, against `--target`. Own jars (`own_groups` in the pack) left below it, unpublished versions, jars newer than the image, undeclared runtime jars and records from another JDK block the commit |
+| `upgrade` | UPG-001..006 | a `dependency-upgrade-fast` task: `classify` (build-only, runtime, or outside the fast path, with the reasons), `approve --approver <person> --base <remote>/<branch>` (the plan, base, commit and push approvals in one file for `approval batch`), `baseline` (an earlier system run of the same files as the base), `widen --reason <why>` (to the full `dependency-upgrade`, keeping the records) |
 | `review` / `approval` / `limitation` / `tracker` / `ac` / `paths` / `decision` / `batch` | REC-001..005 | write records through a command. `review record` accepts `PASS_CONDITIONAL` with `--condition` and `--evidence`. `approval add --for standing` names gates and an expiry. `approval add` runs from the main session after the person said yes, and their Allow on the hook prompt is the approval (APR-003). `approval request` waits 30 minutes and then becomes a refusal; `approval list` prints what is still open; `task stop` cancels those requests. `wall_min` pauses while the task is in `WAITING_FOR_USER` or a `wait:` step. `ac add` requires `WHEN <event> THE SYSTEM SHALL <response>`; `ac amend --ac <id> --text <t> --by <person> --reason <r>` restates one the person changed and keeps the old text in `amended[]`. `decision add/reopen` and `ac amend` are person decisions under APR-003 too. `approval add --exception --gate <g>` implies `--for gate_exception` and scope `<g>`. `tracker preview` lists what a write would create. `paths set` / `paths base`, `decision add`, `batch record` |
 | `ci-coverage` | CIC-001..003 | test suites the task ran that no CI workflow runs (checked on the move to FINAL_REPORT) |
 | `resume` | TSK-009 | `adlc resume [<id>]`: writes `HANDOVER.md` from the manifest (state, open findings, attempts, next commands) and makes the task active; run it instead of writing a hand-over |
@@ -2188,7 +2191,7 @@ adlc/
 ├── core/
 │   ├── principles.md            39 rules (18 from the SDET pilot, 21 for the full SDLC)
 │   ├── workflow.yaml            the state machine, guards, forced escalation, linked changes
-│   ├── workflows/               feature · bug-fix · bug-fix-fast · review-round · refactor · dependency-upgrade · database-migration · incident · release · test-automation · module-onboarding · documentation · dev-tooling · service-consolidation
+│   ├── workflows/               feature · bug-fix · bug-fix-fast · review-round · refactor · dependency-upgrade · dependency-upgrade-fast · database-migration · incident · release · test-automation · module-onboarding · documentation · dev-tooling · service-consolidation
 │   ├── models.yaml              default model for every state (top / opus); a module overrides one state in its own .adlc/models.yaml
 │   ├── dependency-policy.yaml   removed symbols and end-of-life majors (`adlc practice`)
 │   ├── principles.summary.md    the short form read after INTAKE

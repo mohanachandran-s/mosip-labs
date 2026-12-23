@@ -1,0 +1,18 @@
+task_type: dependency-upgrade-fast
+risk_tier: L2
+summary: A version bump in build files only. Plan, one approval, edit, build and unit tests, dependency scan, one review, a smoke run when the shipped software changes, PR.
+path: [S0_BOOTSTRAP_CHECK, INTAKE, INPUT_VALIDATION, IMPLEMENTATION_PLAN, REPO_READY, IMPLEMENTATION,
+       DETERMINISTIC_VALIDATION, UNIT_INTEGRATION_TEST, IMPLEMENTATION_REVIEW, SYSTEM_TEST_EXECUTION, FAILURE_TRIAGE,
+       QUALITY_GATE, COMMIT_PR, PR_CLOSEOUT, FINAL_REPORT, DONE]
+subtasks: [implementation, review, pr]
+required_gates: [build, unit_tests, dependency_security, branch_environment, secrets, change_scope, token_budget]
+not_applicable_gates:
+  plan_readiness: a person approves the plan itself (UPG-003), and the diff is checked against the fast path (UPG-001)
+  deterministic_validation: its checks read test and production source, which this path refuses to change (UPG-001); secrets and change_scope run as their own gates
+  full_regression: a runtime change needs a base-vs-branch record all the same (REG-007, checked from the diff); a build-only change cannot alter what the suite tests
+notes: >-
+  The start for every version upgrade (I174). The diff decides (adlc upgrade classify): a file that is not a build, CI,
+  image or documentation file, or a new HIGH/CRITICAL finding the person does not accept, moves the task to
+  dependency-upgrade (adlc upgrade widen), which keeps its records. A runtime change (a dependency, the Java level, a
+  base image, a packaging plugin) needs one smoke run of the module's system suite compared with the base; reuse an
+  earlier base run when adlc upgrade baseline finds one. A build-only change needs neither.

@@ -47,14 +47,14 @@ capabilities:
       - 'Run one online `mvn -q compile -Dgpg.skip=true -Dmaven.gitcommitid.skip=true` in `apitest-commons`.'
 
   module_build:
-    needed_for: [feature, bug-fix, refactor, dependency-upgrade, database-migration]
+    needed_for: [feature, bug-fix, refactor, dependency-upgrade, dependency-upgrade-fast, database-migration]
     check: {command: "mvn -v"}
     enable:
       - 'Same as maven + java21 above. Then run one online `mvn -B -q -DskipTests install` in the service parent (e.g. `pre-registration/pre-registration`) so `~/.m2` has kernel libraries.'
       - 'If the build fails in a git worktree on git-commit-id-plugin, add `-Dmaven.gitcommitid.skip=true` (KI-PR-010).'
 
   branch_test_env:
-    needed_for: [SYSTEM_TEST_EXECUTION of feature, bug-fix, refactor, dependency-upgrade, database-migration]
+    needed_for: [SYSTEM_TEST_EXECUTION of feature, bug-fix, refactor, dependency-upgrade, dependency-upgrade-fast, database-migration]
     check: {adapter: "test_plan.environment set and reachable (health endpoint), and the TestRig report header shows the branch commit"}
     enable:
       - 'Preferred: a dev/qa environment where CI deploys the PR image (ask the platform team which namespace and how to trigger it).'

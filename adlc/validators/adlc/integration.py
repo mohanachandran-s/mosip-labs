@@ -10,14 +10,15 @@ Disposition (gate integration_disposition, leaving IMPACT_ANALYSIS on the featur
   INT-006  build has a non-empty target                                                            BLOCK
   MAN-001  the manifest fails its schema (every JSON path, before any row is read)                BLOCK
 
-Dependencies (gate dependencies_merged, feature REPO_READY -> IMPLEMENTATION):
+Dependencies (gate dependencies_merged, feature REPO_READY -> IMPLEMENTATION; read again for a dependency upgrade there
+and at COMMIT_PR, I175):
 
   HD-001   a hard dependency has no commit SHA, or the value is a pull-request URL                 BLOCK
   HD-002   that SHA is not an ancestor of the chosen base branch in that repo                      BLOCK
   MAN-001  schema violations, reported first                                                       BLOCK
 
 An empty hard_dependencies list means there are none. A hand-written merged flag is ignored.
-Other task types are not subject to either check. A crash or a missing repo/base is NOT_RUN, never PASS.
+Other task types are subject to neither. A crash or a missing repo/base is NOT_RUN, never PASS.
 
   python -m adlc integration-disposition --manifest <task-manifest.json>
   python -m adlc dependencies-merged --manifest <task-manifest.json>
@@ -33,6 +34,7 @@ from .manifest import schema_errors
 from .result import BLOCK, Result
 
 FEATURE = "feature"
+DEPENDENCY_TYPES = {FEATURE, "dependency-upgrade", "dependency-upgrade-fast"}
 SHA = re.compile(r"^[0-9a-fA-F]{7,64}$")
 
 
@@ -185,7 +187,7 @@ def _base_ref(repo: str, base: str, remote: str) -> str | None:
 
 
 def dependencies(manifest_path: str) -> Result:
-    """dependencies_merged. Feature only; an empty list passes. Other task types pass."""
+    """dependencies_merged. Features and dependency upgrades; an empty list passes. Other task types pass."""
     res = Result("dependencies-merged", inputs={"manifest": manifest_path})
     doc, failed = _load(manifest_path, res.validator)
     if failed:
@@ -199,7 +201,7 @@ def dependencies(manifest_path: str) -> Result:
 def _dependencies(doc: dict, res: Result) -> Result:
     if not _schema(doc, res):
         return res.finish()
-    if (doc.get("task_type") or "test-automation") != FEATURE:
+    if (doc.get("task_type") or "test-automation") not in DEPENDENCY_TYPES:
         return res.finish()
     rows = doc.get("hard_dependencies")
     if not isinstance(rows, list) or not rows:

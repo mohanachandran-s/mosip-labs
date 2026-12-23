@@ -47,6 +47,7 @@ KNOWN_TYPES = (
     "feature", "bug-fix", "refactor", "dependency-upgrade", "database-migration",
     "incident", "release", "test-automation", "module-onboarding", "documentation",
     "dev-tooling", "bug-fix-fast", "service-consolidation", "review-round",
+    "dependency-upgrade-fast",
 )
 
 

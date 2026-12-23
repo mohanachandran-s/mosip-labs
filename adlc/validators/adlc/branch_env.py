@@ -23,13 +23,13 @@ import json
 import re
 from pathlib import Path
 
-from .result import BLOCK, Result
+from .result import BLOCK, INFO, Result
 
 RELEASED_HOST = re.compile(r"api-internal\.released|\.released\b|released-only", re.I)
 BRANCH_URL = re.compile(r"https?://\S+", re.I)
 
 NEEDS_ENV = {"feature", "bug-fix", "refactor", "dependency-upgrade", "database-migration", "test-automation",
-             "service-consolidation"}
+             "service-consolidation", "dependency-upgrade-fast"}
 ALLOWED = {"branch-deployed-env", "local-stack", "post-merge-deferred", "local-test-rig"}
 TEST_RIG = re.compile(r"(^|/)(api-test|apitest-commons|ui-test|uitest[\w-]*|dsl-?test[\w-]*)/", re.I)
 FIELDS = ("approver", "reason", "scope", "timestamp")
@@ -49,6 +49,10 @@ def run(manifest_path: str) -> Result:
         return Result.not_run("branch-env", str(e))
     task_type = doc.get("task_type") or "test-automation"
     if task_type not in NEEDS_ENV:
+        return res.finish()
+    from . import upgrade
+    if upgrade.is_fast(doc) and not upgrade.smoke_needed(doc):
+        res.add("UPG-004", INFO, "build-only upgrade: no system run, so no environment is needed")
         return res.finish()
     plan = doc.get("test_plan") or {}
     kind = plan.get("environment_kind") or ""

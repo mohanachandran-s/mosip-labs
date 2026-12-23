@@ -33,6 +33,7 @@ by_task_type:              # recorded runs went past a flat 3M, so the cap follo
   refactor: {per_task: 8000000, wall_min: 480}
   database-migration: {per_task: 6000000, wall_min: 360}
   dependency-upgrade: {per_task: 4000000, wall_min: 240}
+  dependency-upgrade-fast: {per_task: 3000000, wall_min: 180}
   documentation: {per_task: 1000000, wall_min: 120}
   test-automation: {per_task: 4000000, wall_min: 240}
   incident: {per_task: 2000000, wall_min: 180}

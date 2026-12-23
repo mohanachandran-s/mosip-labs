@@ -40,6 +40,31 @@ in progress continue; one past DESIGN does not need the new decisions until it r
   content and upstream tip, the task's files, the manifest's input fields, `.adlc/`, the date and ADLC's own code. Any
   difference re-checks. `--force` and `--rerun` always check. A second `--all` on a real task went from 82 s to 32 s.
 
+**Fast upgrades**
+
+- **A version bump no longer walks the 21 states of a migration (I174).** New task type `dependency-upgrade-fast`, the
+  start for every upgrade: plan, one approval, edit, build and unit tests, dependency scan, one review, commit and PR.
+  No impact analysis, design, subtasks or second review. The diff decides whether a task may stay on it, not the
+  agent: only build, CI, image and documentation files may change (UPG-001). `adlc upgrade classify` proves a change
+  build-only (check, test and publish plugins, test-scoped dependencies, CI) or calls it runtime. A runtime change needs one
+  smoke run of the module's system suite compared with the base (SYS-001, REG-007); `adlc upgrade baseline` finds an
+  earlier run of the same base files to compare with. `adlc upgrade approve` writes the plan, base branch, commit and
+  push approvals as one batch the person runs once; each is still used only where its gates pass. `adlc upgrade widen`
+  moves a task to `dependency-upgrade` with its records and withdraws the plan, commit and push approvals. The Java 25
+  upgrades changed a pom.xml and one CI file in most modules (about 55 lines) and took 33 to 113 minutes, about a third
+  waiting for the person and a third in system tests. The smoke run stays because it found what the build did not: a
+  commons version that no longer sent `residenceStatus` (JAVA25-PREREG).
+- **A Java upgrade finds the jars left on the old Java (I175).** A jar built for Java 21 runs on Java 25, so a ref-impl
+  and a dependency that were never migrated passed every build and test. `adlc upgrade deps --target 25` reads the
+  class-file version of every jar Maven resolves, the package contains or the container downloads at start (`wget ... -O
+  kernel-auth-adapter.jar`, which no Maven tree shows), and the Java of the image. The plan shows the gaps; at COMMIT_PR
+  an own jar below the target (JLV-003), a jar newer than the image (JLV-002), an image below the target (JLV-007) or a
+  version only installed locally (JLV-009) blocks, on both upgrade types. A person can accept an own jar with a ticket.
+  An unread jar is NOT_RUN (JLV-005), and a jar loaded at run time must be declared in `.adlc/module.yaml` (JLV-006).
+  Build and test records must come from the target JDK (JLV-008), and neighbouring checkouts that use the module on an
+  older Java are listed (JLV-010). `hard_dependencies` are now checked for upgrades, not only features. Tasks started
+  before 1.7.0 are not affected. Maven modules only.
+
 **Evidence and gates**
 
 - **A record goes stale only when one of its own inputs changes (I140).** A Maven build, unit or component record

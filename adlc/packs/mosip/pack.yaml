@@ -8,6 +8,8 @@ knowledge:
   - knowledge/mosip
   - knowledge/frameworks
 tools: tools.yaml
+# groupIds this organisation publishes: a Java upgrade must not leave one of these jars behind (JLV-003)
+own_groups: [io.mosip, io.inji]
 notes: >
   Application map, TestRig, CoverageCli, Java 21 or 25/Maven, MOSIP Jira and DB pairing.
   Switch away with: python -m adlc pack --set generic

@@ -783,7 +783,8 @@
         "dev-tooling",
         "bug-fix-fast",
         "service-consolidation",
-        "review-round"
+        "review-round",
+        "dependency-upgrade-fast"
       ],
       "description": "selects core/workflows/<task_type>.yaml; absent = test-automation (SDET assistant manifests)"
     },
@@ -1314,9 +1315,16 @@
         }
       }
     },
+    "upgrade": {
+      "type": "object",
+      "description": "dependency upgrades: written by adlc upgrade deps",
+      "properties": {
+        "java_target": {"type": "integer", "description": "the Java version the module moves to; evidence/java-deps-<repo>.json holds the inventory"}
+      }
+    },
     "hard_dependencies": {
       "type": "array",
-      "description": "Feature only, checked at REPO_READY before IMPLEMENTATION. Each entry is a repo and a commit SHA a person recorded. An empty list means there are none. A pull-request URL is not a SHA. Optional: an old manifest without this field still validates.",
+      "description": "Features and dependency upgrades, checked at REPO_READY before IMPLEMENTATION. Each entry is a repo and a commit SHA a person recorded. An empty list means there are none. A pull-request URL is not a SHA. Optional: an old manifest without this field still validates.",
       "items": {
         "type": "object",
         "properties": {

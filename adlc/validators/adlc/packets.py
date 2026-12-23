@@ -36,11 +36,11 @@ import json
 import re
 from pathlib import Path
 
-from . import proportion, review_round, systest
+from . import javalevel, proportion, review_round, systest, upgrade
 from .result import BLOCK, INFO, WARN, Result
 from .usage import DUMP_RX, load_budget
 
-DEPSEC_TYPES = {"feature", "dependency-upgrade", "service-consolidation"}   # a merge changes the poms (B162)
+DEPSEC_TYPES = {"feature", "dependency-upgrade", "dependency-upgrade-fast", "service-consolidation"}   # a merge changes the poms (B162)
 # states whose specialist writes packets/<STATE>.md on the way out (code task types)
 SPECIALIST_STATES = ("REQUIREMENT_ANALYSIS", "ACCEPTANCE_REVIEW", "IMPACT_ANALYSIS", "TESTCASE_DESIGN", "TESTCASE_REVIEW")
 APPROVAL_FIELDS = ("approver", "reason", "scope", "timestamp")
@@ -153,7 +153,8 @@ def _require_depsec(manifest_path: str, doc: dict, res: Result) -> None:
         return
     if rec.get("exit_code") not in (0, "0"):
         res.add("DEPSEC-002", BLOCK, "dependency-security.json exit_code is not 0 (scanner must pass, or record an exception)",
-                path=str(path))
+                path=str(path), remediation="a new finding this version brings: use a fixed version, or "
+                + upgrade.WIDEN_FIX if upgrade.is_fast(doc) else "")
 
 
 def _require_rollback(manifest_path: str, doc: dict, res: Result) -> None:
@@ -257,6 +258,11 @@ def _require_system_tests(manifest_path: str, doc: dict, res: Result, to_triage:
                 remediation="adlc run --repo <module>/<ui suite> --out <task>/evidence/system-tests-ui.json -- <UI suite>")
 
 
+def _require_branch_env(manifest_path: str, res: Result) -> None:
+    from . import branch_env
+    res.findings.extend(f for f in branch_env.run(manifest_path).findings if f.severity == BLOCK and not f.approved_by)
+
+
 def _records(folder: Path, pattern: str) -> list[dict]:
     out = []
     for p in sorted(folder.glob(pattern)):
@@ -268,7 +274,9 @@ def _records(folder: Path, pattern: str) -> list[dict]:
 
 
 def _require_full_regression(manifest_path: str, doc: dict, res: Result) -> None:
-    if (doc.get("task_type") or "") not in systest.CODE_TYPES or _has_exception(doc, "full_regression"):
+    if (doc.get("task_type") or "") not in systest.CODE_TYPES and not upgrade.is_fast(doc):
+        return
+    if _has_exception(doc, "full_regression"):
         return
     folder = Path(manifest_path).resolve().parent / "evidence"
     records = [r for r in _records(folder, "full-regression*.json")
@@ -422,10 +430,22 @@ def enforce(manifest_path: str, to_state: str, doc: dict, res: Result) -> None:
             review_round.check_start(doc, res)
     if src in SPECIALIST_STATES:
         _require_specialist_packet(manifest_path, src, doc, res)
-    if src == "SYSTEM_TEST_EXECUTION":
+    javalevel.enforce(manifest_path, src, to_state, doc, res)
+    fast = upgrade.is_fast(doc)
+    if fast:
+        upgrade.enforce(src, to_state, doc, res)
+        if src == "IMPLEMENTATION_PLAN":
+            _require_packet(manifest_path, "IMPLEMENTATION_PLAN", doc, res, why="leaving IMPLEMENTATION_PLAN")
+    # I174: a fast upgrade that cannot change what ships has nothing for the system suite to test
+    smoke = upgrade.smoke_needed(doc) if fast and (src == "SYSTEM_TEST_EXECUTION" or to_state == "COMMIT_PR") else not fast
+    if src == "SYSTEM_TEST_EXECUTION" and smoke:
         _require_system_tests(manifest_path, doc, res, to_triage=to_state == "FAILURE_TRIAGE")
-    if src == "QUALITY_GATE" and to_state == "COMMIT_PR":
+    if src == "QUALITY_GATE" and to_state == "COMMIT_PR" and smoke:
+        if fast:                        # the change may have become a runtime one after SYSTEM_TEST_EXECUTION
+            _require_system_tests(manifest_path, doc, res)
+            _require_branch_env(manifest_path, res)
         _require_full_regression(manifest_path, doc, res)
+    if src == "QUALITY_GATE" and to_state == "COMMIT_PR":
         if (doc.get("task_type") or "") == review_round.TASK_TYPE:
             review_round.check_done(doc, res)
             if review_round.needs_system_tests(doc):
