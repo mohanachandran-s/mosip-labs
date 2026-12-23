@@ -361,6 +361,7 @@ APPROVAL_ACTIONS = frozenset({
     "create_tracker_item", "create_tracker_subtasks", "tracker_comment", "tracker_waiver", "subtasks_waiver",
     "onboarding_review", "migration_review", "tool_permission", "regression_fix", "gate_exception",
     "standing", "worktree_exception", "test_change", "coverage_decision", "foreign_commit", "plan", "ship_adlc_files",
+    "ignore_file_edit",
 })
 
 
@@ -1345,3 +1346,44 @@ def status(path: str, closed: bool = False) -> Result:
     if handed:
         res.add("HND-003", INFO, handed)
     return res.finish()
+
+
+def exclude_add(path: str, pattern: str, approver: str, reason: str) -> Result:
+    """I164: a review point can need a protected file changed (`/.adlc/` in .git/info/exclude, to keep ADLC files out
+    of the PR). The guard refuses an agent's edit (GRD-004); this is the person's line for it, usable in an approval
+    batch: it appends one pattern to the task repository's .git/info/exclude and records who decided it."""
+    from .gitio import git
+    res = Result("exclude-add", inputs={"manifest": path, "pattern": pattern, "approver": approver})
+    if _is_agent(approver) or os.environ.get("ADLC_SUBAGENT") == "1":
+        res.add("MAN-010", BLOCK, f"{approver!r}: a person changes the ignore rules, from their own terminal")
+        return res.finish()
+    pat = (pattern or "").strip()
+    if not pat or "\n" in pattern or "\r" in pattern or pat.startswith("!") or not reason:
+        res.add("REC-001", BLOCK, "one --pattern line (no negation) and a --reason")
+        return res.finish()
+    doc = _load(path)
+    repos = [r.get("path") for r in (doc.get("scope") or {}).get("repositories") or [] if r.get("path")]
+    if not repos:
+        res.add("REC-001", BLOCK, "the task has no scope.repositories path")
+        return res.finish()
+    try:
+        common = git(repos[0], "rev-parse", "--git-common-dir").strip()
+    except RuntimeError as e:
+        res.add("REC-001", BLOCK, f"not a git checkout: {e}")
+        return res.finish()
+    target = Path(common) if Path(common).is_absolute() else Path(repos[0]) / common
+    target = target / "info" / "exclude"
+    old = target.read_text(encoding="utf-8") if target.is_file() else ""
+    doc.setdefault("approvals", []).append({"action": "ignore_file_edit", "approver": approver, "approver_type": "human",
+                                            "reason": reason, "scope": f"{pat} in .git/info/exclude",
+                                            "timestamp": _now()})
+    saved = _save(path, doc, res, f"ignore rule {pat} by {approver}")       # the record first: no unrecorded edit
+    if saved.status == "FAIL":
+        return saved
+    if pat in (ln.strip() for ln in old.splitlines()):
+        saved.add("REC-002", INFO, f"{pat} is already in {target}")
+    else:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(old + ("" if not old or old.endswith("\n") else "\n") + pat + "\n", encoding="utf-8")
+        saved.add("REC-002", INFO, f"added {pat} to {target}; records taken before this are stale (EVD-010)")
+    return saved

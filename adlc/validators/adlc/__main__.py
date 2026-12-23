@@ -479,6 +479,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--expires", help="standing approval: ISO timestamp")
     p.add_argument("--budget-limit", type=token_count, metavar="TOKENS",
                    help="token_budget exception: the new per-task ceiling (tokens, the budget metric): 140000000, 140M, 1.5G")
+    p = sub.add_parser("exclude", help="the person: add one pattern to the task repository's .git/info/exclude (I164)")
+    p.add_argument("action", choices=["add"]); task_arg(p)
+    p.add_argument("--pattern", dest="ex_pattern", required=True); p.add_argument("--approver"); p.add_argument("--reason")
     p = sub.add_parser("tracker", help="tracker link, waive, or preview")
     p.add_argument("action", choices=["waive", "link", "preview"]); task_arg(p)
     p.add_argument("--approver"); p.add_argument("--reason")
@@ -925,7 +928,7 @@ def main(argv: list[str] | None = None) -> int:
             from . import slices
             res = slices.run(a.action, a.manifest, units=a.units, unit_id=a.slice_id, mode=a.mode, text=a.text,
                              repo=a.repo, base=a.base, packet=a.packet, heading=a.heading, to=a.rewind_to, note=a.note)
-        elif a.cmd in ("status", "review", "approval", "limitation", "tracker", "ac", "budget", "scope", "decision", "decide", "packet", "refs", "round", "pr",
+        elif a.cmd in ("status", "review", "approval", "limitation", "tracker", "exclude", "ac", "budget", "scope", "decision", "decide", "packet", "refs", "round", "pr",
                        "fresh-review", "as-built",
                        "results", "impl", "triage", "input-readiness", "quality-gate", "paths", "batch", "test-plan"):
             from . import records
@@ -974,6 +977,8 @@ def main(argv: list[str] | None = None) -> int:
             elif a.cmd == "decide":
                 from . import decide
                 res = decide.run(path, a.decision_file, a.decide_apply)
+            elif a.cmd == "exclude":
+                res = records.exclude_add(path, a.ex_pattern, a.approver or "", a.reason or "")
             elif a.cmd == "tracker" and a.action == "link":
                 res = records.tracker_link(path, a.key or "", a.url or "", a.approver or "", a.title, a.tracker_system)
             elif a.cmd == "tracker" and a.action == "preview":
@@ -1241,14 +1246,15 @@ def _approval_batch(a) -> Result:
             res.add("REC-001", BLOCK, f"line {n} does not parse: {e}")
             return res.finish()
         # I158: the plan stage's person decisions in one file: approvals, the budget sized from the plan, a waiver
-        at = next((i for i, w in enumerate(words) if w in ("approval", "budget", "tracker", "round")), None)
+        at = next((i for i, w in enumerate(words) if w in ("approval", "budget", "tracker", "round", "exclude")), None)
         argv = words[at:] if at is not None else []
         # a review round's close is a person decision of the plan stage too (I154): one batch, not one more command
-        allowed = {"approval": ("add", "remove"), "budget": ("set",), "tracker": ("waive",), "round": ("close",)}
+        allowed = {"approval": ("add", "remove"), "budget": ("set",), "tracker": ("waive",), "round": ("close",),
+                   "exclude": ("add",)}
         if not argv or len(argv) < 2 or argv[1] not in allowed.get(argv[0], ()) or argv[1:].count("--id") != 1 \
                 or argv[argv.index("--id") + 1] != a.task_id or "--manifest" in argv or "--json" in argv \
                 or "--lines" in argv or ops or any("`" in w or "$(" in w for w in words):
-            res.add("REC-001", BLOCK, f"line {n} is not one `approval add|remove`, `budget set`, `tracker waive` or `round close` command "
+            res.add("REC-001", BLOCK, f"line {n} is not one `approval add|remove`, `budget set`, `tracker waive`, `round close` or `exclude add` command "
                                       f"with --id {a.task_id}: {text[:100]}")
             return res.finish()
         plan.append((n, argv))

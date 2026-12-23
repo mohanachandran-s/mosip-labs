@@ -203,6 +203,19 @@ in progress continue; one past DESIGN does not need the new decisions until it r
 - **ADLC's own files stay out of product PRs (I166).** `.adlc/` and `.claude/` added or edited in a 1.7.0 task's
   change is refused (SCP-008); they go in `.git/info/exclude`, and only an approval `ship_adlc_files` naming them,
   in a task of its own, ships them. Deleting them is allowed.
+- **Four frictions from the review round (B216, B218, I161, I164).**
+  - **B218:** GRD-004 refused a read-only `grep ... .gitignore .git/info/exclude 2>/dev/null` as an edit of the
+    ignore files, because it saw any `>`. It now refuses only a write whose target is an ignore file (a redirect,
+    `tee`, `sed -i`, Set-Content/Add-Content/Out-File, or a copy onto it).
+  - **B216:** a move two calls after `/compact` was stopped again by USE-019 at 154k of 150k: the resume and the
+    re-read files already sat near the cap. Within `compact_grace` (40,000) of the size right after the last compact
+    the move goes on, and the stop names that size.
+  - **I161:** a second session on the same checkout described a setting from HEAD that the running task had already
+    removed. The session-start note now names any task between IMPLEMENTATION and COMMIT_PR and its uncommitted
+    files, and asks the session to say whether it read HEAD or the working tree.
+  - **I164:** a review point that needs a protected file changed had no batch line. `adlc exclude add --id <task>
+    --pattern /.adlc/ --approver <person> --reason <why>` is the person's command (and an approval batch line): it
+    records an `ignore_file_edit` approval, then appends the one pattern to the repository's `.git/info/exclude`.
 - **A security repair hears about the role smoke with the waiver, not after it (I173).** When a refactor's repair
   touches security or exception handling and no passing 401/403 smoke is recorded, the MAN-012 carry-over line for
   system_tests/full_regression and `adlc regression-decision --waive` (RGD-005 WARN) now say that the move to

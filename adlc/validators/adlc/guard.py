@@ -205,6 +205,26 @@ OS_CMD = re.compile(r"(?<![\w.\-/\\:@])(?:subst|setx|mklink)(?:\.exe)?(?=\s|$)"
                     r"config|time|view|file|pause|continue)\b")
 
 
+IGNORE_FILE = r"""["']?[^\s;|&"']*(?:\.git/info/exclude|\.git/config|\.gitignore)\b"""
+
+
+def _writes_ignore(low: str) -> bool:
+    """B218: an edit of an ignore file is a write whose target is that file, in the same command segment. A grep of
+    .gitignore with `2>/dev/null`, or a check-ignore next to a redirect to a scratch file, is a read."""
+    for seg in re.split(r"&&|\|\||;|\n", low):
+        if re.search(r"(?<![0-9&])>>?\s*" + IGNORE_FILE, seg) or re.search(r"(?<=\s)[12]?>>?\s*" + IGNORE_FILE, seg):
+            return True
+        if re.search(r"\btee\b(\s+-\S+)*\s+" + IGNORE_FILE, seg):
+            return True
+        if re.search(r"\bsed\s+(-[a-z]*\s+)*-[a-z]*i", seg) and re.search(IGNORE_FILE, seg):
+            return True
+        if re.search(r"\b(set-content|add-content|out-file)\b", seg) and re.search(IGNORE_FILE, seg):
+            return True
+        if re.search(r"\b(cp|mv|copy-item|move-item)\b", seg) and re.search(r"\s" + IGNORE_FILE + r"\s*$", seg.strip() + " "):
+            return True
+    return False
+
+
 def classify_shell(command: str) -> str:
     """Map a shell command to a guard action: deny_*, commit, push, pr, other."""
     text = (command or "").strip()
@@ -394,8 +414,7 @@ def _classify_one(text: str, context: str = "") -> str:
     if (_rm_rf(low) or (re.search(r"\bremove-item\b", low) and "recurse" in low and "force" in low)) \
             and not _rm_only_scratch(text, context):
         return "deny_rm"
-    if re.search(r"(\.git/info/exclude|\.git/config|(^|[\s/])\.gitignore)\b", low) and re.search(
-            r"(>>|>|tee\b|sed\s+-[a-z]*i|set-content|add-content|out-file)", low):
+    if _writes_ignore(low):
         return "deny_exclude"
     if git and re.search(r"\bcommit\b", low):
         return "commit"
@@ -488,6 +507,7 @@ _DECISION_VERBS = (
     (re.compile(r"^decision\s+(?:add|reopen)\b"), "decision add/reopen"),
     (re.compile(r"^ac\s+amend\b"), "ac amend"),
     (re.compile(r"^round\s+close\b"), "round close"),
+    (re.compile(r"^exclude\s+add\b"), "exclude add"),
 )
 
 

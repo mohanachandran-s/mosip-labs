@@ -42,6 +42,7 @@ was written after started_at. `CLAUDE_CONFIG_DIR` overrides ~/.claude.
            the remedy and is not refused because an older subagent went over)                       BLOCK
   USE-015  task wall clock exceeds wall_min                                                           BLOCK
   USE-016  wall clock is past 80% of the plan session (5h) or the week's task time                    WARN
+  (B216: USE-019 lets a move go on within compact_grace, 40,000, of the size right after the last /compact)
   USE-022  a repair after PR_CLOSEOUT (CI or review) spent more than per_repair                        BLOCK
 
 I169: in a review-round task the discussion with the person (every call before the person's `round close`, in the
@@ -881,9 +882,62 @@ def compact_required(manifest_path: str, doc: dict) -> str:
     if cap and ctx > cap and _large_window(transcript):
         cap, name = int(load_budget(doc).get("context_warn_1m") or cap), "context_warn_1m"
     if cap and ctx > cap:
-        return (f"main session context is {ctx:,} tokens, over {name} {cap:,} ({Path(transcript).name}); "
+        # B216: the resume and the files re-read after a /compact can sit near the cap; a second /compact two calls
+        # later gains nothing. Within compact_grace of the size right after the last compact, the move goes on.
+        after = post_compact_size(transcript)
+        try:
+            grace = int(load_budget(doc).get("compact_grace") or COMPACT_GRACE)
+        except (OSError, ValueError, TypeError):
+            grace = COMPACT_GRACE
+        since = f"; right after the last /compact it was {after:,}" if after else ""
+        if after and ctx <= after + grace:
+            return ""
+        return (f"main session context is {ctx:,} tokens, over {name} {cap:,} ({Path(transcript).name}){since}; "
                 "every call re-reads it")
     return ""
+
+
+COMPACT_GRACE = 40_000
+
+
+def post_compact_size(transcript: str) -> int:
+    """B216: the context of the first call after the newest /compact in the transcript's tail, or 0."""
+    try:
+        with Path(transcript).open("rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - 4_000_000))
+            tail = fh.read().decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return 0
+    seen = False
+    for line in reversed(tail):
+        if '"compact_boundary"' in line:
+            try:
+                if (json.loads(line) or {}).get("subtype") == "compact_boundary":
+                    seen = True
+                    break
+            except ValueError:
+                pass
+    if not seen:
+        return 0
+    after = False
+    for line in tail:
+        if '"compact_boundary"' in line:
+            try:
+                if (json.loads(line) or {}).get("subtype") == "compact_boundary":
+                    after, first = True, 0
+                    continue
+            except ValueError:
+                pass
+        if after and '"usage"' in line and not first:
+            try:
+                u = ((json.loads(line).get("message") or {}).get("usage")) or {}
+            except (ValueError, AttributeError):
+                continue
+            if isinstance(u, dict):
+                first = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens",
+                                                         "cache_read_input_tokens"))
+    return first if after else 0
 
 
 SMALL_WINDOW = 200_000

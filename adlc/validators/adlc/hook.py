@@ -235,6 +235,9 @@ def handle_plugin(mode: str, payload: dict) -> dict:
                              "change affects the task.")
             else:
                 text += " ADLC Framework enabled but not loaded in this session: no active task."
+            note = session.mid_change_note(cwd)                       # I161
+            if note:
+                text += " " + note
         return {"additional_context": text.strip()}
     if not active:
         return {"permission": "allow"}
