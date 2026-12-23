@@ -27,6 +27,7 @@
            accepted reason; a test suite no CI workflow runs (ci-coverage CIC-001) is refused on the same move
   MAN-020  at COMMIT_PR a bound deterministic gate is PASS but inputs_hash does not match the fields it reads now,
            or checked_at_commit is not the branch head; the staged change differs from the task worktree (MAN-022);
+           leaving COMMIT_PR for PR_CLOSEOUT, dco or branch_scope was not checked at the branch head;
            a tree-reading gate (build, unit_tests, diff_coverage,
            deterministic_validation, coding_standards, robustness, requirement_fit, test_integrity,
            migration_pairing, dependency_security, secrets, change_scope) is PASS but was not checked at that head
@@ -1059,6 +1060,9 @@ def transition(manifest_path: str, to_state: str) -> Result:
         _helm_rendered(manifest_path, doc, res)
         _practice(doc, res, manifest_path)
         _deferred_here(manifest_path, doc, res)
+    if src == "COMMIT_PR" and to_state == "PR_CLOSEOUT":
+        from . import freshness
+        freshness.enforce_push(doc, res)
     if to_state == "IMPLEMENTATION":
         _as_built(manifest_path, doc, res)
     if src == "INTAKE":

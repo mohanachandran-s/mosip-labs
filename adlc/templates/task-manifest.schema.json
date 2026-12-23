@@ -510,6 +510,10 @@
             },
             "description": "repository name to the commit a checkout gate was checked at, when the task has more than one repository (MAN-020)."
           },
+          "inputs_fingerprint": {
+            "type": "string",
+            "description": "sha256 of everything the last adlc gates refresh read for this PASS; the next refresh keeps the PASS while it is unchanged (GAT-007)"
+          },
           "checked_at": {
             "type": "string",
             "description": "when the gate was last run (adlc gates refresh)"
@@ -967,6 +971,10 @@
         },
         "ci_failed": {"type": "array", "items": {"type": "string"}, "description": "B217: failing checks, from adlc pr record"},
         "ci_pending": {"type": "array", "items": {"type": "string"}},
+        "ci_optional_failed": {"type": "array", "items": {"type": "string"}, "description": "failing checks the base branch does not require (PRR-006); they do not set ci_status"},
+        "ci_optional_failed_count": {"type": "integer", "minimum": 0},
+        "ci_required_missing": {"type": "array", "items": {"type": "string"}, "description": "required checks that never reported on the PR (PRR-007)"},
+        "dco": {"type": "object", "description": "why GitHub's DCO check failed: verdict unknown (it could not read the PR) or failed (PRR-004, PRR-005)"},
         "ci_read_at": {"type": "string"},
         "ci_status": {
           "enum": [

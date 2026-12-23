@@ -244,6 +244,24 @@ def handle_plugin(mode: str, payload: dict) -> dict:
     return handle(mode, payload, cwd=cwd)
 
 
+def _after_commit(manifest_path: str, command: str) -> str:
+    """After `git commit` in COMMIT_PR, dco and branch_scope read the new commit at once: leaving COMMIT_PR needs them at
+    its HEAD, and nothing else has to be re-checked. Never fails the hook; the transition still checks."""
+    from .guard import classify_shell
+    if classify_shell(command) != "commit":
+        return ""
+    try:
+        doc = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+        if doc.get("current_state") != "COMMIT_PR":
+            return ""
+        from . import gates
+        res = gates.refresh(manifest_path, "COMMIT_PR")
+    except Exception as e:
+        return f"ADLC Framework: dco and branch_scope were not refreshed after the commit ({type(e).__name__}: {e})."
+    rows = [f.message for f in res.findings if f.rule_id in ("GAT-001", "GAT-002", "GAT-005", "GAT-006")]
+    return f"ADLC Framework checked the new commit: {'; '.join(rows)}." if rows else ""
+
+
 def handle(mode: str, payload: dict, cwd: str | None = None) -> dict:
     manifest = str(find_active_manifest(cwd=cwd) or "") or None
     if mode == "session":
@@ -275,6 +293,9 @@ def handle(mode: str, payload: dict, cwd: str | None = None) -> dict:
         from .guard import post_shell
         changed = version.RULES_CHANGED if version.rules_changed(str(payload.get("session_id") or "")) else ""
         res = post_shell(manifest, _cwd_from(payload))
+        pushed = _after_commit(manifest, _command_from(payload))
+        if pushed:
+            changed = (pushed + " " + changed).strip()
         blocking = [f for f in res.findings if f.severity == BLOCK and not f.approved_by]
         if not blocking and res.status != "NOT_RUN":
             return {"additional_context": changed} if changed else {"permission": "allow"}

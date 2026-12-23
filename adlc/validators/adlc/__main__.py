@@ -45,7 +45,7 @@ Development (any repository)
   python -m adlc regression    --baseline <report|surefire dir> --candidate <report|surefire dir> [--allow-fail <id>]
 Git / PR
   python -m adlc secrets       <path>... [--base-dir <dir>] [--no-gitleaks] [--allowlist <secrets-allow.txt>]
-  python -m adlc dco           --repo <dir> --range <base>..<head>
+  python -m adlc dco           --manifest <m> | --repo <dir> --range <base>..<head>
   python -m adlc branch        --repo <dir> --upstream upstream/<branch> --base <sha> (--story <KEY> | --manifest <m>) [--allow <sha>] [--upstream-repo o/r --pr-repo o/r --pr-base <b>]
   python -m adlc version       [--repo <git root> --base <ref>]   (shipped changes must raise the plugin version)
   python -m adlc guard         --shell "<cmd>" | --write <path> [--manifest <m>] [--cwd <dir>]
@@ -183,8 +183,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("paths", nargs="+"); p.add_argument("--base-dir", default="."); p.add_argument("--no-gitleaks", action="store_true")
     p.add_argument("--allowlist", help="task allow-list (path or sha256 per line), beside .adlc/secrets-allow.txt")
     p = sub.add_parser("dco")
-    p.add_argument("--repo", required=True); p.add_argument("--range", required=True)
-    p.add_argument("--manifest", help="when set, the dco result is written onto this manifest")
+    p.add_argument("--repo", default="", help="default: scope.repositories[].path on --manifest")
+    p.add_argument("--range", default="", help="default: the task base..HEAD from --manifest")
+    p.add_argument("--manifest", help="read the repository, base and upstream branch; the dco result is written onto it")
+    p.add_argument("--upstream", default="", help="the PR's base branch, e.g. upstream/develop: also count what GitHub's "
+                                                  "DCO check reads below the task base (DCO-004)")
     p = sub.add_parser("coverage")
     p.add_argument("--commons-dir", help="compile CoverageCli from this checkout")
     p.add_argument("--commons-jar", help="run this built jar instead of compiling; its sha256 is recorded")
@@ -607,6 +610,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--state", help="default: the task's current state")
     p.add_argument("--all", dest="every", action="store_true", help="every gate a command decides, on any state")
     p.add_argument("--rerun", action="store_true", help="run the recorded build/test commands again first (not system tests)")
+    p.add_argument("--force", action="store_true", help="also re-check a gate that already passed on these same inputs")
     sub.add_parser("session-start", help="SessionStart hook (prints hook JSON)")
     sub.add_parser("hook", help="platform hook: adlc hook [--claude|--cursor] [--plugin] session|shell|write (stdin JSON)")
     sub.add_parser("cursor-rule", help="print the ADLC Framework rule for a module that uses .cursor/adlc.py")
@@ -679,10 +683,29 @@ def main(argv: list[str] | None = None) -> int:
         elif a.cmd == "secrets":
             res = secrets_scan.run(a.paths, a.base_dir, not a.no_gitleaks, a.allowlist)
         elif a.cmd == "dco":
-            res = dco.run(a.repo, a.range)
-            if getattr(a, "manifest", None) and res.status in ("PASS", "FAIL"):
+            repo, base, upstream = a.repo, "", a.upstream
+            if a.manifest:
+                scope = (json.loads(Path(a.manifest).read_text(encoding="utf-8")).get("scope") or {})
                 from . import records
-                stamped = records.stamp_gate(a.manifest, "dco", res.status, "adlc dco")
+                entry = records.repo_row(scope.get("repositories") or [], repo)
+                repo = entry.get("path") or repo
+                base = scope.get("base_commit") or entry.get("baseline_commit") or entry.get("base_commit") or ""
+                if not upstream and entry.get("base_branch"):
+                    upstream = f"{entry.get('upstream_remote') or 'upstream'}/{entry['base_branch']}"
+            if not repo or not (a.range or base):
+                res = Result.not_run("dco", "pass --repo and --range, or a --manifest that records the repository and its base")
+            elif a.range:
+                res = dco.run(repo, a.range)
+                if upstream and res.status != "NOT_RUN":
+                    dco.inherited(repo, upstream, a.range.split("..", 1)[0], res)
+            else:
+                res = dco.for_repo(repo, base, upstream)
+            partial = bool(a.manifest and a.range and base and res.status == "PASS" and not dco.covers(repo, a.range, base))
+            if partial:
+                res.add("DCO-006", "WARN", f"not recorded: {a.range} leaves out commits of {base[:10]}..HEAD; run adlc dco "
+                                           "--manifest <m> without --range")
+            if a.manifest and not partial and res.status in ("PASS", "FAIL"):
+                stamped = records.stamp_push_gate(a.manifest, "dco", res.status, "adlc dco", repo)
                 if stamped.status == "FAIL":
                     res = stamped
         elif a.cmd == "branch":
@@ -714,7 +737,7 @@ def main(argv: list[str] | None = None) -> int:
                     if a.upstream:
                         kept = records.record_base_branch(a.manifest, repo, a.upstream)
                         res.findings.extend(kept.findings)       # REC-002 says it was recorded; REC-007 a mismatch
-                    stamped = records.stamp_gate(a.manifest, "branch_scope", res.status, "adlc branch")
+                    stamped = records.stamp_push_gate(a.manifest, "branch_scope", res.status, "adlc branch", repo)
                     if stamped.status != "FAIL":
                         stamped = records.stamp_gate(a.manifest, "repo_ready", res.status, "adlc branch")
                     if stamped.status == "FAIL":
@@ -1107,7 +1130,7 @@ def main(argv: list[str] | None = None) -> int:
             from . import gates
             path = a.manifest or (str(task.tasks_root() / a.task_id / "task-manifest.json") if a.task_id
                                   else str(workspace.active_manifest()[0] or ""))
-            res = gates.refresh(path, a.state, a.every, a.rerun) if path and Path(path).is_file() \
+            res = gates.refresh(path, a.state, a.every, a.rerun, a.force) if path and Path(path).is_file() \
                 else Result.not_run("gates-refresh", f"no task manifest: {path or 'no active task; pass --id'}")
         elif a.cmd == "discover":
             res = discover.run(a.repo, a.module, a.out, a.force, a.base)

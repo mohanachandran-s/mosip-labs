@@ -13,9 +13,32 @@ because Claude Code updates an installed plugin only when that version changes. 
 
 MINOR. Fixes from two service consolidations (PMS, then hotlist and syncdata, into admin-services), ported from the
 0.13.1 fixes that were never released, and the gaps they found. Prepared as 1.4.0 on a branch while develop released
-its own 1.4.0 to 1.6.2, so it ships as 1.7.0 on top of them. Two rules are stricter: GRD-020 now also sees a script or a git command that
-changes ADLC, and GRD-023 refuses `tail -f /dev/null`. A service consolidation decides two more checklist items. Tasks
+its own 1.4.0 to 1.6.2, so it ships as 1.7.0 on top of them. Four rules are stricter: GRD-020 now also sees a script or a git command that
+changes ADLC, GRD-023 refuses `tail -f /dev/null`, MAN-020 also covers `dco` and `branch_scope` before a push, and
+GRD-003 refuses a commit and a push in one command. A service consolidation decides two more checklist items. Tasks
 in progress continue; one past DESIGN does not need the new decisions until it reaches a CON-001 check again.
+
+**DCO, the push and the PR's checks**
+
+- **`dco` and `branch_scope` must have read the commit that is pushed (MAN-020).** Both ran while the task was in
+  QUALITY_GATE, the commit was made in COMMIT_PR, and COMMIT_PR -> PR_CLOSEOUT accepted the old PASS: on
+  ARCH-REVIEW-FIXES both were 34 minutes older than the pushed commit. That move now needs them at the current HEAD.
+  The post-shell hook refreshes just these two after `git commit`, and `adlc gates refresh` in COMMIT_PR runs them on
+  every template. A commit and a push in one command is refused (GRD-003): it was judged as a commit only.
+- **`adlc dco --manifest <m>` needs no `--repo` or `--range`.** It checks the task's own commits, and counts per author the
+  commits below the task base that GitHub's DCO check will also read (DCO-004, a WARN). An explicit `--range` that leaves
+  out task commits is not recorded (DCO-006). More than ten findings of one rule are one line per rule, by author:
+  admin-services#1398 gave 1,129 findings, and the agent wrote a `git log` loop that ran past 120 s to count them.
+- **`adlc pr record` says why GitHub's DCO check failed.** PRR-004: the app could not judge the PR (it reads at most 250
+  commits), so a maintainer sets the check. PRR-005: a sign-off is missing. The answer stays in `pr.dco`.
+- **Only the checks the base branch requires decide `pr.ci_status`.** The guard always said "every required check", but any
+  failing check blocked PR_CLOSEOUT. An optional failure is a WARN (PRR-006) and can still go to FAILURE_TRIAGE. A
+  required check that never reported is named (PRR-007). When the required list is empty or unreadable, every check
+  still decides.
+- **BR-008 warns before the push that a PR would carry more than 250 commits.**
+- **`gates refresh` keeps a PASS whose inputs have not changed (GAT-007).** It compares each checkout's HEAD, uncommitted
+  content and upstream tip, the task's files, the manifest's input fields, `.adlc/`, the date and ADLC's own code. Any
+  difference re-checks. `--force` and `--rerun` always check. A second `--all` on a real task went from 82 s to 32 s.
 
 **Evidence and gates**
 

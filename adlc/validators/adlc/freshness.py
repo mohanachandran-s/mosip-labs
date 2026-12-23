@@ -20,6 +20,10 @@ only when it was checked at each recorded checkout's head. A gate named
 `name:repository` is that repository. An unsuffixed gate on several repositories uses checked_at_commits.
 A recorded checkout whose head cannot be read does not pass. No repository on the manifest skips the
 commit check. A hand-written `merged` flag is not part of the hash. Review stamps are unchanged.
+
+Push gates (dco, branch_scope) read the commits, and the commit is made in COMMIT_PR. Leaving COMMIT_PR for
+PR_CLOSEOUT needs them checked at the current head; on ARCH-REVIEW-FIXES both had passed 34 minutes before the
+pushed commit existed. The post-shell hook refreshes them right after `git commit`.
 """
 from __future__ import annotations
 
@@ -34,6 +38,8 @@ TREE = (
     "build", "unit_tests", "diff_coverage", "deterministic_validation", "coding_standards", "robustness",
     "requirement_fit", "test_integrity", "migration_pairing", "dependency_security", "secrets", "change_scope",
 )
+
+PUSH = ("dco", "branch_scope")
 
 
 def _payload(doc: dict, gate: str):
@@ -185,3 +191,32 @@ def enforce(doc: dict, res) -> None:
         why = stale(doc, entry)
         if why:
             res.add("MAN-020", BLOCK, why, remediation="adlc gates refresh --manifest <m> --all, then move again")
+
+
+def push_stale(doc: dict) -> list[str]:
+    """Why each push gate's PASS does not cover the commits about to be pushed. Empty when they do.
+
+    A gate that is missing or not PASS is the transition guard's finding, not this one's. A task with several changed
+    repositories is judged on its `gate:repository` stamps (MAN-007)."""
+    from .manifest import changed_repos
+    changed = [r for r in changed_repos(doc) if r.get("path")]
+    names = {r.get("name") or r["path"] for r in changed}
+    heads = [(name, sha) for name, sha in checkout_heads(doc) if name in names]
+    recorded = {g.get("gate"): g for g in doc.get("gates") or []}
+    out = []
+    for name, sha in heads:
+        for gate in PUSH:
+            key = f"{gate}:{name}" if len(heads) > 1 else gate
+            entry = recorded.get(key) or {}
+            if entry.get("status") != "PASS":
+                continue
+            checked = entry.get("checked_at_commit") or ""
+            if not sha or checked != sha:
+                out.append(_commit_mismatch(key, checked, sha))
+    return out
+
+
+def enforce_push(doc: dict, res) -> None:
+    """COMMIT_PR -> PR_CLOSEOUT: dco and branch_scope must have read the commits that will be pushed."""
+    for why in push_stale(doc):
+        res.add("MAN-020", BLOCK, why, remediation="adlc gates refresh --manifest <m> --state COMMIT_PR, then move again")

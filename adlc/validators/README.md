@@ -10,9 +10,9 @@ Result fields: `validator, status, summary, findings[rule_id, severity BLOCK|WAR
 | `testcase` | NAME-001..004, DEP-001..002, YAML-PARSE | `--scope changed --base <ref>` (default with `--base`) checks only added/modified cases, so existing debt does not block new work |
 | `expected-diff` | EXP-001..009 | Base ref vs working tree; BLOCK unless `--approvals` has an attributed record. Refuses (NOT_RUN) when the base shows no YAML |
 | `secrets` | SEC-001..005 / SEC-GL | Uses `gitleaks` when on PATH; values are never printed (sha256 fingerprint only) |
-| `dco` | DCO-001..003 | Signed-off-by present and matching the author email, and no `Co-authored-by:` trailer (DCO-003), per non-merge commit |
+| `dco` | DCO-001..006 | Signed-off-by present and matching the author email, and no `Co-authored-by:` trailer (DCO-003), per non-merge commit |
 | `manifest` | MAN-001..019, TRN-001..003 | Schema + invariants; tracker ticket before any state after INPUT_VALIDATION (MAN-017); one subtask per template kind past GITHUB_PLANNING and closure comments before DONE (MAN-018); `--to <STATE> [--apply]` enforces `core/workflow.yaml` + the task-type template (path projection, template guards, required gates), both repair caps, single-use human approvals, reviewer independence, risk tier, linked-change rules |
-| `branch` | BR-001..005 | Fork model: branch cut from the recorded upstream base, only commits whose subject carries a task key (`--story` and/or `--manifest`: tracker.key, story_keys; Jira `PROJ-1`, GitHub `#N` / `owner/repo#N`, word-bounded) (or `--allow`), no merges, PR target = upstream repo/branch |
+| `branch` | BR-001..008 | Fork model: branch cut from the recorded upstream base, only commits whose subject carries a task key (`--story` and/or `--manifest`: tracker.key, story_keys; Jira `PROJ-1`, GitHub `#N` / `owner/repo#N`, word-bounded) (or `--allow`), no merges, PR target = upstream repo/branch |
 | `scope` | SCOPE-001..002 | Decides the test scope from the change: TARGETED (only new cases → those + `$ID` producers) or FULL |
 | `regression` | REG-001..006 | Base vs branch from TestRig Extent full reports or JUnit/surefire XML: blocks pass→fail and failing new tests without an exception |
 | `tools` | TOOL-000..002 | Local capabilities from `core/tools.yaml` + active pack overlay; prints numbered enable steps for anything missing |
@@ -45,7 +45,7 @@ Result fields: `validator, status, summary, findings[rule_id, severity BLOCK|WAR
 | `review record`, `approval add`, `limitation add` | REC-001..002 | write records after validating them; a refused write leaves the manifest as it was |
 | `ci-coverage` | CIC-001..003 | test suites from `adlc run` records that no `.github/workflows` file runs |
 | `resume` | TSK-009 | writes `<task>/HANDOVER.md` from the manifest and makes the task active |
-| `gates refresh` | GAT-001..004 | re-runs the gates a command decides and records the result (`--state`, `--all`, `--rerun`); review and human gates are never touched |
+| `gates refresh` | GAT-001..007 | re-runs the gates a command decides and records the result (`--state`, `--all`, `--rerun`); keeps a PASS whose inputs did not change (`--force` re-checks); review and human gates are never touched |
 
 Per-module rules: `<module repo>/.adlc/qa/profile.yaml`. Every rule there cites the repository evidence it came from.
 

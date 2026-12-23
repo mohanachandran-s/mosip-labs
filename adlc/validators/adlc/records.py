@@ -129,7 +129,7 @@ def _save_locked(path: str, doc: dict, res: Result, done: str) -> Result:
     return res.finish()
 
 
-def _stamp(doc: dict, gate: str, status: str, why: str) -> None:
+def _stamp(doc: dict, gate: str, status: str, why: str, commit: str = "") -> None:
     gates = doc.setdefault("gates", [])
     entry = next((g for g in gates if g.get("gate") == gate), None)
     if entry is None:
@@ -137,17 +137,45 @@ def _stamp(doc: dict, gate: str, status: str, why: str) -> None:
         gates.append(entry)
     from .version import current
     entry.update(status=status, rationale=why[:500], recorded_by="command", checker_version=current())
+    entry.pop("inputs_fingerprint", None)              # that belongs to a refresh; this result did not come from one
+    if commit:
+        entry["checked_at_commit"] = commit
     entry.pop("entry_hash", None)
     entry.pop("checker_seal", None)
     entry["entry_hash"] = manifest.gate_digest(entry)
     entry["checker_seal"] = manifest.checker_seal(entry)
 
 
-def stamp_gate(path: str, gate: str, status: str, why: str) -> Result:
+def stamp_gate(path: str, gate: str, status: str, why: str, commit: str = "") -> Result:
     res = Result("stamp-gate", inputs={"manifest": path, "gate": gate, "status": status})
     doc = _load(path)
-    _stamp(doc, gate, status, why)
+    _stamp(doc, gate, status, why, commit)
     return _save(path, doc, res, f"{gate} = {status} rationale={why}")
+
+
+def repo_row(rows: list, repo: str) -> dict:
+    """The repository entry for a name or a path, `.` included. Without `repo`, the first entry that has a path."""
+    rows = [r for r in rows if isinstance(r, dict) and r.get("path")]
+    if not repo:
+        return rows[0] if rows else {}
+    same = lambda p: str(Path(p).resolve()).lower()      # noqa: E731
+    return next((r for r in rows if r.get("name") == repo or same(r["path"]) == same(repo)), {})
+
+
+def stamp_push_gate(path: str, gate: str, status: str, why: str, repo: str) -> Result:
+    """dco / branch_scope from their own command, with the commit they read (leaving COMMIT_PR needs it). A task with
+    several changed repositories also gets the `gate:repository` stamp MAN-007 asks for."""
+    from .gitio import head
+    try:
+        commit = head(repo)
+    except (RuntimeError, OSError):
+        commit = ""
+    rows = manifest.changed_repos(_load(path))
+    done = stamp_gate(path, gate, status, why, commit)
+    row = repo_row(rows, repo)
+    if len(rows) > 1 and row and row.get("name") and done.status != "FAIL":
+        done = stamp_gate(path, f"{gate}:{row['name']}", status, why, commit)
+    return done
 
 
 def record_base_branch(path: str, repo: str, upstream: str) -> Result:

@@ -434,10 +434,16 @@ def test_tools_manifest_has_enable_steps_and_checker_runs(monkeypatch):
 
 def test_linked_change_module_plus_commons(tmp_path):
     """A module change that needs an apitest-commons change: per-repo approvals, gates, PR order, version link."""
+    heads = {}
+    for name in ("p", "c"):                        # MAN-020 reads each checkout's HEAD before a push
+        (tmp_path / name).mkdir()
+        git(tmp_path / name, "init", "-q")
+        git(tmp_path / name, "-c", "user.name=T", "-c", "user.email=t@example.org", "commit", "-q", "-s", "--allow-empty", "-m", "x")
+        heads[name] = git(tmp_path / name, "rev-parse", "HEAD").strip()
     repos = [
-        {"name": "pre-registration", "path": "p", "role": "primary", "upstream_repo": "mosip/pre-registration",
+        {"name": "pre-registration", "path": str(tmp_path / "p"), "role": "primary", "upstream_repo": "mosip/pre-registration",
          "branch": "sdet/X", "depends_on": ["mosip-functional-tests"], "pull_request": "https://x/pr/2"},
-        {"name": "mosip-functional-tests", "path": "c", "role": "dependency", "upstream_repo": "mosip/mosip-functional-tests",
+        {"name": "mosip-functional-tests", "path": str(tmp_path / "c"), "role": "dependency", "upstream_repo": "mosip/mosip-functional-tests",
          "branch": "sdet/X-commons"}]
     doc = base_manifest(current_state="COMMIT_PR", repair={"attempt_count": 0, "attempt_history": []},
                         scope={"module": "prereg", "repositories": repos},
@@ -448,7 +454,8 @@ def test_linked_change_module_plus_commons(tmp_path):
     assert {"MAN-006", "MAN-007", "MAN-008", "MAN-009"} <= ids          # commons not approved/gated/PR'd/linked
     doc["approvals"].append({"action": "base_branch", "approver": "u", "reason": "r", "scope": "mosip/mosip-functional-tests develop", "timestamp": "t"})
     repos[1].update(version_link="pom apitest-commons 1.6.0 -> 1.6.1-SNAPSHOT", pull_request="https://x/pr/1")
-    doc["gates"] += [{"gate": f"{g}:{n}", "status": "PASS"} for n in ("pre-registration", "mosip-functional-tests") for g in ("branch_scope", "dco")]
+    doc["gates"] += [{"gate": f"{g}:{n}", "status": "PASS", "checked_at_commit": heads[p]}
+                     for n, p in (("pre-registration", "p"), ("mosip-functional-tests", "c")) for g in ("branch_scope", "dco")]
     assert manifest.transition(write(tmp_path, doc), "PR_CLOSEOUT").status == "PASS"
 
 

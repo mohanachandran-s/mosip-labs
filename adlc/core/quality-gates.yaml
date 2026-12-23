@@ -314,7 +314,7 @@ gates:
   dco:
     state: COMMIT_PR
     enforced_by: deterministic
-    commands: [dco --range <base_ref>..HEAD]
+    commands: [dco --manifest <task-manifest.json>]
 
   branch_scope:
     state: COMMIT_PR

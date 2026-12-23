@@ -8,6 +8,7 @@ the task's own commits (fork -> PR to upstream model).
   BR-005  PR target is not the upstream repo/branch                          BLOCK
   BR-006  --allow <sha> with --manifest but no foreign_commit approval names it (ignored)   INFO
   BR-007  the base is not on the upstream branch: a PR also carries the commits below it      WARN
+  BR-008  the PR would carry more commits than GitHub's DCO app can read      WARN
 
 A task commit is one whose subject carries one of the task's keys: the tracker key (Jira `INJIVER-1386`, or a GitHub
 issue `#185` / `owner/repo#185`) or a story key (`MOSIP-17633`). `--manifest` reads tracker.key and
@@ -22,6 +23,9 @@ import subprocess
 from pathlib import Path
 
 from .result import BLOCK, INFO, WARN, Result
+
+
+PR_COMMIT_LIMIT = 250          # GitHub's REST list of a PR's commits stops here; the DCO app cannot judge a larger PR
 
 
 def branch_of(upstream_ref: str) -> str:
@@ -104,6 +108,12 @@ def run(repo: str, upstream_ref: str, base: str, story_key: str | list[str], all
     elif upstream_tip != base_full:
         ahead = _git(repo, "rev-list", "--count", f"{base_full}..{upstream_tip}")
         res.add("BR-004", WARN, f"{upstream_ref} has {ahead} commit(s) after the base; rebase before the PR if needed")
+    size = int(_git(repo, "rev-list", "--count", f"{upstream_tip}..HEAD"))
+    if size > PR_COMMIT_LIMIT:                     # admin-services#1398: 1,538 commits, "the DCO verdict is unknown"
+        res.add("BR-008", WARN, f"a PR to {upstream_ref} would carry {size} commits; GitHub's DCO app reads at most "
+                f"{PR_COMMIT_LIMIT}, so its check fails whatever the sign-offs say",
+                remediation="tell the person before the push: import the other repository's history squashed, or ask a "
+                            "maintainer to set the DCO check to pass on the PR")
     if pr_base is not None and upstream_repo is not None:
         if (pr_repo or "").lower() != upstream_repo.lower() or pr_base != branch_of(upstream_ref):
             res.add("BR-005", BLOCK, f"PR target {pr_repo}:{pr_base} is not the upstream {upstream_repo}:"

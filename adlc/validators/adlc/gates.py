@@ -27,7 +27,7 @@ import yaml
 from . import (branch, branch_env, change_scope, ci_coverage, coding_standards, dco, defect_reports, evidence, integration, manifest, migration,
                onboarding, requirement_clarity, requirement_fit, robustness, secrets_scan, systest, test_integrity,
                traceability)
-from .freshness import BOUND, branch_head, checkout_heads, digest, tree_name
+from .freshness import BOUND, PUSH, branch_head, checkout_heads, digest, tree_name
 from .version import current as version_current
 from .gitio import changed_files, changed_or_wide, head, rename_sources
 from .result import BLOCK, INFO, WARN, Result
@@ -209,6 +209,11 @@ def _branch_scope(r: Repo) -> Result:
                       list(r.entry.get("allow_commits") or []) + branch.approved_commits(r.manifest))
 
 
+def _upstream(r: Repo) -> str:
+    branch_name = r.entry.get("base_branch") or ""
+    return f"{r.entry.get('upstream_remote') or 'upstream'}/{branch_name}" if branch_name else ""
+
+
 REPO_RUNNERS = {
     "coding_standards": _coding_standards,
     "robustness": lambda r: robustness.run(r.path, r.base, r.manifest),
@@ -217,7 +222,7 @@ REPO_RUNNERS = {
     "test_integrity": _test_integrity,
     "migration_pairing": lambda r: migration.run(r.path, r.base),
     "secrets": _secrets,
-    "dco": lambda r: dco.run(r.path, f"{r.base}..HEAD"),
+    "dco": lambda r: dco.for_repo(r.path, r.base, _upstream(r)),
     "branch_scope": _branch_scope,
     "diff_coverage": lambda r: _diff_coverage(r),
     "full_regression": lambda r: _full_regression(r),
@@ -365,6 +370,8 @@ def _select(ctx: manifest.Ctx, state: str | None, every: bool) -> list[str]:
     spec = yaml.safe_load(manifest.GATES.read_text(encoding="utf-8"))["gates"]
     recorded = {g.get("gate") for g in ctx.doc.get("gates", [])}
     needed = recorded | set(ctx.tpl.get("required_gates", []))
+    if state == "COMMIT_PR":                       # leaving it needs these on every template, which lists neither
+        needed |= set(PUSH)
     out = []
     for name, g in spec.items():
         if name in ctx.tpl.get("not_applicable_gates", {}) and name not in ctx.tpl.get("required_gates", []):
@@ -422,7 +429,65 @@ def _parallel(names: list[str], repos: list[Repo], runnable: list[Repo], manifes
     return out
 
 
-def refresh(manifest_path: str, state: str | None = None, every: bool = False, rerun: bool = False) -> Result:
+# manifest fields a gate result does not depend on; every other field is an input, so an unknown one re-checks
+NOT_INPUTS = {"gates", "current_state", "resume_state", "state_history", "usage", "usage_marks", "usage_ref",
+              "approval_requests", "pr", "evidence_refs", "final_report_ref", "finished_at", "version_ack",
+              "knowledge_delta", "knowledge_delta_reviewed"}
+# task files that change without changing what a gate reads (the manifest itself is hashed field by field)
+NOT_INPUT_FILES = ("task-manifest.json", ".guard-post-seen", "usage", "HANDOVER", "HANDOFF")
+
+
+def _stat_lines(folder: Path, skip=lambda rel: False) -> list[str]:
+    rows = []
+    for p in folder.rglob("*"):
+        rel = p.relative_to(folder).as_posix()
+        if skip(rel) or not p.is_file():
+            continue
+        st = p.stat()
+        rows.append(f"{rel}|{st.st_size}|{st.st_mtime_ns}")
+    return sorted(rows)
+
+
+def _fingerprint(manifest_path: str, doc: dict, repos: list[Repo]) -> str:
+    """Hash of everything a repository or record gate reads: each checkout's HEAD, uncommitted content and upstream tip,
+    the task's files, the manifest's input fields, the module's .adlc folder and this ADLC's own code. The date is part
+    of it because an approval or exception can expire. Empty when any part cannot be read: then every gate runs."""
+    import hashlib
+    import os
+    from .gitio import worktree_digest
+    from .workspace import CORE
+    try:
+        parts = [version_current(), datetime.now(timezone.utc).strftime("%Y-%m-%d"), os.environ.get("ADLC_PACK", ""),
+                 json.dumps({k: v for k, v in doc.items() if k not in NOT_INPUTS}, sort_keys=True)]
+        for folder in (Path(__file__).parent, Path(CORE) / "core"):
+            parts += _stat_lines(folder, lambda rel: "__pycache__" in rel)
+        task = Path(manifest_path).parent
+        parts += _stat_lines(task, lambda rel: rel.startswith("evidence/gates/")
+                             or rel.rsplit("/", 1)[-1].startswith(NOT_INPUT_FILES))
+        for r in repos:
+            parts += [r.name, str(r.path), r.base, head(r.path), worktree_digest(r.path)]
+            upstream = _upstream(r)
+            if upstream:
+                parts.append(_git_out(r.path, "rev-parse", upstream)[1])
+            if (Path(r.path) / ".adlc").is_dir():
+                parts += _stat_lines(Path(r.path) / ".adlc")
+    except (OSError, RuntimeError, ValueError):
+        return ""
+    return hashlib.sha256("\n".join(parts).encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _already_passed(name: str, recorded: dict, repos: list[Repo], mark: str) -> bool:
+    """True when every stamp of this gate is a PASS an earlier refresh recorded on these same inputs."""
+    if not mark or name in REPO_LESS:              # those read files outside the fingerprint (transcripts, CI files)
+        return False
+    keys = [name] + ([f"{name}:{r.name}" for r in repos] if name in PER_REPO and len(repos) > 1 else [])
+    rows = [recorded.get(k) or {} for k in keys]
+    return all(g.get("status") == "PASS" and g.get("inputs_fingerprint") == mark
+               and g.get("entry_hash") == manifest.gate_digest(g) for g in rows)
+
+
+def refresh(manifest_path: str, state: str | None = None, every: bool = False, rerun: bool = False,
+            force: bool = False) -> Result:
     res = Result("gates-refresh", inputs={"manifest": manifest_path})
     doc = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
     ctx = manifest.Ctx(doc)
@@ -452,6 +517,8 @@ def refresh(manifest_path: str, state: str | None = None, every: bool = False, r
     ran: dict[str, Result] = {}
     out_dir = Path(manifest_path).parent / "evidence" / "gates"
     order = sorted(names, key=lambda n: n == "deterministic_validation")
+    mark = _fingerprint(manifest_path, doc, runnable) if runnable and len(runnable) == len(repos) else ""
+    kept_pass: list[str] = []
     serial: list[str] = []
     together: list[str] = []
     for name in order:
@@ -467,10 +534,16 @@ def refresh(manifest_path: str, state: str | None = None, every: bool = False, r
             spec = ON_COMMAND.get(name) or _who(name)
             res.add("GAT-003", INFO, f"{name}: not refreshed; {spec}")
             continue
+        if not (rerun or force) and _already_passed(name, recorded, repos, mark):
+            kept_pass.append(name)
+            continue
         if rerun and name in RERUN:
             serial.append(name)
         else:
             together.append(name)
+    if kept_pass:
+        res.add("GAT-007", INFO, f"PASS kept, same commit, inputs and ADLC as when it was recorded: {', '.join(kept_pass)} "
+                                 "(--force re-checks them)")
     computed: dict[str, list[tuple[Repo | None, Result]]] = {}
     for name in serial:
         computed[name] = _compute(name, repos, runnable, True, manifest_path)
@@ -488,7 +561,8 @@ def refresh(manifest_path: str, state: str | None = None, every: bool = False, r
             continue
         ran[name] = _worst([one for _, one in per_repo])
         split = name in PER_REPO and len(repos) > 1
-        groups = [(f"{name}:{r.name}", [(r, one)]) for r, one in per_repo] if split else [(name, per_repo)]
+        # the COMMIT_PR guard reads the plain name, MAN-007 the per-repository ones
+        groups = ([(f"{name}:{r.name}", [(r, one)]) for r, one in per_repo] if split else []) + [(name, per_repo)]
         for gate, items in groups:
             one = _worst([o for _, o in items])
             kept = recorded.get(gate) or {}
@@ -522,7 +596,7 @@ def refresh(manifest_path: str, state: str | None = None, every: bool = False, r
                         remediation=_block_fix(items, out.relative_to(Path(manifest_path).parent).as_posix()))
             else:
                 res.add("GAT-001", INFO, f"{gate}: PASS")
-    _record(manifest_path, fresh)
+    _record(manifest_path, fresh, mark)
     if not names:
         res.add("GAT-003", INFO, f"no gate belongs to {state} on this template; --all refreshes every gate a command decides")
     return res.finish()
@@ -632,7 +706,7 @@ def _who(name: str) -> str:
     return f"no single command here decides it ({g.get('enforced_by') or 'a person'}); see core/quality-gates.yaml"
 
 
-def _record(manifest_path: str, fresh: dict) -> None:
+def _record(manifest_path: str, fresh: dict, mark: str = "") -> None:
     if not fresh:
         return
     p = Path(manifest_path)
@@ -655,6 +729,9 @@ def _record(manifest_path: str, fresh: dict) -> None:
             entry["inputs_hash"] = digest(doc, gate)
         entry.update(status=status, rationale=why, evidence_refs=refs, checked_at_commit=commit, checked_at=at,
                      recorded_by="command", checker_version=version_current())
+        entry.pop("inputs_fingerprint", None)
+        if mark and status == "PASS":
+            entry["inputs_fingerprint"] = mark
         entry.pop("entry_hash", None)
         entry.pop("checker_seal", None)
         entry["entry_hash"] = manifest.gate_digest(entry)

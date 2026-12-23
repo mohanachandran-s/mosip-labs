@@ -679,6 +679,12 @@ def _check_shell(command: str, manifest_path: str | None = None) -> Result:
             res.add("GRD-003", BLOCK, f"git commit is only allowed at QUALITY_GATE or COMMIT_PR, not {state}",
                     remediation="finish reviews, system tests and quality_gate; then adlc manifest --to COMMIT_PR")
             return res.finish()
+        also = {_classify_one(p, command) for p in _segments(_drop_data_heredocs(command))} & {"push", "pr"}
+        if also:                                     # the whole line was judged as a commit, so its push met no gate
+            res.add("GRD-003", BLOCK, "commit and push / PR in one command: dco and branch_scope have to read the new "
+                    "commit before it is pushed", evidence=command,
+                    remediation="commit first; then `adlc manifest <m> --to PR_CLOSEOUT --apply` and push in the next command")
+            return res.finish()
         gate = transition(manifest_path, "COMMIT_PR") if state == "QUALITY_GATE" else check(manifest_path)
         return _merge(res, gate, "commit refused until COMMIT_PR gates pass")
     if action in ("push", "pr"):

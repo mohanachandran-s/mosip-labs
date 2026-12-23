@@ -110,7 +110,9 @@ transition_guards:
         - {path: pr.valid_comments_open, gte: 1}
         - {path: repair.classification, eq: CODE_UNDER_CHANGE}   # decided in FAILURE_TRIAGE for a CI failure
   PR_CLOSEOUT->FAILURE_TRIAGE:                      # a failing required CI check is triaged like any other failure
-    - {path: pr.ci_status, eq: FAIL}
+    - any_of:
+        - {path: pr.ci_status, eq: FAIL}
+        - {path: pr.ci_optional_failed_count, gte: 1}   # a failing check the branch does not require can be triaged too
   FAILURE_TRIAGE->PR_CLOSEOUT:                      # infra/flaky CI: re-run the check, not a repair attempt
     - {path: repair.classification, in: [ENVIRONMENT, TEST_DATA]}
   FINAL_REPORT->DONE:
