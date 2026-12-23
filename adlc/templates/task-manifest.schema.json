@@ -784,9 +784,32 @@
         "bug-fix-fast",
         "service-consolidation",
         "review-round",
-        "dependency-upgrade-fast"
+        "dependency-upgrade-fast",
+        "port",
+        "port-adapted"
       ],
       "description": "selects core/workflows/<task_type>.yaml; absent = test-automation (SDET assistant manifests)"
+    },
+    "port": {
+      "type": "object",
+      "description": "port tasks: a finished task's commits on another branch (adlc task port, adlc port)",
+      "required": ["from_task", "to", "commits", "applied", "route"],
+      "properties": {
+        "from_task": {"type": "string"},
+        "from_type": {"type": "string"},
+        "to": {"type": "string", "description": "remote/branch the change goes to"},
+        "branch": {"type": "string", "description": "the finished task's branch; a later commit on it is PRT-006"},
+        "source_base": {"type": "string"},
+        "source_head": {"type": "string"},
+        "commits": {"type": "array", "items": {"type": "string"}, "description": "oldest first"},
+        "applied": {"type": "array", "items": {"type": "string"}},
+        "route": {"enum": ["same", "adapted", "conflict"]},
+        "conflict": {"type": "object", "properties": {"commit": {"type": "string"}, "files": {"type": "array", "items": {"type": "string"}}}},
+        "source_reviewed": {"type": "boolean"},
+        "source_system_tests": {"type": "boolean", "description": "the finished task ran system tests, so port-adapted runs them again"},
+        "reuse": {"type": "array", "items": {"type": "string"}, "description": "the finished task's packets, read and not redone"},
+        "proof": {"type": "object", "description": "adlc port prove: the target commit, the test files and their hash, the command"}
+      }
     },
     "review_round": {
       "type": "object",

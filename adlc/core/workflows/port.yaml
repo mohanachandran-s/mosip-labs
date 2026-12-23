@@ -1,0 +1,15 @@
+task_type: port
+risk_tier: L1
+summary: A finished task's commits applied as they are on another branch (release to develop) - apply -> prove the fix there -> build, unit tests, secrets, scope -> commit and PR. No second analysis, design or review.
+path: [S0_BOOTSTRAP_CHECK, INTAKE, INPUT_VALIDATION, REPO_READY, IMPLEMENTATION, DETERMINISTIC_VALIDATION,
+       UNIT_INTEGRATION_TEST, QUALITY_GATE, COMMIT_PR, PR_CLOSEOUT, FINAL_REPORT, DONE]
+subtasks: [implementation, pr]
+required_gates: [reproduction, build, unit_tests, secrets, change_scope, token_budget]
+not_applicable_gates:
+  full_regression: the finished task compared it; the unit suite runs on this branch
+  deterministic_validation: the finished task passed it on the same lines; adlc port proves they are the same (PRT-005)
+notes: >-
+  Opened by `adlc task port`, never by `task new`: the comparison with the target picks the type. `adlc port apply` puts
+  the commits in the worktree uncommitted, `adlc port prove` runs the fix's test without and with the fix. The moment
+  the worktree is not the finished change as it was, the task becomes port-adapted (PRT-005). Gates, test results and
+  approvals of the finished task do not count here. DCO and branch scope run on the commit, as for every task.

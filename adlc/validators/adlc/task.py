@@ -47,7 +47,7 @@ KNOWN_TYPES = (
     "feature", "bug-fix", "refactor", "dependency-upgrade", "database-migration",
     "incident", "release", "test-automation", "module-onboarding", "documentation",
     "dev-tooling", "bug-fix-fast", "service-consolidation", "review-round",
-    "dependency-upgrade-fast",
+    "dependency-upgrade-fast", "port", "port-adapted",
 )
 
 
@@ -457,7 +457,8 @@ def _dirty_shared(doc: dict, task_id: str) -> str:
 def run(action: str, task_id: str | None = None, task_type: str | None = None,
         out: str | None = None, archive: str | None = None, base: str | None = None, branch: str | None = None,
         repos: list[str] | None = None, report: str | None = None, tracker_url: str | None = None,
-        inherit: str | None = None, from_jira: str | None = None, no_ticket: str | None = None) -> Result:
+        inherit: str | None = None, from_jira: str | None = None, no_ticket: str | None = None,
+        porting: bool = False) -> Result:
     res = Result("task", inputs={"action": action, "root": str(tasks_root())})
     if action == "close":
         return _close(task_id, report, res)
@@ -516,6 +517,10 @@ def run(action: str, task_id: str | None = None, task_type: str | None = None,
             return res.finish()
         if task_type not in KNOWN_TYPES:
             res.add("TSK-002", BLOCK, f"unknown type {task_type!r}: {', '.join(KNOWN_TYPES)}")
+            return res.finish()
+        if task_type in ("port", "port-adapted") and not porting:
+            res.add("TSK-002", BLOCK, f"a {task_type} task is opened from the finished task it carries over",
+                    remediation="adlc task port --id <id> --from <finished task> --to <remote/branch>")
             return res.finish()
         clones: list[Path] = []
         for r in repos or []:

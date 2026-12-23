@@ -36,7 +36,7 @@ import json
 import re
 from pathlib import Path
 
-from . import javalevel, proportion, review_round, systest, upgrade
+from . import javalevel, port, proportion, review_round, systest, upgrade
 from .result import BLOCK, INFO, WARN, Result
 from .usage import DUMP_RX, load_budget
 
@@ -416,6 +416,8 @@ def _baseline_unit(manifest_path: str, doc: dict, res: Result) -> None:
 
 def enforce(manifest_path: str, to_state: str, doc: dict, res: Result) -> None:
     src = doc.get("current_state")
+    if port.is_port(doc):
+        port.check_move(manifest_path, doc, to_state, res)                                     # I176
     if src == "IMPACT_ANALYSIS":
         _open_questions(manifest_path, doc, res)
         proportion.check_impact(packet_path(manifest_path, "IMPACT_ANALYSIS"), doc, res)      # I166
@@ -446,6 +448,8 @@ def enforce(manifest_path: str, to_state: str, doc: dict, res: Result) -> None:
             _require_branch_env(manifest_path, res)
         _require_full_regression(manifest_path, doc, res)
     if src == "QUALITY_GATE" and to_state == "COMMIT_PR":
+        if port.needs_system_tests(doc):
+            _require_system_tests(manifest_path, doc, res)
         if (doc.get("task_type") or "") == review_round.TASK_TYPE:
             review_round.check_done(doc, res)
             if review_round.needs_system_tests(doc):

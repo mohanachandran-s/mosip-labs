@@ -1,0 +1,15 @@
+# Which lines start a function, for `adlc port` (git diff -W). A repository's own .gitattributes wins over this file.
+*.java diff=java
+*.kt diff=kotlin
+*.py diff=python
+*.ts diff=javascript
+*.tsx diff=javascript
+*.js diff=javascript
+*.jsx diff=javascript
+*.cs diff=csharp
+*.go diff=golang
+*.rs diff=rust
+*.dart diff=dart
+*.sh diff=bash
+*.html diff=html
+*.css diff=css

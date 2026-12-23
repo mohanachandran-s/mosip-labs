@@ -38,6 +38,8 @@ by_task_type:              # recorded runs went past a flat 3M, so the cap follo
   test-automation: {per_task: 4000000, wall_min: 240}
   incident: {per_task: 2000000, wall_min: 180}
   release: {per_task: 2000000, wall_min: 180}
+  port: {per_task: 1500000, wall_min: 120}            # I176: a finished change on another branch
+  port-adapted: {per_task: 2500000, wall_min: 180}
   # I127: measured on PMS-, HOTLIST- and SYNCDATA-INTO-ADMIN (weighted): impact analysis 1.0-2.0M, design 1.2-3.9M,
   # the largest subagent 1.1-2.6M, packets 23-28k chars, implementation 22M (hotlist, 8 batches). With the defaults each
   # task opened with a budget exception and a `budget set`, a person's round trip with nothing to decide.

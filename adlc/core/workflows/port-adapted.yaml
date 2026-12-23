@@ -1,0 +1,13 @@
+task_type: port-adapted
+risk_tier: L2
+summary: A finished task's commits on another branch where the code differs or git reports a conflict - apply and resolve -> prove -> build, tests -> one review of the differences only -> commit and PR.
+path: [S0_BOOTSTRAP_CHECK, INTAKE, INPUT_VALIDATION, REPO_READY, IMPLEMENTATION, DETERMINISTIC_VALIDATION,
+       UNIT_INTEGRATION_TEST, IMPLEMENTATION_REVIEW, QUALITY_GATE, COMMIT_PR, PR_CLOSEOUT, FINAL_REPORT, DONE]
+subtasks: [implementation, review, pr]
+required_gates: [reproduction, build, unit_tests, deterministic_validation, coding_standards, secrets, change_scope, token_budget]
+not_applicable_gates:
+  full_regression: the unit suite runs on this branch; the system tests run again when the finished task ran them (SYS-001)
+notes: >-
+  Chosen by `adlc task port` when a changed function reads differently on the target, on a conflict, when the finished
+  task had no passed review, or later by `adlc port check`. The reviewer reads packets/IMPLEMENTATION.md, which adlc writes: the
+  differences, not the whole change. A target that needs another design is a normal task, not a port.

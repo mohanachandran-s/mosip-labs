@@ -9,6 +9,30 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 1.8.0
+
+MINOR. Two new task types, `port` and `port-adapted`. No rule changes for other tasks.
+
+**The same fix on a second branch (I176)**
+
+- A fix finished for a release branch was run again from intake for develop. `adlc task port --id <new> --from
+  <finished task> --to upstream/develop` opens a short task instead. It replays the finished commits on the target in
+  memory, before any branch exists, and picks the task type:
+  - `port`: every commit applies and the functions it touches read the same there. The fix's test without and with the
+    fix, build, unit tests, secrets, change scope, then DCO on the commit. No second analysis, design or review.
+  - `port-adapted`: the target differs in a changed function, a commit conflicts, the change writes a project version
+    the target does not have, or the finished task had no passed review. The same, plus one review of the differences
+    only, and the system tests when the finished task ran them.
+- Carried over: requirements, acceptance criteria, the confirmed ticket and the exact file list. Not carried over: a
+  gate, a test result, an exception, or an approval. The person is asked for the base branch, and for commit and push.
+- `adlc port apply` puts the commits in the worktree uncommitted and stops at a conflict; `adlc port prove -- <test>`
+  shows the fix's test fails on the target without the fix and passes with it (PRT-007); `adlc port check` compares
+  again. An edit after the port turns `port` into `port-adapted` (PRT-005), never the other way.
+- A commit the finished task gets later, for instance from its PR review, blocks the port at COMMIT_PR and FINAL_REPORT
+  until `adlc port apply` takes it, or the person says this branch does not need it (PRT-006).
+- Tried on functional-tests PR 2047 (release-1.8.x) and 2048 (develop): it found the document develop does not have,
+  and the comment that still named it. Needs git 2.40 or newer. One repository per port.
+
 ## 1.7.0
 
 MINOR. Fixes from two service consolidations (PMS, then hotlist and syncdata, into admin-services), ported from the

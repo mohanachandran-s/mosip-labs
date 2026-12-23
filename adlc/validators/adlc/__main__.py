@@ -391,7 +391,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--type", dest="task_type")
     p = sub.add_parser("task")
     p.add_argument("action", choices=["list", "status", "resume", "new", "start", "export", "import",
-                                      "activate", "deactivate", "worktree", "close", "stop"])
+                                      "activate", "deactivate", "worktree", "close", "stop", "port"])
+    p.add_argument("--to", dest="task_to", help="for port: the remote branch the finished change goes to, e.g. upstream/develop")
+    p.add_argument("--commit", dest="task_commits", action="append", default=[],
+                   help="for port: a commit of the finished task, oldest first (repeat); default: its base to its branch")
     p.add_argument("--report", dest="task_report", help="for close: the final report file (final_report_ref)")
     p.add_argument("--id", dest="task_id")
     p.add_argument("--base", dest="task_base", help="for worktree: upstream ref to cut the branch from, e.g. upstream/develop")
@@ -401,7 +404,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="for `new`: a clone the task changes (repeat; first = primary). Fills scope.repositories, "
                         "keeps the task in <first clone>/.adlc-work/tasks")
     p.add_argument("--out", dest="task_out", help="for export: directory or .zip")
-    p.add_argument("--from", dest="task_from", help="for import: directory or .zip")
+    p.add_argument("--from", dest="task_from", help="for import: directory or .zip; for port: the finished task's id")
     p.add_argument("--tracker-url", dest="tracker_url", help="for new: link this ticket URL on the new manifest")
     p.add_argument("--from-jira", dest="from_jira", help="for new: Jira issue URL")
     p.add_argument("--no-ticket", dest="no_ticket", help="for new: reason there is no ticket")
@@ -598,6 +601,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--approver", dest="up_approver", default="", help="approve: the person who will run the batch")
     p.add_argument("--base", dest="up_base", default="", help="approve: the upstream base branch, e.g. upstream/develop")
     p.add_argument("--reason", dest="up_reason", default="", help="widen: what the fast path could not cover")
+    p = sub.add_parser("port", help="port task: put the finished commits in the worktree, prove the fix on this branch, "
+                                    "compare again, or show where it stands (opened by adlc task port)")
+    p.add_argument("action", choices=["apply", "prove", "check", "show"]); task_arg(p)
+    p.add_argument("--resolved", dest="port_resolved", action="store_true", help="apply: the conflict in the worktree is resolved")
+    p.add_argument("--cwd", dest="port_cwd", help="prove: folder inside the repository to run in")
+    p.add_argument("--timeout", dest="port_timeout", type=float, metavar="MINUTES", help="prove: per run")
     p = sub.add_parser("limitation", help="limitation add: a known limitation and its follow-up")
     p.add_argument("action", choices=["add"]); task_arg(p)
     p.add_argument("--lim", required=True, help="limitation id, e.g. KL-PYSDK-001"); p.add_argument("--text")
@@ -948,6 +957,9 @@ def main(argv: list[str] | None = None) -> int:
             res = skill_surface.run()
         elif a.cmd == "start":
             res = task.run("start", a.task_id, a.task_type)
+        elif a.cmd == "task" and a.action == "port":
+            from . import port
+            res = port.new(a.task_id, a.task_from, a.task_to, a.task_commits)
         elif a.cmd == "task":
             res = task.run(a.action, a.task_id, a.task_type, getattr(a, "task_out", None), getattr(a, "task_from", None),
                            a.task_base, a.task_branch, a.task_repos, a.task_report, getattr(a, "tracker_url", None),
@@ -960,7 +972,7 @@ def main(argv: list[str] | None = None) -> int:
             from . import slices
             res = slices.run(a.action, a.manifest, units=a.units, unit_id=a.slice_id, mode=a.mode, text=a.text,
                              repo=a.repo, base=a.base, packet=a.packet, heading=a.heading, to=a.rewind_to, note=a.note)
-        elif a.cmd in ("status", "review", "approval", "limitation", "tracker", "exclude", "ac", "budget", "scope", "decision", "decide", "packet", "refs", "round", "upgrade", "pr",
+        elif a.cmd in ("status", "review", "approval", "limitation", "tracker", "exclude", "ac", "budget", "scope", "decision", "decide", "packet", "refs", "round", "upgrade", "port", "pr",
                        "fresh-review", "as-built",
                        "results", "impl", "triage", "input-readiness", "quality-gate", "paths", "batch", "test-plan"):
             from . import records
@@ -995,6 +1007,11 @@ def main(argv: list[str] | None = None) -> int:
                     res = upgrade.widen(path, a.up_reason)
                 else:
                     res = (upgrade.find_baseline if a.action == "baseline" else upgrade.show_class)(path)
+            elif a.cmd == "port":
+                from . import port
+                res = (port.apply(path, a.port_resolved) if a.action == "apply" else port.check(path) if a.action == "check"
+                       else port.show(path) if a.action == "show"
+                       else port.prove(path, command, a.port_cwd, a.port_timeout))
             elif a.cmd == "round":
                 from . import review_round
                 if a.action == "plan" and a.rr_write:

@@ -150,7 +150,7 @@ def _scratch(path: str, cwd: str | None) -> bool:
 
 
 def _adlc_wrapped(low: str) -> bool:
-    return bool(re.search(r"adlc(\.py)?(\s+\S+){0,8}\s+(run|clip)\b", low))
+    return bool(re.search(r"adlc(\.py)?(\s+\S+){0,8}\s+(run|clip|port\s+prove)\b", low))
 
 
 NESTED_SHELL = re.compile(r"(^|[\s;&|])(bash|sh|zsh|pwsh|powershell|cmd)(\.exe)?\s+(-\w*c|/c|-command)\b|\beval\b"

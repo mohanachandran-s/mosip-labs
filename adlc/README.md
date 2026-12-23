@@ -853,7 +853,7 @@ flowchart LR
 
     R["Request"] --> SP{"adlc split"}
     SP --> FULL["Full path<br/>feature · bug-fix · refactor<br/>dependency-upgrade · database-migration<br/>test-automation · release"]
-    SP --> SHORT["Short path<br/>dependency-upgrade-fast<br/>bug-fix-fast · dev-tooling<br/>documentation · incident<br/>module-onboarding"]
+    SP --> SHORT["Short path<br/>dependency-upgrade-fast<br/>bug-fix-fast · dev-tooling<br/>documentation · incident<br/>module-onboarding<br/>port · port-adapted"]
     SP --> MERGE["service-consolidation<br/>one decision per clash"]
     class R c0
     class SP c1
@@ -882,6 +882,8 @@ flowchart LR
 | `dev-tooling` | L1 | 13 | scripts, compose and docs; smoke checks, not the feature acceptance loop | secrets, change scope, token budget |
 | `bug-fix-fast` | L1 | 12 | confirmed root cause: failing test, fix, one review. A wider fix uses `bug-fix` | reproduction, unit, secrets, change scope, token budget |
 | `review-round` | L2 | 14 | the comments of one review fixed together: the person closes the round, a design comment gets its own task, the API rigs run only for a behaviour comment (`adlc round`) | build, unit, deterministic, coding standards, secrets, change scope, token budget |
+| `port` | L1 | 12 | a finished change on another branch (release to develop) that applies as it is: no second analysis, design or review (`adlc task port`) | reproduction, build, unit, secrets, change scope, token budget |
+| `port-adapted` | L2 | 13 | the same where the target differs or conflicts: one review of the differences only; system tests when the finished task ran them | reproduction, build, unit, deterministic, coding standards, secrets, change scope, token budget |
 | `service-consolidation` | L3 | 21 | two services into one deployable with no behaviour change: everything `refactor` proves, plus a decision for each clash (Helm, beans, properties, schedulers, URLs, rollback, local run) when leaving DESIGN, `compatibility` / `config-merge` / `beans` evidence, and a local run with mocks when `local_run` asks for one | design, build, unit, diff coverage, component, deterministic, coding standards, test integrity, full regression, system tests, secrets, change scope |
 
 A request that mixes types takes the stricter template or is split (`adlc split` flags a refactor plus a dependency upgrade). The risk tier comes from the template
@@ -1628,6 +1630,7 @@ flowchart TB
 | `round` | RVR-001..011 | a `review-round` task's points, discussed first: `add --comment <id> --summary <t> --class local\|code\|behaviour\|design [--impact <area>] [--file <path>]`, `agree --fix <what> --why <why> [--summary <as agreed>]`, `drop --why <why not>`, `defer --follow-up <task> --why <direction>`, `list`, `close --approver <person> --reason <r>` (the person, when the review is complete; the round cannot start coding before it), `resolve --comment <id> --status fixed\|replied --note <commit or reply>`, `plan` (steps and typical minutes from earlier tasks) |
 | `upgrade deps` | JLV-001..010 | a Java level change, on both upgrade types: the class-file level of every resolved, packaged and runtime-loaded jar and the Java of the image, against `--target`. Own jars (`own_groups` in the pack) left below it, unpublished versions, jars newer than the image, undeclared runtime jars and records from another JDK block the commit |
 | `upgrade` | UPG-001..006 | a `dependency-upgrade-fast` task: `classify` (build-only, runtime, or outside the fast path, with the reasons), `approve --approver <person> --base <remote>/<branch>` (the plan, base, commit and push approvals in one file for `approval batch`), `baseline` (an earlier system run of the same files as the base), `widen --reason <why>` (to the full `dependency-upgrade`, keeping the records) |
+| `task port` / `port` | PRT-001..009 | `task port --id <new> --from <finished task> --to <remote/branch> [--commit <sha>]` replays the finished commits on the target in memory and opens a `port` or `port-adapted` task. `port apply [--resolved]` puts them in the worktree uncommitted, with the message for COMMIT_PR; `port prove [--cwd <dir>] -- <test command>` runs the fix's test on the target without and with the fix; `port check` compares again and writes the reviewer's packet; `port show`. PRT-005: not the finished change as it was. PRT-006: the finished task got a later commit |
 | `review` / `approval` / `limitation` / `tracker` / `ac` / `paths` / `decision` / `batch` | REC-001..005 | write records through a command. `review record` accepts `PASS_CONDITIONAL` with `--condition` and `--evidence`. `approval add --for standing` names gates and an expiry. `approval add` runs from the main session after the person said yes, and their Allow on the hook prompt is the approval (APR-003). `approval request` waits 30 minutes and then becomes a refusal; `approval list` prints what is still open; `task stop` cancels those requests. `wall_min` pauses while the task is in `WAITING_FOR_USER` or a `wait:` step. `ac add` requires `WHEN <event> THE SYSTEM SHALL <response>`; `ac amend --ac <id> --text <t> --by <person> --reason <r>` restates one the person changed and keeps the old text in `amended[]`. `decision add/reopen` and `ac amend` are person decisions under APR-003 too. `approval add --exception --gate <g>` implies `--for gate_exception` and scope `<g>`. `tracker preview` lists what a write would create. `paths set` / `paths base`, `decision add`, `batch record` |
 | `ci-coverage` | CIC-001..003 | test suites the task ran that no CI workflow runs (checked on the move to FINAL_REPORT) |
 | `resume` | TSK-009 | `adlc resume [<id>]`: writes `HANDOVER.md` from the manifest (state, open findings, attempts, next commands) and makes the task active; run it instead of writing a hand-over |
@@ -1754,6 +1757,12 @@ python -m adlc creds restore --into <worktree>/api-test/src/main/resources/confi
 # at COMMIT_PR: which files moved, which are new, and why each new or edited source file exists, for the PR description
 python -m adlc review-guide --repo <worktree> --base <base_commit> \
     --out .adlc-work/tasks/<id>/packets/reviewer-guide.md --why .adlc-work/tasks/<id>/packets/reviewer-why.yaml
+
+# the same fix on another branch: carry the finished task over, do not start again
+python -m adlc task port --id MOSIP-1-DEV --from MOSIP-1 --to upstream/develop     # says which route, and why
+python -m adlc task worktree --id MOSIP-1-DEV --base upstream/develop --branch MOSIP-1-develop   # after the person's base_branch approval
+python -m adlc port apply --id MOSIP-1-DEV            # at IMPLEMENTATION; after a conflict: edit, then --resolved
+python -m adlc port prove --id MOSIP-1-DEV -- mvn -B -Dtest=TheFixTest test
 
 # review comments on finished work: one review-round task per review, never one task per comment
 # discuss each point with the person first; only the points they agree with are fixed, after they close the discussion
@@ -2191,7 +2200,7 @@ adlc/
 ├── core/
 │   ├── principles.md            39 rules (18 from the SDET pilot, 21 for the full SDLC)
 │   ├── workflow.yaml            the state machine, guards, forced escalation, linked changes
-│   ├── workflows/               feature · bug-fix · bug-fix-fast · review-round · refactor · dependency-upgrade · dependency-upgrade-fast · database-migration · incident · release · test-automation · module-onboarding · documentation · dev-tooling · service-consolidation
+│   ├── workflows/               feature · bug-fix · bug-fix-fast · review-round · port · port-adapted · refactor · dependency-upgrade · dependency-upgrade-fast · database-migration · incident · release · test-automation · module-onboarding · documentation · dev-tooling · service-consolidation
 │   ├── models.yaml              default model for every state (top / opus); a module overrides one state in its own .adlc/models.yaml
 │   ├── dependency-policy.yaml   removed symbols and end-of-life majors (`adlc practice`)
 │   ├── principles.summary.md    the short form read after INTAKE
