@@ -17,6 +17,7 @@
   RGD-002  --defer: the record has no unapproved new break, cannot be read, or the bug key does not fit   BLOCK
   RGD-003  --defer --class CODE_UNDER_CHANGE: what the change broke is fixed, not deferred (MAN-014)      BLOCK
   RGD-004  --waive --repo/--base: the diff changes code, so it is recorded as user_waiver, not no_code_change  INFO
+  RGD-005  --waive on a change that touches security with no 401/403 smoke yet: MAN-024 will still ask  WARN
 """
 from __future__ import annotations
 
@@ -100,6 +101,10 @@ def run(manifest_path: str, mode: str, approver: str | None, reason: str | None,
         from .manifest import stamp_manifest
         stamp_manifest(manifest_path)
         res.inputs["kind"] = kind
+        from .manifest import SMOKE_FIX, smoke_needed
+        if smoke_needed(manifest_path, doc):                                   # I173: say it with the waiver
+            res.add("RGD-005", WARN, "the change touches security: with the suite waived, the move to COMMIT_PR still "
+                    "needs a real-stack role smoke that asserts 401/403 (MAN-024)", remediation=SMOKE_FIX)
         res.summary = f"full_regression waived ({kind}) by {approver}"
         return res.finish()
     if mode == "defer":

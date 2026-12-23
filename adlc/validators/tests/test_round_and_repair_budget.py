@@ -88,3 +88,25 @@ def test_the_closed_list_drafts_the_plan(tmp_path):
     from adlc import packets
     packets._plan_test_cadence(m, res)
     assert not any(f.rule_id == "PLN-001" for f in res.findings)                  # no full run per batch
+
+
+def test_a_security_repair_is_told_about_the_smoke_with_the_carry_line(tmp_path, monkeypatch):
+    hist = [{"from": "PR_CLOSEOUT", "to": "FAILURE_TRIAGE", "at": "2026-12-23T08:45:00Z"}]
+    d = doc(task_id="ARCH", task_type="refactor", current_state="QUALITY_GATE", state_history=hist,
+            gates=[{"gate": "system_tests", "status": "FAIL"}])
+    m = write(tmp_path, d)
+    monkeypatch.setattr(manifest, "touches_security", lambda _d: True)
+    f = next(f for f in manifest.transition(m, "COMMIT_PR").findings
+             if f.rule_id == "MAN-012" and "system_tests" in f.message)
+    assert "role smoke (MAN-024)" in f.remediation and "--expect 401" in f.remediation
+    (Path(m).parent / "evidence").mkdir(exist_ok=True)
+    (Path(m).parent / "evidence/smoke.json").write_text(json.dumps({"command": "s", "exit_code": 0,
+                                                                     "expects": ["401", "403"]}), encoding="utf-8")
+    f = next(f for f in manifest.transition(m, "COMMIT_PR").findings
+             if f.rule_id == "MAN-012" and "system_tests" in f.message)
+    assert "MAN-024" not in f.remediation                                        # the smoke is already there
+    monkeypatch.setattr(manifest, "touches_security", lambda _d: False)
+    (Path(m).parent / "evidence/smoke.json").unlink()
+    f = next(f for f in manifest.transition(m, "COMMIT_PR").findings
+             if f.rule_id == "MAN-012" and "system_tests" in f.message)
+    assert "MAN-024" not in f.remediation                                        # nothing security-related

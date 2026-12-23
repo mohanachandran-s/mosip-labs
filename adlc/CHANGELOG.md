@@ -203,6 +203,10 @@ in progress continue; one past DESIGN does not need the new decisions until it r
 - **ADLC's own files stay out of product PRs (I166).** `.adlc/` and `.claude/` added or edited in a 1.7.0 task's
   change is refused (SCP-008); they go in `.git/info/exclude`, and only an approval `ship_adlc_files` naming them,
   in a task of its own, ships them. Deleting them is allowed.
+- **A security repair hears about the role smoke with the waiver, not after it (I173).** When a refactor's repair
+  touches security or exception handling and no passing 401/403 smoke is recorded, the MAN-012 carry-over line for
+  system_tests/full_regression and `adlc regression-decision --waive` (RGD-005 WARN) now say that the move to
+  COMMIT_PR will still need it, with the command: the person had waived the rigs and only then met MAN-024.
 - **A role smoke can satisfy MAN-024, and the hand-over before a compact finishes (B219, B220).** MAN-024 looked for
   the text 401/403 in a smoke record, but an `adlc run` record holds the command and exit code, not the output, and
   the fix it printed (`--kind system`) was refused by EVD-020: a passing 16-check role smoke could never pass it. Now

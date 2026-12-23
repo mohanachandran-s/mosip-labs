@@ -739,7 +739,7 @@ def _gate_home(name: str) -> str:
     return ""
 
 
-def _required_gates(ctx: Ctx, res: Result, rule: str = "MAN-012") -> None:
+def _required_gates(ctx: Ctx, res: Result, rule: str = "MAN-012", manifest_path: str = "") -> None:
     excepted = {e.get("gate") for e in ctx.doc.get("exceptions", [])
                 if all(e.get(k) for k in APPROVAL_FIELDS) and not e.get("test_ids") and not e.get("removed_at")
                 and not foreign(e) and exception_live(e, ctx.doc)}
@@ -774,6 +774,8 @@ def _required_gates(ctx: Ctx, res: Result, rule: str = "MAN-012") -> None:
                    f"--exception --gate {name} --approver \"<person>\" --reason \"repair after PR_CLOSEOUT: <files>; "
                    f"reviewers: <runtime reach>\" --scope \"{tid} {name} carried across the repair\" "
                    f"--no-follow-up \"the next task's run covers it\"")
+            if name in ("system_tests", "full_regression") and manifest_path and smoke_needed(manifest_path, ctx.doc):
+                fix += f"; the repair touches security, so carrying or waiving it still needs a role smoke (MAN-024): {SMOKE_FIX}"
         res.add(rule, BLOCK, f"required gate {name} is {status or 'not recorded'}{detail}", remediation=fix)
 
 
@@ -1039,7 +1041,7 @@ def transition(manifest_path: str, to_state: str) -> Result:
     if to_state == "IMPLEMENTATION_REVIEW" and ctx.idx(src) < ctx.idx(to_state):
         _consolidation_evidence(manifest_path, doc, res)
     if to_state == "COMMIT_PR":
-        _required_gates(ctx, res)
+        _required_gates(ctx, res, manifest_path=manifest_path)
         from . import freshness
         freshness.enforce(doc, res)
         _worktree_agrees(doc, res)
@@ -1543,6 +1545,26 @@ def _refactor_smoke(manifest_path: str, doc: dict, res: Result) -> None:
     from .systest import BEHAVIOUR_PRESERVING
     if doc.get("task_type") not in BEHAVIOUR_PRESERVING or not _waived_suite_gates(doc):
         return
+    if not touches_security(doc):
+        return
+    if not smoke_proved(manifest_path):
+        res.add("MAN-024", BLOCK, "refactor touches security or exception handling and waives system_tests or full_regression: "
+                "record a real-stack smoke that asserts 401/403", remediation=SMOKE_FIX)
+
+
+SMOKE_FIX = ("adlc run --kind smoke --expect 401 --expect 403 --out <task>/evidence/smoke.json -- "
+             "<script that calls the stack and exits non-zero when a status differs>")
+
+
+def smoke_needed(manifest_path: str, doc: dict) -> bool:
+    """I173: whether waiving or carrying the suite would still leave MAN-024 asking for a role smoke, so the person
+    is told with the waiver line, not after it."""
+    from .systest import BEHAVIOUR_PRESERVING
+    return (doc.get("task_type") in BEHAVIOUR_PRESERVING and touches_security(doc)
+            and not smoke_proved(manifest_path))
+
+
+def touches_security(doc: dict) -> bool:
     touched = False
     for entry in (doc.get("scope") or {}).get("repositories") or []:
         path = entry.get("path") or ""
@@ -1559,19 +1581,14 @@ def _refactor_smoke(manifest_path: str, doc: dict, res: Result) -> None:
             continue
         if any(re.search(r"(?i)(security|exception|auth)", p) for p in names):
             touched = True
-    if not touched:
-        return
+    return touched
+
+
+def smoke_proved(manifest_path: str) -> bool:
     folder = Path(manifest_path).parent / "evidence"
-    proved = False
-    if folder.is_dir():
-        for path in list(folder.glob("smoke*.json")) + list(folder.glob("system-tests*.json")):
-            if _smoke_proves(path):
-                proved = True
-    if not proved:
-        res.add("MAN-024", BLOCK, "refactor touches security or exception handling and waives system_tests or full_regression: "
-                "record a real-stack smoke that asserts 401/403",
-                remediation="adlc run --kind smoke --expect 401 --expect 403 --out <task>/evidence/smoke.json -- "
-                            "<script that calls the stack and exits non-zero when a status differs>")
+    if not folder.is_dir():
+        return False
+    return any(_smoke_proves(p) for p in list(folder.glob("smoke*.json")) + list(folder.glob("system-tests*.json")))
 
 
 def _smoke_proves(path: Path) -> bool:
