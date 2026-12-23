@@ -404,7 +404,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--from", dest="task_from", help="for import: directory or .zip")
     p.add_argument("--tracker-url", dest="tracker_url", help="for new: link this ticket URL on the new manifest")
     p.add_argument("--from-jira", dest="from_jira", help="for new: Jira issue URL")
-    p.add_argument("--no-ticket", dest="no_ticket", help="for new: reason there is no ticket")
+    p.add_argument("--no-ticket", dest="no_ticket", help="no longer accepted: every task needs a ticket")
     p.add_argument("--inherit", dest="inherit_from", help="for new: copy the base-branch and worktree approvals from this task id (nothing else)")
     p = sub.add_parser("queue", help="one Jira bug after another; the next starts when this pull request is recorded")
     p.add_argument("action", choices=["add", "status", "next", "pr", "note", "park", "resume"])
@@ -485,12 +485,14 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("exclude", help="the person: add one pattern to the task repository's .git/info/exclude (I164)")
     p.add_argument("action", choices=["add"]); task_arg(p)
     p.add_argument("--pattern", dest="ex_pattern", required=True); p.add_argument("--approver"); p.add_argument("--reason")
-    p = sub.add_parser("tracker", help="tracker link, waive, or preview")
-    p.add_argument("action", choices=["waive", "link", "preview"]); task_arg(p)
+    p = sub.add_parser("tracker", help="tracker link, state, preview, or waive --subtasks")
+    p.add_argument("action", choices=["waive", "link", "preview", "state"]); task_arg(p)
     p.add_argument("--approver"); p.add_argument("--reason")
     p.add_argument("--scope", default="this task"); p.add_argument("--subtasks", action="store_true")
     p.add_argument("--key"); p.add_argument("--url")
     p.add_argument("--title", help="for link: the ticket's title")
+    p.add_argument("--state", dest="tracker_state", choices=["open", "closed"],
+                   help="for link and state: whether the ticket is open; a GitHub issue is read with gh")
     p.add_argument("--system", dest="tracker_system", choices=["github", "jira"],
                    help="for link: the tracker; derived from --url (github.com/.../issues/N, .../browse/KEY-1) when left out")
     p = sub.add_parser("budget", help="budget set: the person sets this task's usage limits (per_subagent, "
@@ -737,7 +739,8 @@ def main(argv: list[str] | None = None) -> int:
                     allow = [x for x in a.allow if any(x.lower().startswith(p) or p.startswith(x.lower())
                                                        for p in approved)] + approved
                     skipped = [x for x in a.allow if x not in allow]
-                res = branch.run(repo, upstream, base, keys, allow, a.pr_repo, a.pr_base, a.upstream_repo)
+                res = branch.run(repo, upstream, base, keys, allow, a.pr_repo, a.pr_base, a.upstream_repo,
+                                 prefix=not a.manifest or branch.prefix_required(a.manifest))
                 if a.manifest and skipped:
                     res.add("BR-006", "INFO", f"--allow {', '.join(skipped)} ignored: no foreign_commit approval names "
                             "it (B145)")
@@ -1023,7 +1026,10 @@ def main(argv: list[str] | None = None) -> int:
             elif a.cmd == "exclude":
                 res = records.exclude_add(path, a.ex_pattern, a.approver or "", a.reason or "")
             elif a.cmd == "tracker" and a.action == "link":
-                res = records.tracker_link(path, a.key or "", a.url or "", a.approver or "", a.title, a.tracker_system)
+                res = records.tracker_link(path, a.key or "", a.url or "", a.approver or "", a.title, a.tracker_system,
+                                           a.tracker_state)
+            elif a.cmd == "tracker" and a.action == "state":
+                res = records.tracker_state(path, a.tracker_state)
             elif a.cmd == "tracker" and a.action == "preview":
                 res = records.tracker_preview(path)
             elif a.cmd == "tracker":
@@ -1297,7 +1303,7 @@ def _approval_batch(a) -> Result:
         if not argv or len(argv) < 2 or argv[1] not in allowed.get(argv[0], ()) or argv[1:].count("--id") != 1 \
                 or argv[argv.index("--id") + 1] != a.task_id or "--manifest" in argv or "--json" in argv \
                 or "--lines" in argv or ops or any("`" in w or "$(" in w for w in words):
-            res.add("REC-001", BLOCK, f"line {n} is not one `approval add|remove`, `budget set`, `tracker waive`, `round close` or `exclude add` command "
+            res.add("REC-001", BLOCK, f"line {n} is not one `approval add|remove`, `budget set`, `tracker waive --subtasks`, `round close` or `exclude add` command "
                                       f"with --id {a.task_id}: {text[:100]}")
             return res.finish()
         plan.append((n, argv))

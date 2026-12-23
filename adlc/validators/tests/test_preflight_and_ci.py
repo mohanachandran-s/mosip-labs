@@ -25,7 +25,7 @@ def ids(res):
 
 def task(tmp_path, **over):
     d = skeleton("T", over.pop("task_type", "feature"))
-    d["tracker"] = {"system": "jira", "key": "MOSIP-1", "confirmed_by": "mohan", "closure": {"status": "declined", "reason": "r"},
+    d["tracker"] = {"system": "jira", "key": "MOSIP-1", "state": "open", "confirmed_by": "mohan", "closure": {"status": "declined", "reason": "r"},
                     "subtasks": [{"kind": k, "key": f"MOSIP-{i}", "closure": {"status": "declined", "reason": "r"}}
                                  for i, k in enumerate(("testcase", "automation", "implementation", "testing", "review", "pr"), 2)]}
     d["requirements"] = {"source_refs": ["MOSIP-1"], "acceptance_criteria": [{"id": "AC-1", "text": AC}], "open_ambiguities": 0}
@@ -129,7 +129,7 @@ def test_next_lists_every_precondition_without_a_rejected_attempt(tmp_path):
 def test_next_says_ok_for_what_holds_and_reports_forced_escalation(tmp_path):
     m = task(tmp_path, current_state="INPUT_VALIDATION", gates=[{"gate": "input_readiness", "status": "PASS"}])
     text = manifest.next_report(str(m)).to_text()
-    assert "ok  gate input_readiness eq 'PASS'" in text and "ok  tracker ticket or waiver" in text and ": READY" in text
+    assert "ok  gate input_readiness eq 'PASS'" in text and "ok  tracker ticket linked and confirmed" in text and ": READY" in text
     n = task(tmp_path, current_state="FAILURE_TRIAGE", repair={"attempt_count": 0, "dev_attempt_count": 3, "classification": "CODE_UNDER_CHANGE",
              "attempt_history": [{"attempt": i, "track": "dev", "hypothesis": "h", "changed_files": [], "outcome": "o"} for i in (1, 2, 3)]})
     res = manifest.next_report(str(n))

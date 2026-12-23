@@ -15,7 +15,7 @@ version: 2
 states:
   S0_BOOTSTRAP_CHECK:        {next: [INTAKE]}                       # tools.yaml capabilities for this task type
   INTAKE:                    {next: [INPUT_VALIDATION]}             # classify task_type + risk_tier, create manifest
-  INPUT_VALIDATION:          {next: [REQUIREMENT_ANALYSIS]}         # tracker ticket linked, created on approval, or waived
+  INPUT_VALIDATION:          {next: [REQUIREMENT_ANALYSIS]}         # tracker ticket linked, or created on approval; open
   REQUIREMENT_ANALYSIS:      {next: [ACCEPTANCE_REVIEW]}
   ACCEPTANCE_REVIEW:         {next: [REQUIREMENT_ANALYSIS, IMPACT_ANALYSIS]}
   IMPACT_ANALYSIS:           {next: [DESIGN]}
@@ -119,7 +119,7 @@ transition_guards:
     - {path: final_report_ref, ne: ""}
     - any_of:                                     # closure comment on the tracker ticket: posted on approval, or declined
         - {path: tracker.closure.status, in: [posted, declined]}
-        - {path: tracker.waived.approver, ne: ""}
+        - {path: tracker.waived.approver, ne: ""}   # only a task started before 1.8.0 (MAN-017)
     - any_of:                                     # no task worktree left behind (principle 9)
         - {path: workspace.open_worktrees, eq: 0}
         - {path: workspace.checkout_mode, eq: single}
@@ -127,8 +127,10 @@ transition_guards:
 # Tracker ticket before any design or code (INPUT_VALIDATION). `adlc manifest` applies this guard to EVERY move into a
 # state after INPUT_VALIDATION, on every template's path, so a task already past it is caught at its next move and a
 # WAITING_FOR_USER resume cannot skip it (MAN-017). Holds when a GitHub issue or Jira item is linked and a human confirmed
-# it (found in the request, branch, commits or a search; or created by ADLC Framework on approval `create_tracker_item`), or a
-# human waived it with a reason. MAN-017 also checks the tracker block itself (key format, creation approval, waiver).
+# it (found in the request, branch, commits or a search; or created by ADLC Framework on approval `create_tracker_item`).
+# The ticket cannot be waived: MAN-017 accepts a waiver only on a task started before 1.8.0. MAN-017 also checks the
+# tracker block itself (key format, creation approval) and that the ticket is open: a closed one is reopened on approval
+# `reopen_tracker_item`.
 tracker_guard:
   any_of:
     - all_of: [{path: tracker.key, ne: ""}, {path: tracker.confirmed_by, ne: ""}]
@@ -137,7 +139,7 @@ tracker_guard_after: INPUT_VALIDATION
 
 # Subtasks under the ticket (SDET plan 7.5). On a template whose path has GITHUB_PLANNING, every move into a later state
 # needs one `tracker.subtasks[]` entry per kind below (a template's `subtasks` overrides the list), each linked or created
-# on approval `create_tracker_subtasks`, unless the ticket or the subtasks were waived by a human (MAN-018).
+# on approval `create_tracker_subtasks`, unless the subtasks were waived by a human (MAN-018).
 # FINAL_REPORT -> DONE needs every subtask's closure comment posted on approval `tracker_comment` or declined (MAN-018).
 subtask_kinds: [testcase, implementation, testing, review, pr]
 

@@ -78,7 +78,7 @@ def skeleton(task_id: str, task_type: str) -> dict:
         "gates": [],
         "approvals": [],
         "evidence_refs": [],
-        "tracker": {},                      # INPUT_VALIDATION: linked, created on approval, or waived (MAN-017)
+        "tracker": {},                      # INPUT_VALIDATION: linked, or created on approval (MAN-017)
         "github": {"issue": None, "subtasks": [], "pull_request": None},
     }
     from . import slices
@@ -561,8 +561,9 @@ def run(action: str, task_id: str | None = None, task_type: str | None = None,
             doc["exceptions"] = [{**e, "inherited_from": inherit} for e in src.get("exceptions") or []
                                  if e.get("gate") in INHERITABLE_GATES and not e.get("removed_at")]
             doc["inherited_from"] = inherit
-        if from_jira and no_ticket:
-            res.add("TSK-002", BLOCK, "pass either --from-jira or --no-ticket, not both")
+        if no_ticket:
+            res.add("TSK-002", BLOCK, "every task needs a ticket: --no-ticket is no longer accepted",
+                    remediation="create the task without it, then link or create the ticket at INPUT_VALIDATION")
             return res.finish()
         from datetime import datetime, timezone
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -574,9 +575,6 @@ def run(action: str, task_id: str | None = None, task_type: str | None = None,
         if from_jira:
             key = from_jira.rstrip("/").rsplit("/", 1)[-1]
             doc["tracker"] = {"system": "jira", "url": from_jira, "key": key, "linked_at": stamp}
-        if no_ticket:
-            doc["tracker"] = {"waived": {"action": "tracker_waiver", "approver": "user", "approver_type": "human",
-                                         "reason": no_ticket, "scope": "no ticket", "timestamp": stamp}}
         if inherit and doc.get("tracker"):
             from .records import inherit_subtasks_waiver
             carried = inherit_subtasks_waiver(doc)

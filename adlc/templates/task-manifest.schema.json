@@ -572,7 +572,7 @@
     },
     "tracker": {
       "type": "object",
-      "description": "The GitHub issue or Jira item this task belongs to, settled at INPUT_VALIDATION before any design or code (core/workflow.yaml tracker_guard, MAN-017): linked after the user confirmed it, created by ADLC Framework on approval create_tracker_item, or waived by a human with a reason.",
+      "description": "The GitHub issue or Jira item this task belongs to, settled at INPUT_VALIDATION before any design or code (core/workflow.yaml tracker_guard, MAN-017): linked after the user confirmed it, or created by ADLC Framework on approval create_tracker_item. It cannot be waived.",
       "properties": {
         "system": {
           "enum": [
@@ -582,7 +582,7 @@
         },
         "key": {
           "type": "string",
-          "description": "github: owner/repo#N (or #N on the primary upstream repo); jira: PROJ-123. Task commit subjects carry it (adlc branch BR-002); the PR title/body link it"
+          "description": "github: owner/repo#N (or #N on the primary upstream repo); jira: PROJ-123. Task commit subjects and the PR title start with it (GRD-024, BR-009, GRD-009); the PR body links it"
         },
         "url": {
           "type": "string"
@@ -615,9 +615,23 @@
         "linked_at": {
           "type": "string"
         },
+        "state": {
+          "enum": [
+            "open",
+            "closed"
+          ],
+          "description": "the ticket's state as last read (adlc tracker state); closed stops the task until the person agrees to reopen it (MAN-017)"
+        },
+        "state_at": {
+          "type": "string"
+        },
+        "reopened": {
+          "type": "object",
+          "description": "who agreed to reopen a closed ticket (approval reopen_tracker_item): approver, reason, at"
+        },
         "waived": {
           "$ref": "#/$defs/approval",
-          "description": "the user declined a ticket: action tracker_waiver, approver, reason, scope, timestamp"
+          "description": "only on a task started before 1.8.0: the user declined a ticket (MAN-017)"
         },
         "closure": {
           "type": "object",

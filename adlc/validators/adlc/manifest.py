@@ -16,7 +16,9 @@
   MAN-015  a gate in the template's `no_silent_na` is NOT_APPLICABLE without an attributed exception
   MAN-016  WARN: the task started on another ADLC Framework version than the one running now (read CHANGELOG.md between
            the two before the next transition; the task keeps its records)
-  MAN-017  tracker ticket: a move past INPUT_VALIDATION without a confirmed GitHub issue / Jira key or a human waiver
+  MAN-017  tracker ticket: a move past INPUT_VALIDATION without a confirmed GitHub issue / Jira key. The ticket cannot be
+           waived (a waiver on a task started before 1.8.0 still counts); a ticket recorded closed, or, from 1.8.0,
+           with no recorded state (`adlc tracker state`)
            (core/workflow.yaml tracker_guard); a key that does not fit its system; created_by_adlc without a
            create_tracker_item approval; both a key and a waiver; a posted closure comment without tracker_comment approval;
            pr.title not prefixed `<KEY>: ` (and leaving PR_CLOSEOUT without a recorded pr.title)
@@ -84,6 +86,20 @@ TRACKER_KEY = {
 }
 GITHUB_ITEM_URL = re.compile(r"github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+)", re.I)
 JIRA_ITEM_URL = re.compile(r"/browse/([A-Z][A-Z0-9]+-\d+)\b")
+
+
+TICKET_REQUIRED = "1.8.0"          # a task started on this version or later cannot waive its ticket
+
+
+REOPEN_FIX = ("yes -> the person runs adlc approval add --for reopen_tracker_item --scope <key>, reopen it (gh issue reopen / "
+              "Jira transition), then adlc tracker state --state open. No -> link another ticket, or create one on "
+              "approval create_tracker_item")
+
+
+def ticket_waived(doc: dict) -> bool:
+    """Only a task that started before 1.8.0 may still run on a waived ticket; subtasks are waived separately."""
+    from .version import started_before
+    return bool((doc.get("tracker") or {}).get("waived")) and started_before(doc, TICKET_REQUIRED)
 
 
 def tracker_identity(url: str = "", key: str = "", system: str = "") -> tuple[str, str]:
@@ -374,6 +390,10 @@ def _tracker(doc: dict, res: Result, agents: set[str]) -> None:
     key, system, waived = t.get("key"), t.get("system"), t.get("waived")
     if key and waived:
         res.add("MAN-017", BLOCK, f"tracker has both key {key} and a waiver: keep the one that is true")
+    if waived and not ticket_waived(doc):
+        res.add("MAN-017", BLOCK, "the task's ticket cannot be waived, only its subtasks",
+                remediation="link the GitHub issue / Jira item, or create one on approval create_tracker_item, then "
+                            "adlc tracker link")
     if key:
         if system not in TRACKER_KEY:
             res.add("MAN-017", BLOCK, f"tracker.key {key} without tracker.system github|jira",
@@ -421,7 +441,7 @@ def subtask_kinds(ctx: Ctx) -> list[str]:
 def _subtask_guard(ctx: Ctx, src: str | None, to_state: str, res: Result) -> None:
     """Past GITHUB_PLANNING: one subtask per kind; at DONE: every subtask closed with a comment or declined."""
     t = ctx.doc.get("tracker") or {}
-    if t.get("waived") or to_state not in ctx.wf["states"]:
+    if ticket_waived(ctx.doc) or to_state not in ctx.wf["states"]:
         return
     subs = t.get("subtasks") or []
     if "GITHUB_PLANNING" in ctx.path and ctx.idx(to_state) > ctx.idx("GITHUB_PLANNING") and not t.get("subtasks_waived"):
@@ -450,10 +470,10 @@ def title_has_key(title: str, key: str) -> bool:
 
 
 def pr_title_problem(doc: dict, title: str | None) -> str:
-    """'' when the title is fine (or the ticket was waived); otherwise what is wrong."""
+    """'' when the title is fine (or an old task's ticket was waived); otherwise what is wrong."""
     t = doc.get("tracker") or {}
-    if t.get("waived") or not t.get("key"):
-        return "" if t.get("waived") else "no tracker.key yet (INPUT_VALIDATION)"
+    if ticket_waived(doc) or not t.get("key"):
+        return "" if ticket_waived(doc) else "no tracker.key yet (INPUT_VALIDATION)"
     if not title:
         return f"no PR title: pass --title \"{t['key']}: <summary>\""
     if not title_has_key(title, t["key"]):
@@ -461,12 +481,24 @@ def pr_title_problem(doc: dict, title: str | None) -> str:
     return ""
 
 
+def commit_subject_problem(doc: dict, subject: str | None) -> str:
+    """'' when the commit subject is `<KEY>: <summary>` like the PR title (or an old task's ticket was waived)."""
+    t = doc.get("tracker") or {}
+    if ticket_waived(doc) or not t.get("key"):
+        return "" if ticket_waived(doc) else "no tracker.key yet (INPUT_VALIDATION)"
+    if subject is None:
+        return f"the commit message cannot be read: it must start with \"{t['key']}: <summary>\""
+    if not title_has_key(subject, t["key"]):
+        return f"commit subject {subject[:60]!r} must start with the tracker key: \"{t['key']}: <summary>\""
+    return ""
+
+
 def pr_body_problem(doc: dict, body: str | None) -> str:
     """'' when the PR body links the ticket (its URL or key, e.g. `Closes #185` / `Refs INJIVER-1386`) or it was waived."""
     from .branch import key_pattern
     t = doc.get("tracker") or {}
-    if t.get("waived") or not t.get("key"):
-        return "" if t.get("waived") else "no tracker.key yet (INPUT_VALIDATION)"
+    if ticket_waived(doc) or not t.get("key"):
+        return "" if ticket_waived(doc) else "no tracker.key yet (INPUT_VALIDATION)"
     if body is None:
         return f"no PR body: pass --body / --body-file that links {t['key']} (templates/pr-template.md)"
     if not ((t.get("url") and t["url"] in body) or key_pattern(t["key"]).search(body)):
@@ -586,7 +618,7 @@ def next_report(manifest_path: str) -> Result:
         lines = [f"ok  {_guard_text(g)}" if ctx.holds(g)[0] else f"NOT {_guard_text(g)}{_producer(g)}{_approval_hint(g)}"
                  for g in guards]
         if ctx.wf.get("tracker_guard") and ctx.idx(to) > ctx.idx(ctx.wf.get("tracker_guard_after", "INPUT_VALIDATION")):
-            lines.append(f"{'ok ' if ctx.holds(ctx.wf['tracker_guard'])[0] else 'NOT'} tracker ticket or waiver")
+            lines.append(f"{'ok ' if ctx.holds(ctx.wf['tracker_guard'])[0] else 'NOT'} tracker ticket linked and confirmed")
         need = packets.PACKET_FOR.get(to)
         if need:
             lines.append(f"{'ok ' if packets.packet_path(manifest_path, need).is_file() else 'NOT'} packets/{need}.md")
@@ -624,7 +656,19 @@ def _tracker_guard(ctx: Ctx, src: str | None, to_state: str, res: Result) -> Non
         res.add("MAN-017", BLOCK, f"no tracker ticket for {to_state} (from {src}): {why}",
                 remediation="INPUT_VALIDATION: find the GitHub issue / Jira item (request, branch, commits, search) and "
                             "have the user confirm it; else ask GitHub or Jira, draft it, create it on approval "
-                            "create_tracker_item; or record the user's waiver with a reason (tracker.waived)")
+                            "create_tracker_item. The ticket cannot be waived, only its subtasks")
+        return
+    t = ctx.doc.get("tracker") or {}
+    if ticket_waived(ctx.doc) or ctx.idx(to_state) > ctx.idx("COMMIT_PR"):       # a merged PR may close the ticket
+        return
+    from .version import started_on
+    state, key = t.get("state"), t.get("key")
+    if state == "closed":
+        res.add("MAN-017", BLOCK, f"ticket {key} is closed: ask the person whether to reopen it", remediation=REOPEN_FIX)
+    elif state != "open" and started_on(ctx.doc, TICKET_REQUIRED):
+        res.add("MAN-017", BLOCK, f"it is not recorded whether ticket {key} is open or closed",
+                remediation="adlc tracker state (reads a GitHub issue itself; for Jira add --state open|closed, closed when "
+                            "its status category is Done)")
 
 
 def _over_budget(manifest_path: str, doc: dict, res: Result) -> None:

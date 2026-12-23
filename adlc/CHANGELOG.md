@@ -9,6 +9,23 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 1.8.0
+
+MINOR. Every task has a ticket, and every commit starts with it. A task started before 1.8.0 may finish on a waiver it
+already has, and its existing commits only warn (BR-009); its new commits need the prefix too.
+
+- **The task's ticket cannot be waived; only its subtasks can (MAN-017).** `adlc tracker waive` works only with
+  `--subtasks`, `task new --no-ticket` is refused, and approval `tracker_waiver` is gone. An existing GitHub issue or
+  Jira item is linked after the person confirms it; if there is none, it is created on approval `create_tracker_item`.
+- **A commit subject starts with the ticket, `<KEY>: <summary>`, like the PR title.** The hook refuses the commit
+  itself (GRD-024), and the branch check refuses it before the push (BR-009). Until now the key could be anywhere in
+  the subject and was read only after the commit existed.
+- **A closed ticket is reopened on the person's yes before work goes on (MAN-017, TRK-003).** `adlc tracker link`
+  and the new `adlc tracker state` record whether the ticket is open; a GitHub issue is read with `gh`, a Jira item takes
+  `--state open|closed`. Nothing moves past INPUT_VALIDATION on a closed ticket. The person approves
+  `reopen_tracker_item` (used once, for that ticket), the agent reopens it and records it open. On a no, another ticket
+  is linked or created. `gh issue reopen` without the approval is refused (GRD-017).
+
 ## 1.7.0
 
 MINOR. Fixes from two service consolidations (PMS, then hotlist and syncdata, into admin-services), ported from the

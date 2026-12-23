@@ -32,7 +32,7 @@ gates:
     state: INPUT_VALIDATION
     enforced_by: agent+human
     commands: ["input-readiness --manifest <task-manifest.json>"]
-    requires: [tracker ticket confirmed / created on approval / waived (tracker_guard, MAN-017), design document or approved exception, OpenAPI where an API contract exists]
+    requires: [tracker ticket open, and confirmed or created on approval (tracker_guard, MAN-017), design document or approved exception, OpenAPI where an API contract exists]
     on_fail: WAITING_FOR_USER
 
   acceptance_readiness:

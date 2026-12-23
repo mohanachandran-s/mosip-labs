@@ -206,7 +206,8 @@ def _branch_scope(r: Repo) -> Result:
                               f"`adlc branch --manifest <task-manifest.json> --repo {r.path} --upstream "
                               f"{remote}/<base branch>` (the branch the PR targets)")
     return branch.run(r.path, f"{remote}/{target}", r.base, branch.manifest_keys(r.manifest),
-                      list(r.entry.get("allow_commits") or []) + branch.approved_commits(r.manifest))
+                      list(r.entry.get("allow_commits") or []) + branch.approved_commits(r.manifest),
+                      prefix=branch.prefix_required(r.manifest))
 
 
 def _upstream(r: Repo) -> str:

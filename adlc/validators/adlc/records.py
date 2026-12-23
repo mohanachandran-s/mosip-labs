@@ -386,7 +386,7 @@ def packet_submit(path: str, state: str, agent: str, context_id: str) -> Result:
 
 APPROVAL_ACTIONS = frozenset({
     "design", "scope_change", "commit_pr", "push_and_pr", "deploy", "base_branch", "escalation_decision",
-    "create_tracker_item", "create_tracker_subtasks", "tracker_comment", "tracker_waiver", "subtasks_waiver",
+    "create_tracker_item", "reopen_tracker_item", "create_tracker_subtasks", "tracker_comment", "subtasks_waiver",
     "onboarding_review", "migration_review", "tool_permission", "regression_fix", "gate_exception",
     "standing", "worktree_exception", "test_change", "coverage_decision", "foreign_commit", "plan", "ship_adlc_files",
     "ignore_file_edit",
@@ -815,8 +815,71 @@ def tracker_preview(path: str) -> Result:
     return res.finish()
 
 
+def _github_state(key: str, url: str) -> str:
+    """open | closed as GitHub says, or "" when it cannot be read (no gh, no sign-in, no network, a bare #N)."""
+    import shutil
+    import subprocess
+    m = manifest.GITHUB_ITEM_URL.search(url or "") or re.fullmatch(r"([\w.-]+/[\w.-]+)#(\d+)", key or "")
+    if not m or not shutil.which("gh"):
+        return ""
+    try:
+        out = subprocess.run(["gh", "issue", "view", m.group(2), "--repo", m.group(1), "--json", "state"],
+                             capture_output=True, text=True, encoding="utf-8", timeout=30)
+        state = str(json.loads(out.stdout).get("state") or "").upper() if out.returncode == 0 else ""
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        return ""
+    return {"OPEN": "open", "CLOSED": "closed", "MERGED": "closed"}.get(state, "")
+
+
+def _reopen_approval(doc: dict, key: str) -> dict | None:
+    """The person's unused yes to reopening this ticket: its scope names the key (or `#N` of a GitHub key)."""
+    from .branch import key_pattern
+    return next((a for a in doc.get("approvals") or [] if manifest._approval_live(doc, a, "reopen_tracker_item")
+                 and key_pattern(key).search(str(a.get("scope") or ""))), None)
+
+
+def _set_ticket_state(doc: dict, state: str, res: Result) -> bool:
+    """Record open | closed. A closed ticket becomes open only on the person's yes, which is then used up."""
+    t = doc["tracker"]
+    if t.get("state") == "closed" and state == "open":
+        yes = _reopen_approval(doc, t["key"])
+        if yes is None:
+            res.add("TRK-003", BLOCK, f"{t['key']} was closed: the person confirms reopening it first",
+                    remediation=manifest.REOPEN_FIX)
+            return False
+        yes["consumed_by"] = f"reopened@{_now()}"
+        t["reopened"] = {"approver": yes.get("approver"), "reason": yes.get("reason"), "at": _now()}
+    t["state"], t["state_at"] = state, _now()
+    if state == "closed":
+        res.add("TRK-003", WARN, f"{t['key']} is closed: ask the person whether to reopen it", remediation=manifest.REOPEN_FIX)
+    return True
+
+
+def tracker_state(path: str, state: str | None = None) -> Result:
+    """Record whether the linked ticket is open or closed. GitHub's own answer wins over --state."""
+    res = Result("tracker-state", inputs={"manifest": path})
+    with manifest_lock(path):
+        doc = _load(path)
+        t = doc.get("tracker") or {}
+        if not t.get("key"):
+            res.add("REC-001", BLOCK, "no ticket is linked", remediation="adlc tracker link")
+            return res.finish()
+        real = _github_state(t["key"], t.get("url") or "") if t.get("system") == "github" else ""
+        if real and state and real != state:
+            res.add("TRK-003", BLOCK, f"GitHub says {t['key']} is {real}, not {state}")
+            return res.finish()
+        state = real or state
+        if not state:
+            res.add("REC-001", BLOCK, f"cannot read whether {t['key']} is open or closed",
+                    remediation="read the ticket, then adlc tracker state --state open|closed")
+            return res.finish()
+        if not _set_ticket_state(doc, state, res):
+            return res.finish()
+        return _save_locked(path, doc, res, f"ticket {t['key']} is {state}")
+
+
 def tracker_link(path: str, key: str, url: str, confirmed_by: str, title: str | None = None,
-                 system: str | None = None) -> Result:
+                 system: str | None = None, state: str | None = None) -> Result:
     """`--title` records the ticket's title (B148: MOSIP-45835 kept T3's title copied from its manifest, and no command
     wrote tracker.title). A re-link with only --title keeps the recorded key and URL."""
     res = Result("tracker-link", inputs={"manifest": path, "key": key})
@@ -838,9 +901,9 @@ def tracker_link(path: str, key: str, url: str, confirmed_by: str, title: str | 
         res.add("REC-001", BLOCK, f"{key!r} is not a {system} key "
                 f"({'owner/repo#N or #N' if system == 'github' else 'PROJ-123'})")
         return res.finish()
-    if t.get("key") and t["key"] != key and title is None and \
-            manifest.tracker_identity(t.get("url") or "", t["key"], system)[1] != key:
-        t.pop("title", None)                     # a title belongs to its ticket: do not keep another ticket's
+    if t.get("key") and t["key"] != key and manifest.tracker_identity(t.get("url") or "", t["key"], system)[1] != key:
+        for field in ("title", "state", "state_at", "reopened"):      # they belong to their ticket: do not keep another's
+            t.pop(field, None)
     t.pop("waived", None)
     t.update(system=system, key=key, url=url, confirmed_by=confirmed_by, linked_at=_now())
     if title is not None:
@@ -848,6 +911,12 @@ def tracker_link(path: str, key: str, url: str, confirmed_by: str, title: str | 
     carried = inherit_subtasks_waiver(doc)
     if carried:
         res.add("REC-002", INFO, carried)
+    state = (_github_state(key, url) if system == "github" else "") or state
+    if state and state != t.get("state") and not _set_ticket_state(doc, state, res):
+        return res.finish()
+    if not t.get("state"):
+        res.add("TRK-003", WARN, f"it is not recorded whether {key} is open or closed",
+                remediation="adlc tracker state --state open|closed")
     return _save(path, doc, res, f"tracker {key}" + (f": {t['title'][:60]}" if t.get("title") else ""))
 
 
@@ -939,15 +1008,15 @@ def impl_record(path: str, exception_reuse: str, hot_path_notes: str) -> Result:
 
 
 def input_ready(path: str) -> Result:
-    """input_readiness: the tracker is linked or waived. The design packet is checked later, at DESIGN."""
+    """input_readiness: the ticket is linked. The design packet is checked later, at DESIGN."""
     res = Result("input-readiness", inputs={"manifest": path})
     doc = _load(path)
     tracker = doc.get("tracker") or {}
-    if not (tracker.get("key") or tracker.get("url") or tracker.get("waived")):
-        res.add("REC-001", BLOCK, "input_readiness needs tracker.key, tracker.url, or a waiver",
-                remediation="adlc tracker link, or adlc tracker waive")
+    if not (tracker.get("key") or tracker.get("url") or manifest.ticket_waived(doc)):
+        res.add("REC-001", BLOCK, "input_readiness needs tracker.key or tracker.url: the ticket cannot be waived",
+                remediation="adlc tracker link, or create the ticket on approval create_tracker_item")
         return res.finish()
-    _stamp(doc, "input_readiness", "PASS", "tracker linked or waived")
+    _stamp(doc, "input_readiness", "PASS", "tracker linked")
     return _save(path, doc, res, "input_readiness = PASS")
 
 
@@ -1224,17 +1293,18 @@ def decision_add(path: str, key: str, value: str, by: str, source: str, reopen: 
 
 
 def tracker_waive(path: str, approver: str, reason: str, scope: str, subtasks: bool = False) -> Result:
-    """The user declined a ticket (or the subtasks): tracker.waived / tracker.subtasks_waived (MAN-017 / MAN-018)."""
-    field, action = ("subtasks_waived", "subtasks_waiver") if subtasks else ("waived", "tracker_waiver")
+    """The user declined the subtasks: tracker.subtasks_waived (MAN-018). The task's own ticket cannot be waived."""
+    field, action = "subtasks_waived", "subtasks_waiver"
     res = Result("tracker-waive", inputs={"manifest": path, "field": field, "approver": approver})
     if _is_agent(approver):
-        res.add("MAN-010", BLOCK, f"{approver!r} is an agent: only the user can decline a ticket")
+        res.add("MAN-010", BLOCK, f"{approver!r} is an agent: only the user can decline subtasks")
+        return res.finish()
+    if not subtasks:
+        res.add("REC-001", BLOCK, "the task's ticket cannot be waived, only its subtasks (--subtasks)",
+                remediation="link the ticket with adlc tracker link, or create one on approval create_tracker_item")
         return res.finish()
     doc = _load(path)
     t = doc.setdefault("tracker", {})
-    if not subtasks and t.get("key"):
-        res.add("REC-001", BLOCK, f"tracker already links {t['key']}: a ticket is either linked or waived, not both")
-        return res.finish()
     t[field] = {"action": action, "approver": approver, "approver_type": "human", "reason": reason, "scope": scope,
                 "timestamp": _now()}
     return _save(path, doc, res, f"{field} by {approver}")

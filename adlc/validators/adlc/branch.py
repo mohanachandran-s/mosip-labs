@@ -3,6 +3,7 @@ the task's own commits (fork -> PR to upstream model).
 
   BR-001  branch is not based on the recorded upstream base commit           BLOCK
   BR-002  a commit in base..HEAD is not a task commit and not allowed        BLOCK
+  BR-009  a task commit names its key but does not start with `<KEY>: `      BLOCK (WARN before 1.8.0)
   BR-003  a merge commit in base..HEAD (pulls in other branches' history)    BLOCK
   BR-004  upstream branch moved past the base commit                         WARN
   BR-005  PR target is not the upstream repo/branch                          BLOCK
@@ -48,6 +49,12 @@ def manifest_keys(manifest_path: str) -> list[str]:
     return [k for k in keys if k]
 
 
+def prefix_required(manifest_path: str) -> bool:
+    """A task started before 1.8.0 may already have commits with the key elsewhere in the subject: those only warn."""
+    from .version import started_on
+    return started_on(json.loads(Path(manifest_path).read_text(encoding="utf-8")), "1.8.0")
+
+
 def approved_commits(manifest_path: str) -> list[str]:
     """B145: commits a person approved for this branch (`approval add --for foreign_commit --scope <sha>`). `--allow`
     alone was an argument any agent could pass, and it was never kept, so `gates refresh` failed BR-002 again."""
@@ -68,12 +75,14 @@ def _git(repo: str, *args: str) -> str:
 
 
 def run(repo: str, upstream_ref: str, base: str, story_key: str | list[str], allow: list[str] | None = None,
-        pr_repo: str | None = None, pr_base: str | None = None, upstream_repo: str | None = None) -> Result:
+        pr_repo: str | None = None, pr_base: str | None = None, upstream_repo: str | None = None,
+        prefix: bool = True) -> Result:
     keys = [story_key] if isinstance(story_key, str) else [k for k in story_key if k]
     res = Result("branch-scope", inputs={"repo": repo, "upstream_ref": upstream_ref, "base": base,
                                          "story_key": ", ".join(keys)})
     if not keys:
         return Result.not_run("branch-scope", "no task key: pass --story or --manifest with tracker.key")
+    from .manifest import title_has_key
     patterns = [key_pattern(k) for k in keys]
     allow = [a.lower() for a in (allow or [])]
     try:
@@ -95,6 +104,9 @@ def run(repo: str, upstream_ref: str, base: str, story_key: str | list[str], all
             res.add("BR-002", BLOCK, f"foreign commit {sha[:10]}: {subject[:70]}", evidence=sha,
                     remediation=f"drop it, or the person approves including it: adlc approval add --for "
                                 f"foreign_commit --scope {sha[:12]} --reason \"<why>\" --approver <person>")
+        elif not any(title_has_key(subject, k) for k in keys) and not any(sha.startswith(a) for a in allow):
+            res.add("BR-009", BLOCK if prefix else WARN, f"commit {sha[:10]} does not start with the ticket: {subject[:70]}",
+                    evidence=sha, remediation=f"reword it to \"{keys[0]}: <summary>\" before the push")
     on_upstream = subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", base_full, upstream_tip],
                                  capture_output=True).returncode == 0
     if not on_upstream:

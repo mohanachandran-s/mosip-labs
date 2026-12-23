@@ -325,13 +325,19 @@ def handle(mode: str, payload: dict, cwd: str | None = None) -> dict:
     return {"permission": "allow"}
 
 
-def _git_commit_command(msg_file: str | None) -> str:
-    signed = True
+def _git_commit_command(msg_file: str | None, final: bool = False) -> str:
+    """The commit as a command. Only commit-msg (`final`) has the message being committed; at pre-commit the file
+    still holds the previous one, so its subject is not judged."""
+    signed, subject = True, ""
     if msg_file:
         p = Path(msg_file)
         if p.is_file():
-            signed = "signed-off-by:" in p.read_text(encoding="utf-8", errors="replace").lower()
-    return "git commit -s -m hook" if signed else "git commit -m unsigned"
+            text = p.read_text(encoding="utf-8", errors="replace")
+            signed = "signed-off-by:" in text.lower()
+            subject = next((x.strip() for x in text.splitlines() if x.strip()), "")
+    if not signed:
+        return "git commit -m unsigned"
+    return "git commit -s -m '" + re.sub(r"""['"`$\\]""", " ", subject) + "'" if final else "git commit -s --no-edit"
 
 
 def git_exit(mode: str, argv: list[str]) -> int:
@@ -342,7 +348,7 @@ def git_exit(mode: str, argv: list[str]) -> int:
             git_dir = Path(".git")
             cand = git_dir / "COMMIT_EDITMSG"
             msg = str(cand) if cand.is_file() else None
-        res = check_shell(_git_commit_command(msg), manifest)
+        res = check_shell(_git_commit_command(msg, final=bool(argv)), manifest)
     elif mode == "git-push":
         res = check_shell("git push origin HEAD", manifest)
     else:

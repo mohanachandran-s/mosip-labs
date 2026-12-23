@@ -160,9 +160,8 @@ def test_3_tracker_waive_command(tmp_path):
     m = tmp_path / "task-manifest.json"
     m.write_text(json.dumps(doc()))
     assert "MAN-010" in ids(records.tracker_waive(str(m), "agent:orchestrator", "r", "s"))
-    res = records.tracker_waive(str(m), "mohan", "onboarding needs no ticket", "MAT-ONBOARD")
-    w = json.loads(m.read_text())["tracker"]["waived"]
-    assert res.status == "PASS" and w["action"] == "tracker_waiver" and w["approver"] == "mohan"
+    res = records.tracker_waive(str(m), "mohan", "onboarding needs no ticket", "MAT-ONBOARD")       # only subtasks
+    assert res.status == "FAIL" and "waived" not in json.loads(m.read_text())["tracker"]
     records.tracker_waive(str(m), "mohan", "no subtasks", "MAT-ONBOARD", subtasks=True)
     assert json.loads(m.read_text())["tracker"]["subtasks_waived"]["action"] == "subtasks_waiver"
     m.write_text(json.dumps(doc(tracker={"system": "jira", "key": "MOSIP-9", "confirmed_by": "mohan"})))

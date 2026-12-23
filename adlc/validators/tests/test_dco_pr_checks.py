@@ -41,7 +41,7 @@ def _pr_once(tmp_path_factory):
     for i in range(12):
         _commit(repo, f"old {i}", OTHER, sign=False)
     base = _commit(repo, "mine, unsigned", sign=False)
-    _commit(repo, "MOSIP-1 the task")
+    _commit(repo, "MOSIP-1: the task")
     return repo, tip, base
 
 
@@ -106,7 +106,7 @@ def test_a_pass_from_before_the_commit_does_not_let_it_be_pushed(pr, tmp_path):
     m = _task(tmp_path, repo, base, approvals=[{"action": "push_and_pr", **HUMAN}])
     gates.refresh(m, "COMMIT_PR")
     assert freshness.push_stale(_load(m)) == []
-    _commit(repo, "MOSIP-1 unsigned", sign=False)
+    _commit(repo, "MOSIP-1: unsigned", sign=False)
     late = [f for f in manifest.transition(m, "PR_CLOSEOUT").findings if f.rule_id == "MAN-020"]
     assert len(late) == 2 and all("branch head is" in f.message for f in late)
     gates.refresh(m, "COMMIT_PR")
@@ -127,7 +127,7 @@ def test_several_repositories_are_judged_on_their_own_stamps(pr, tmp_path):
 def test_the_post_shell_hook_checks_the_new_commit(pr, tmp_path):
     repo, _, base = pr
     m = _task(tmp_path, repo, base)
-    note = hook._after_commit(m, 'git commit -s -m "MOSIP-1 x"')
+    note = hook._after_commit(m, 'git commit -s -m "MOSIP-1: x"')
     assert "dco: PASS" in note and "branch_scope: PASS" in note
     assert freshness.push_stale(_load(m)) == []
     assert hook._after_commit(m, "git status") == ""
@@ -137,9 +137,9 @@ def test_the_post_shell_hook_checks_the_new_commit(pr, tmp_path):
 def test_commit_and_push_in_one_command_is_refused(pr, tmp_path):
     repo, _, base = pr
     m = _task(tmp_path, repo, base)
-    res = check_shell('git commit -s -m "MOSIP-1 x" && git push origin b', m)
+    res = check_shell('git commit -s -m "MOSIP-1: x" && git push origin b', m)
     assert any(f.rule_id == "GRD-003" and "one command" in f.message for f in res.findings)
-    alone = check_shell('git commit -s -m "MOSIP-1 then git push"', m)
+    alone = check_shell('git commit -s -m "MOSIP-1: then git push"', m)
     assert not any("one command" in f.message for f in alone.findings)
 
 
@@ -180,7 +180,7 @@ def test_an_unchanged_pass_is_kept_and_force_checks_it(counted):
 def test_any_changed_input_checks_again(counted, change):
     repo, m, calls = counted
     if change == "commit":
-        _commit(repo, "MOSIP-1 more")
+        _commit(repo, "MOSIP-1: more")
     elif change == "edit":
         (repo / "f.txt").write_text("edited\n", encoding="utf-8")
     elif change == "untracked":

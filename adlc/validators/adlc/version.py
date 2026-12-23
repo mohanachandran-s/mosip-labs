@@ -48,6 +48,18 @@ def _key(v: str) -> tuple[int, ...] | None:
     return tuple(int(x) for x in m.groups()) if m else None
 
 
+def started_before(doc: dict, version: str) -> bool:
+    """The task records an ADLC version lower than `version`. False when it records none."""
+    began, limit = _key(str(doc.get("adlc_version") or "")), _key(version)
+    return began is not None and limit is not None and began < limit
+
+
+def started_on(doc: dict, version: str) -> bool:
+    """The task records `version` or a later one. False when it records none."""
+    began, limit = _key(str(doc.get("adlc_version") or "")), _key(version)
+    return began is not None and limit is not None and began >= limit
+
+
 def _home() -> Path:
     import os
     return Path(os.environ.get("ADLC_HOME") or (Path.home() / ".adlc"))

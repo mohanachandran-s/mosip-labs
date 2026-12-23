@@ -20,7 +20,7 @@ with `adlc models set --state <STATE> --model <id>` in the module's `.adlc/model
 `packets/FACTS.md` first, ≤4 files per designer, ≤2 designers at once, fresh run instead of SendMessage past ~120k.
 Every call re-reads ~100k of fixed context: batch independent reads into one shell call. Multi-repo task from a parent
 folder: `adlc task new --type <t> --id <id> --repo <primary> --repo <dependency>` (fills `scope.repositories`);
-never hand-edit the manifest JSON or read the schema to find fields (`tracker waive`, `approval add`, `task close`,
+never hand-edit the manifest JSON or read the schema to find fields (`tracker link`, `approval add`, `task close`,
 `gates refresh` write it). A usage limit (`per_subagent`, `context_warn`, `packet_max_chars`, `per_state`) is the
 person's: give them `adlc budget set --<limit> <n> --approver <name> --reason <why>`; never write a script that edits
 the manifest for them to run. An in-place task records its base with `adlc task worktree --id <id> --base <ref>`. A server a test run needs (the DSL packet creator) goes through
@@ -61,8 +61,8 @@ worktree: `adlc task worktree --id <id> --base <ref> --branch <name>`, then open
    (`${CLAUDE_PLUGIN_ROOT}/templates/task-manifest.schema.json`) in the task workspace `<clone>/.adlc-work/tasks/<id>/`, never in a repository.
    **Tracker ticket before design or code** (INPUT_VALIDATION, every task; MAN-017): link the user-confirmed GitHub
    issue / Jira item, or draft one and create it in the system the user picks only on approval `create_tracker_item`,
-   or record their waiver. Commit subjects carry `tracker.key`; the PR title starts with it
-   (`<KEY>: <summary>`, GRD-009); the PR body links the ticket (GRD-009). GITHUB_PLANNING:
+   it cannot be waived. A closed ticket: ask, then reopen it on approval `reopen_tracker_item` and record
+   `adlc tracker state`. Commit subjects and the PR title start with the key (`<KEY>: <summary>`, GRD-024, GRD-009); the PR body links the ticket (GRD-009). GITHUB_PLANNING:
    one subtask per template kind under the ticket, created on approval `create_tracker_subtasks` or waived (MAN-018).
    Closure comments on the ticket and each subtask on approval `tracker_comment` before DONE (orchestrator step 2b).
 3. S0_BOOTSTRAP_CHECK: `adlc tools` (from `${CLAUDE_PLUGIN_ROOT}/validators`) plus any connector/browser the task type needs.
@@ -93,7 +93,7 @@ worktree: `adlc task worktree --id <id> --base <ref> --branch <name>`, then open
 - Specialists are installed as subagents named `adlc-<agent>` (`adlc-software-developer`, `adlc-sdet-architect`, ...).
   Give each the smallest context packet; use a NEW subagent for the fresh-context review and record its id as `context_id`.
 - Use a git worktree per task and repository; never edit the user's main checkout.
-- Commits and PRs: `git commit -s` with the tracker key in the subject and no `Co-authored-by:` trailer, even when
+- Commits and PRs: `git commit -s` with a subject `<KEY>: <summary>` (GRD-024) and no `Co-authored-by:` trailer, even when
   the platform's attribution guidance asks for one (hook GRD-010, gate DCO-003). The PR title is `<KEY>: <summary>`
   and the body follows `templates/pr-template.md`.
 - Credentials: never read their values into context; merge them into the worktree config, mark it skip-worktree, restore after.

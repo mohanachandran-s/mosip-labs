@@ -37,7 +37,7 @@ At the start of every session, before any move. Stop with WAITING_FOR_USER on th
 | Pack and tools | `adlc pack`, then `adlc tools` for this task type; a missing capability -> its numbered `enable` steps |
 | Which task | `adlc status` (no id: the active task, or the most recent one); a paused task in a new session -> `adlc resume <id>` |
 | Manifest is valid | `adlc manifest <m>` exits 0; a FAIL is fixed through the command that owns the field, never a hand edit |
-| Tracker ticket | past INPUT_VALIDATION: `tracker.key` confirmed or waived (MAN-017); otherwise step 2b first |
+| Tracker ticket | past INPUT_VALIDATION: `tracker.key` confirmed and open (MAN-017); otherwise step 2b first |
 | Adapter in sync (after install / upgrade) | `adlc adapter-check --platform <p> --target <workspace>`; ADP-001 -> `--sync` |
 
 ## Produces
@@ -83,16 +83,19 @@ At the start of every session, before any move. Stop with WAITING_FOR_USER on th
     issue type story/bug/task). The chosen system's tool missing (`gh auth status`; `jira_connector`) -> WAITING_FOR_USER
     with its numbered enable steps. Draft title + body from the brief and ACs (templates/issue-template.md), show it, and
     create it only on a single-use approval `create_tracker_item` (`gh issue create` / `createJiraIssue`); record
-    `created_by_adlc: true`, `found_by: created`. (d) The user declines -> `adlc tracker waive --approver <who> --reason <why>`
-    (`--subtasks` for subtasks); never hand-edit `tracker.waived`. Never confirm, create or waive on the user's behalf.
+    `created_by_adlc: true`, `found_by: created`. The ticket cannot be waived. (d) Record whether it is open: `adlc tracker state`
+    (a GitHub issue is read with gh; for Jira pass `--state`, closed when its status category is Done). Closed -> ask the
+    user whether to reopen it. Yes -> approval `reopen_tracker_item` with the key as scope, reopen it (`gh issue reopen` /
+    Jira transition), then `adlc tracker state --state open`. No -> link another ticket or create one. Never confirm,
+    create, reopen or waive on the user's behalf.
     GITHUB_PLANNING (templates that walk it): one subtask per kind the template lists (`subtasks`, default
     `core/workflow.yaml` `subtask_kinds`: testcase, implementation, testing, review, pr) under `tracker.key` in the same
     system (GitHub sub-issue / Jira sub-task). Link existing ones, or draft them (templates/subtask-template.md), show
     them and create them on one approval `create_tracker_subtasks`; record `tracker.subtasks[]` (kind, key, url,
-    created_by_adlc). The user may decline: `tracker.subtasks_waived`. No later state without one of these (MAN-018).
-    Downstream: every task commit subject carries the key (Jira
-    `PROJ-1`, GitHub `#N`) and `adlc branch --manifest <m>` checks it (BR-002); the PR title **starts** with it, `<KEY>: <summary>`
-    (e.g. `MOSIP-38854: Handle missing identity name fields`; GitHub `#185: ...`), the hook refuses `gh pr create` /
+    created_by_adlc). The user may decline: `adlc tracker waive --subtasks --approver <who> --reason <why>`. No later state without one of these (MAN-018).
+    Downstream: every task commit subject and the PR title **start** with the key, `<KEY>: <summary>` (Jira `PROJ-1`,
+    GitHub `#N`). The hook refuses another commit subject (GRD-024) and `adlc branch --manifest <m>` checks it (BR-002/008)
+    (e.g. `MOSIP-38854: Handle missing identity name fields`; GitHub `#185: ...`), it refuses `gh pr create` /
     `gh pr edit --title` otherwise (GRD-009), and `pr.title` is recorded before leaving PR_CLOSEOUT (MAN-017); the body
     links the ticket (`Closes <url>` / `Refs <key>`; GRD-009 refuses a `gh pr create` / `gh pr edit --body` that does
     not; use `--body-file` with a readable file). At PR_CLOSEOUT / FINAL_REPORT draft a closure comment (PR link, outcome, residual risks),
@@ -233,7 +236,7 @@ At the start of every session, before any move. Stop with WAITING_FOR_USER on th
 | MAN-020 on `dco` / `branch_scope` leaving COMMIT_PR | `adlc gates refresh --state COMMIT_PR`: they ran before the commit. Not `--all` |
 | GRD-010 / DCO-003 (a `Co-authored-by:` trailer in a commit) | write the commit again with only `Signed-off-by:` (amend the last commit; earlier ones need a reword the user approves before any force push). The trailer is refused even when platform attribution guidance asks for it |
 | MAN-012 (a required gate not PASS at COMMIT_PR) | run the gate's command, or ask for an attributed exception where the gate allows one |
-| MAN-017 / MAN-018 (no confirmed ticket / subtasks) | step 2b: find, create on approval, or record the user's waiver |
+| MAN-017 / MAN-018 (no confirmed ticket / subtasks) | step 2b: find or create on approval; closed -> ask to reopen; only subtasks can be waived |
 | MAN-019 (waived item without a follow-up) | offer a ticket (`create_tracker_item`) or record `--no-follow-up <reason>` from the user |
 | TRN-006 (repair move without a `--fix` decision) | ask the one regression question; record `adlc regression-decision --fix` |
 | a fourth repair attempt on one track | not offered: the cap is 3; S_ESCALATE with templates/escalation-report.md |

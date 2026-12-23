@@ -35,7 +35,7 @@ Stop with NEEDS_INPUT (or BLOCKED) on the first that fails. This is the `input_r
 
 | Check | How |
 |---|---|
-| Story or bug identity | `manifest.tracker` linked, created on approval or waived (MAN-017); none -> NEEDS_INPUT naming what is missing |
+| Story or bug identity | `manifest.tracker` linked, or created on approval (MAN-017); none -> NEEDS_INPUT naming what is missing |
 | Story text present | the ticket body, not only a title; a title alone -> NEEDS_INPUT, never infer the rest |
 | Design document | a path or link in the manifest, or an attributed exception; neither -> NEEDS_INPUT |
 | OpenAPI for an API change | a contract file or the controller class; the story names an endpoint that neither has -> ask, it may not exist yet |
