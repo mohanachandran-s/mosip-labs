@@ -963,6 +963,9 @@
         "head_sha": {
           "type": "string"
         },
+        "ci_failed": {"type": "array", "items": {"type": "string"}, "description": "B217: failing checks, from adlc pr record"},
+        "ci_pending": {"type": "array", "items": {"type": "string"}},
+        "ci_read_at": {"type": "string"},
         "ci_status": {
           "enum": [
             "PENDING",

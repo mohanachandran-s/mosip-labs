@@ -189,6 +189,11 @@ in progress continue; one past DESIGN does not need the new decisions until it r
   approvals.yaml. In ARCH-REVIEW-FIXES a batch recorded both lines as PASS and cleared nothing.
 - **GRD-004 reads a redirect for what it writes (B213).** `... --manifest <m> ... > $D/tin.txt` writes tin.txt, so it
   is no longer refused as a manifest write; a bare variable that may hold the manifest path still is.
+- **`adlc pr record --pr <url>` reads the PR's state from GitHub (B217).** Nothing wrote the manifest's `pr` block,
+  so a task whose CI failed could not leave PR_CLOSEOUT: PR_CLOSEOUT -> FAILURE_TRIAGE needs `pr.ci_status` FAIL. The
+  command reads the url, title, head commit, every check (FAIL when one failed, PENDING while one runs, PASS otherwise,
+  with the failing and running ones named) and the unresolved review threads with `gh`, and warns when CI ran on
+  another commit than the checkout's HEAD (PRR-003). The refused move now names the command.
 - **A review round discusses every point before fixing any (I163).** Each point is talked through with the person
   one at a time, with what else it touches (callers, tests, configuration, docs, the same pattern in other modules,
   noted with `--impact <area>` and `--file <path>`, and shown with the point), and goes on the fix list only when they agree: `adlc round agree --comment C1 --fix <what> --why

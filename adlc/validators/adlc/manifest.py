@@ -1009,7 +1009,9 @@ def transition(manifest_path: str, to_state: str) -> Result:
         if not ok:
             fix = ("record the failure's class: adlc triage --class <AUTOMATION|CODE_UNDER_CHANGE|TEST_DATA|"
                    "ENVIRONMENT|...> --hypothesis \"...\" --evidence evidence/<record>.json"
-                   if "repair.classification" in why and src == "FAILURE_TRIAGE" else None)
+                   if "repair.classification" in why and src == "FAILURE_TRIAGE" else
+                   "read the PR's CI from GitHub: adlc pr record --pr <PR url>"          # B217
+                   if "pr.ci_status" in why or "pr.unresolved_threads" in why else None)
             res.add("MAN-007" if guard in extra else "TRN-002", BLOCK, f"guard not met for {to_state}: {why}",
                     remediation=fix)
     if src == "FRESH_CONTEXT_REVIEW" and to_state == "SYSTEM_TEST_EXECUTION":

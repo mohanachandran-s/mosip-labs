@@ -554,6 +554,12 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("results", help="results import: copy TEST-*.xml into test_results")
     p.add_argument("action", choices=["import"]); task_arg(p)
     p.add_argument("--from", dest="results_from", required=True, help="a TEST-*.xml file or a directory of them")
+    p = sub.add_parser("pr", help="pr record: read the PR (url, title, head, CI checks, open threads) from GitHub "
+                                  "into the manifest; PR_CLOSEOUT -> FAILURE_TRIAGE needs it")
+    p.add_argument("action", choices=["record"]); task_arg(p)
+    p.add_argument("--pr", dest="pr_ref", required=True, help="the PR URL, or its number with --repo")
+    p.add_argument("--repo", dest="pr_gh_repo", help="owner/name, when --pr is a number")
+    p.add_argument("--checkout", dest="pr_checkout", help="the local checkout, to warn when CI ran on another commit")
     p = sub.add_parser("round", help="review round: collect one review's comments, close the round (the person), "
                                      "resolve each comment, or preview the steps and their typical minutes")
     p.add_argument("action", choices=["add", "agree", "drop", "list", "close", "resolve", "plan"]); task_arg(p)
@@ -912,7 +918,7 @@ def main(argv: list[str] | None = None) -> int:
             from . import slices
             res = slices.run(a.action, a.manifest, units=a.units, unit_id=a.slice_id, mode=a.mode, text=a.text,
                              repo=a.repo, base=a.base, packet=a.packet, heading=a.heading, to=a.rewind_to, note=a.note)
-        elif a.cmd in ("status", "review", "approval", "limitation", "tracker", "ac", "budget", "scope", "decision", "decide", "packet", "refs", "round",
+        elif a.cmd in ("status", "review", "approval", "limitation", "tracker", "ac", "budget", "scope", "decision", "decide", "packet", "refs", "round", "pr",
                        "fresh-review", "as-built",
                        "results", "impl", "triage", "input-readiness", "quality-gate", "paths", "batch", "test-plan"):
             from . import records
@@ -933,6 +939,9 @@ def main(argv: list[str] | None = None) -> int:
                     res = Result.not_run(a.cmd, "no task manifest: pass --id, or activate a task")
             elif a.cmd == "status":
                 res = records.status(path, closed)
+            elif a.cmd == "pr":
+                from . import pr_record
+                res = pr_record.record(path, a.pr_ref, a.pr_gh_repo, repo_dir=a.pr_checkout)
             elif a.cmd == "round":
                 from . import review_round
                 if a.action == "plan":
