@@ -55,6 +55,7 @@ Stop on the first that fails: a gate that is not PASS sends the change back to I
 2a. **Proportion (I166).** For each new class, wrapper, filter, resolver, alias, post-processor or fallback: could
    config, or a few lines in the existing class, do the same? Is it in the module's own package, not the shared
    layer? Does it follow how the earlier merge solved it? Each "yes, simpler" is a finding, not a style note.
+   **Repair after PR_CLOSEOUT (I172):** state the repair's runtime reach: `none` (tests or startup in a test JVM only), `paths <list>` (which endpoints or flows it can change), or `all`. With `none`, the orchestrator may offer the person to carry the earlier system-test records over (one gate_exception per gate) instead of re-running the rigs.
 3. **Tests that prove it.** Would each unit and component test fail without the change? Are assertions on values, not
    only on status? Read the diff-coverage record: are the uncovered changed lines (DCV-003) error paths that matter?
    Is each API-facing AC covered at the HTTP boundary?

@@ -17,6 +17,8 @@ changes the design does not belong in a round: it gets its own refactor or featu
   adlc round close   --approver <person> --reason <why>     the person says the discussion is done: the round starts
   adlc round resolve --comment C1 --status fixed|replied --note <commit, or the reply given>
   adlc round plan                                            which steps run, and how long they took on earlier tasks
+  adlc round plan --write [--force]                          after the close: draft packets/IMPLEMENTATION_PLAN.md from
+                                                             the bound fix list, for the developer to confirm (I170)
 
 Discussion first (I163): each point is talked through with the person one at a time, in any order and as they come:
 the agent says what it understood, what it would change and why, the class, and what else it touches: callers,
@@ -380,4 +382,55 @@ def plan(path: str) -> Result:
             + ("" if rigs else "; API test rigs only if a comment is classed behaviour"))
     if any(c.get("class") == "design" for c in _to_fix(doc)):
         res.add("RVR-003", WARN, "a design comment is in the list: it needs its own task before this round can start")
+    return res.finish()
+
+
+BATCH_ORDER = (("local", "Batch 1: wording, comments, files that leave the PR"),
+               ("code", "Batch 2: code that keeps what the service does"),
+               ("behaviour", "Batch 3: behaviour changes callers can see"))
+
+
+def write_plan(path: str, force: bool = False) -> Result:
+    """I170: the closed fix list is most of a review round's plan. Draft packets/IMPLEMENTATION_PLAN.md from it, so a
+    budget or subagent refusal cannot leave the round without a plan; the developer confirms files and tests."""
+    from .records import _load
+    res = Result("round-plan-write", inputs={"manifest": path})
+    doc = _load(path)
+    rr = _round(doc)
+    if not rr.get("intake_closed_by"):
+        res.add("RVR-001", BLOCK, "the round is not closed: the person closes it before the plan is drafted")
+        return res.finish()
+    out = Path(path).resolve().parent / "packets" / "IMPLEMENTATION_PLAN.md"
+    if out.is_file() and out.stat().st_size and not force:
+        res.add("RVR-007", INFO, f"{out} exists; kept (--force to replace it with the draft)")
+        return res.finish()
+    lines = ["# Implementation plan (draft from the closed fix list: adlc round plan --write)", "",
+             f"Round closed by {rr.get('intake_closed_by')} at {rr.get('intake_closed_at')}: {rr.get('intake_reason')}.",
+             "The developer confirms each file and the affected test classes before the batch starts.", "",
+             "Test cadence: each batch runs only the test classes it touches; the whole suite runs once, after the "
+             "last batch" + ("; the API test rigs run once, after that." if needs_system_tests(doc) else "."), ""]
+    for cls, title in BATCH_ORDER:
+        items = [c for c in _to_fix(doc) if c.get("class") == cls]
+        if not items:
+            continue
+        lines += [f"## {title}", ""]
+        for c in items:
+            lines.append(f"- **{c.get('id')}**: {c.get('summary_agreed') or c.get('summary')}")
+            lines.append(f"  - fix: {c.get('fix') or '-'}")
+            if c.get("why"):
+                lines.append(f"  - why: {c['why']}")
+            for i in c.get("impacts") or []:
+                lines.append(f"  - also: {i}")
+            if c.get("files"):
+                lines.append(f"  - files: {', '.join(c['files'])}")
+            lines.append("  - tests: (developer: the affected test classes)")
+        lines.append("")
+    other = [c for c in _comments(doc) if _decision(c) in ("dropped", "deferred")]
+    if other:
+        lines += ["## Not in this round", ""]
+        lines += [f"- {c.get('id')}: {_decision(c)}" + (f" to {c['follow_up']}" if c.get("follow_up") else "")
+                  + f" ({c.get('why') or '-'})" for c in other]
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    res.add("RVR-007", INFO, f"drafted {out} from {len(_to_fix(doc))} agreed point(s)")
     return res.finish()

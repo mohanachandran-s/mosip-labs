@@ -42,6 +42,12 @@ was written after started_at. `CLAUDE_CONFIG_DIR` overrides ~/.claude.
            the remedy and is not refused because an older subagent went over)                       BLOCK
   USE-015  task wall clock exceeds wall_min                                                           BLOCK
   USE-016  wall clock is past 80% of the plan session (5h) or the week's task time                    WARN
+  USE-022  a repair after PR_CLOSEOUT (CI or review) spent more than per_repair                        BLOCK
+
+I169: in a review-round task the discussion with the person (every call before the person's `round close`, in the
+states before the fixing) is the person's time, counted as waiting, not against per_task.
+I171: a repair that re-enters from PR_CLOSEOUT (a failing CI check, a valid comment) has its own allowance,
+per_repair (default 3,000,000), counted apart from the finished task's per_task.
 
 Exceeding a budget is WAITING_FOR_USER: continue (attributed exception on token_budget), split the task, or abort.
 A recorded `adlc approval add --exception --gate token_budget [--budget-limit <tokens>]` (or a standing approval
@@ -190,6 +196,7 @@ def load_budget(doc: dict) -> dict:
         "hot_states": hot,
         "packet_max_chars": int(over.get("packet_max_chars", raw.get("packet_max_chars", 20000))),
         "per_subagent": int(over.get("per_subagent", raw.get("per_subagent", 1500000))),
+        "per_repair": int(over.get("per_repair", raw.get("per_repair", 3000000))),
         "context_warn": int(over.get("context_warn", raw.get("context_warn", 150000))),
         "context_warn_1m": int(over.get("context_warn_1m", raw.get("context_warn_1m", 400000))),
         "wall_min": int(over.get("wall_min", raw.get("wall_min", 0)) or 0),
@@ -202,6 +209,34 @@ def load_budget(doc: dict) -> dict:
 
 
 WAIT_STATES = {"WAITING_FOR_USER"}
+
+
+DISCUSSION_STATES = {"INTAKE", "INPUT_VALIDATION", "IMPLEMENTATION_PLAN"}
+
+
+def _discussion_end(doc: dict) -> float:
+    """I169: a review round's discussion runs until the person closes it; before that, calls are the person's time."""
+    if (doc.get("task_type") or "") != "review-round":
+        return float("-inf")
+    rr = doc.get("review_round") or {}
+    if not rr.get("comments"):
+        return float("-inf")
+    at = rr.get("intake_closed_at")
+    try:
+        return _ts(at) if at else float("inf")
+    except (TypeError, ValueError):
+        return float("-inf")
+
+
+def _repair_start(hist: list) -> float:
+    """I171: the first move back out of PR_CLOSEOUT into a repair (FAILURE_TRIAGE or IMPLEMENTATION)."""
+    for h in hist or []:
+        if h.get("from") == "PR_CLOSEOUT" and h.get("to") in ("FAILURE_TRIAGE", "IMPLEMENTATION"):
+            try:
+                return _ts(h["at"])
+            except (KeyError, TypeError, ValueError):
+                continue
+    return float("inf")
 
 
 def _waiting(stage: str, step: str) -> bool:
@@ -409,6 +444,9 @@ def report(manifest_path: str, transcripts: list[str], out: str | None = None) -
     budget = load_budget(doc)
     metric, weight = budget["metric"], budget["cache_read_weight"]
     overall, by_stage, by_step, by_agent, peak, session_peak = _bucket(), {}, {}, {}, {}, {}
+    repair = _bucket()
+    discussion_end = _discussion_end(doc)                                           # I169
+    repair_at = _repair_start(hist)                                                 # I171
     last_at: dict[str, float] = {}
     last_session: dict[str, str] = {}
     last_ctx: dict[str, int] = {}
@@ -421,8 +459,12 @@ def report(manifest_path: str, transcripts: list[str], out: str | None = None) -
         stage = stage_name[bisect.bisect_right(stage_at, c["at"]) - 1]
         i = bisect.bisect_right(mark_at, c["at"]) - 1
         step = marks[i]["label"] if i >= 0 else "(before first step mark)"
-        waiting = _waiting(stage, step)
-        for b in (overall, by_stage.setdefault(stage, _bucket()), by_step.setdefault(step, _bucket()),
+        waiting = _waiting(stage, step) or (c["at"] < discussion_end and stage in DISCUSSION_STATES)
+        in_repair = c["at"] >= repair_at
+        if in_repair:
+            _add(repair, c, weight, metric, waiting)
+        _add(overall, c, weight, metric, waiting or in_repair)
+        for b in (by_stage.setdefault(stage, _bucket()), by_step.setdefault(step, _bucket()),
                   by_agent.setdefault(c["source"], _bucket())):
             _add(b, c, weight, metric, waiting)
         ctx = c["input"] + c["cache_write"] + c["cache_read"]
@@ -471,6 +513,12 @@ def report(manifest_path: str, transcripts: list[str], out: str | None = None) -
                 which = f"main session {sid}" if src == "main" else src
                 res.add("USE-012", WARN, f"{which}: context reached {reached:,} "
                         f"(context_warn {budget['context_warn']:,}); every call re-reads it: {fix}")
+        if repair["calls"]:
+            res.inputs["repair_spent"] = int(repair["budgeted"])
+            if repair["budgeted"] > budget["per_repair"]:
+                res.add("USE-022", BLOCK, f"repair after PR_CLOSEOUT: {metric} {repair['budgeted']:,} exceeds per_repair "
+                        f"{budget['per_repair']:,}", remediation="the person: continue (exception token_budget) or "
+                                                               "split the repair into its own task")
         if overall["budgeted"] > budget["per_task"]:
             res.add("USE-003", BLOCK, f"task {metric} {overall['budgeted']:,} exceeds budget {budget['per_task']:,} "
                     "(core/usage-budget.yaml). WAITING_FOR_USER: continue (exception token_budget) / split / abort")
@@ -505,7 +553,7 @@ def report(manifest_path: str, transcripts: list[str], out: str | None = None) -
                 f"{habits['shell_writes']} shell write(s), peak context {peak_n:,}")
     data = {"task_id": doc.get("task_id"), "generated_at": now_iso(), "window": [doc["started_at"], doc.get("finished_at")],
             "budget": budget, "models": sorted(seen_models), "habits": habits,
-            "overall": overall, "by_stage": by_stage, "by_step": by_step, "by_agent": by_agent,
+            "overall": overall, "repair": repair, "by_stage": by_stage, "by_step": by_step, "by_agent": by_agent,
             "note": (f"fresh = input + cache_write + output; total adds cache_read (re-read context); weighted = fresh + "
                      f"cache_read x {weight:g}. Budgets use {metric}; budgeted leaves out waited (time waiting on a person).")}
     target = Path(out) if out else Path(manifest_path).with_name("usage.json")
@@ -628,7 +676,7 @@ def _week_minutes(manifest_path: str) -> float:
 
 
 RESERVE = "refuse the call before it starts"
-ACCEPTABLE = {"USE-003", "USE-004", "USE-015"}
+ACCEPTABLE = {"USE-003", "USE-004", "USE-015", "USE-022"}
 
 
 def budget_exception(doc: dict) -> dict | None:
@@ -727,6 +775,12 @@ def _reserve(doc: dict, budget: dict, data: dict, res: Result) -> None:
         per_sub = int(budget.get("per_subagent") or 0)
     except (TypeError, ValueError):
         return
+    rep = data.get("repair") if isinstance(data.get("repair"), dict) else {}
+    if rep.get("calls") or _repair_start(doc.get("state_history") or []) != float("inf"):   # I171: in a repair
+        try:
+            per_task, spent = int(budget.get("per_repair") or 0), int(rep.get("budgeted") or 0)
+        except (TypeError, ValueError):
+            return
     if per_task and per_sub and spent + per_sub > per_task:
         res.add("USE-014", BLOCK,
                 f"{RESERVE}: {spent:,} spent plus a reserve of {per_sub:,} exceeds per_task {per_task:,}",

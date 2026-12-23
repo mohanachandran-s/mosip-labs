@@ -1762,6 +1762,7 @@ python -m adlc round drop --comment C2 --why "the person keeps the shared mapper
 python -m adlc round defer --comment C5 --follow-up CONFIG-SPLIT --why "separate files per module"   # agreed, own task
 python -m adlc round list                       # the fix list so far: agreed (fix + why), still under discussion, dropped
 python -m adlc round close --approver "<person>" --reason "discussion done"   # the person: binds the fix list; refused while a point is open
+python -m adlc round plan --write               # after the close: draft packets/IMPLEMENTATION_PLAN.md from the fix list
 python -m adlc round plan                       # the steps this round runs and their typical minutes, before any work
 python -m adlc round resolve --comment C1 --status fixed --note <commit>
 

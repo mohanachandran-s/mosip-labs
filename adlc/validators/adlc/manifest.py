@@ -766,7 +766,23 @@ def _required_gates(ctx: Ctx, res: Result, rule: str = "MAN-012") -> None:
         detail = f" ({ctx.doc.get('task_type') or DEFAULT_TYPE} template)"
         if not home:
             detail += "; this module has no check for it"
-        res.add(rule, BLOCK, f"required gate {name} is {status or 'not recorded'}{detail}")
+        fix = None
+        if name in CARRY_ACROSS_REPAIR and _in_repair(ctx.doc):                # I172
+            tid = ctx.doc.get("task_id") or "<task>"
+            fix = (f"re-run it, or, when both reviewers found the repair has no runtime effect on what {name} covers, "
+                   f"the person carries the earlier record over: adlc approval add --id {tid} --for gate_exception "
+                   f"--exception --gate {name} --approver \"<person>\" --reason \"repair after PR_CLOSEOUT: <files>; "
+                   f"reviewers: <runtime reach>\" --scope \"{tid} {name} carried across the repair\" "
+                   f"--no-follow-up \"the next task's run covers it\"")
+        res.add(rule, BLOCK, f"required gate {name} is {status or 'not recorded'}{detail}", remediation=fix)
+
+
+CARRY_ACROSS_REPAIR = {"system_tests", "component_tests", "branch_environment", "full_regression"}
+
+
+def _in_repair(doc: dict) -> bool:
+    return any(h.get("from") == "PR_CLOSEOUT" and h.get("to") in ("FAILURE_TRIAGE", "IMPLEMENTATION")
+               for h in doc.get("state_history") or [])
 
 
 def _patch(repo: str, base: str, cached: bool) -> str:

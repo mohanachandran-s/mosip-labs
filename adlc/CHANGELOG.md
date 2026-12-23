@@ -203,6 +203,17 @@ in progress continue; one past DESIGN does not need the new decisions until it r
 - **ADLC's own files stay out of product PRs (I166).** `.adlc/` and `.claude/` added or edited in a 1.7.0 task's
   change is refused (SCP-008); they go in `.git/info/exclude`, and only an approval `ship_adlc_files` naming them,
   in a task of its own, ships them. Deleting them is allowed.
+- **A review round's discussion is the person's time; the closed list drafts the plan (I169, I170).** Calls before
+  the person's `round close`, in the states before the fixing, count as waiting, not against per_task: a 22-point
+  discussion had used 5.7M of a 3M budget and every move and subagent was refused. `adlc round plan --write` drafts
+  `packets/IMPLEMENTATION_PLAN.md` from the bound fix list (batches by class, fix, why, impacts, files, the test
+  cadence), so a refused subagent cannot leave the round without a plan; the developer confirms files and tests.
+- **A repair after PR_CLOSEOUT has its own allowance, and can carry its rig records (I171, I172).** A CI or review
+  repair counts against `per_repair` (3,000,000, USE-022), not the finished task's total, for both the budget and the
+  subagent reserve: a 5-line CI fix had waited for a budget exception before either review could start. Its stale
+  system-test, component-test, branch-environment and regression gates (MAN-012) now print the line for the person
+  to carry the earlier record over, when both reviewers give the repair runtime reach `none`; the reviewers now state
+  it.
 - **The fix list reads as agreed, and a long discussion compacts in time (I167, I168).** `round list` shows each
   agreed point's fix first; `round agree --summary <the point as agreed>` restates a point that changed in the
   discussion (bound by the close like the fix). Each round decision checks the session's context: over three

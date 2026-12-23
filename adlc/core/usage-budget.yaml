@@ -21,6 +21,7 @@ hot_states:
   SYSTEM_TEST_EXECUTION: 500000
   PR_CLOSEOUT: 500000
 per_subagent: 500000       # one subagent run (USE-011). KM-COV-001: 8 testcase-designers at 2.3M-11.7M total each
+per_repair: 3000000         # I171: a repair after PR_CLOSEOUT (CI failure, valid comment), counted apart from per_task (USE-022)
 context_warn: 150000       # peak context of one call, orchestrator or subagent (USE-012): compact / split
 context_warn_1m: 400000    # USE-019 in a 1M-context main session (I116): 150k forced a compact per stage there
 wall_min: 360              # USE-015: task wall clock. A manifest usage.budget.wall_min overrides this.

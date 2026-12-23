@@ -574,6 +574,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--note", dest="rr_note", default="", help="resolve: the commit, or the reply given")
     p.add_argument("--fix", dest="rr_fix", default="", help="agree: what will change, as agreed with the person")
     p.add_argument("--follow-up", dest="rr_follow_up", default="", help="defer: the task or ticket that takes the point")
+    p.add_argument("--write", dest="rr_write", action="store_true", help="plan: draft packets/IMPLEMENTATION_PLAN.md")
+    p.add_argument("--force", dest="rr_force", action="store_true", help="plan --write: replace an existing packet")
     p.add_argument("--why", dest="rr_why", default="", help="agree: why; drop: why it is not fixed")
     p.add_argument("--impact", dest="rr_impacts", action="append", default=[],
                    help="add/agree: another area the point touches (callers, tests, config, docs, the same pattern "
@@ -945,7 +947,9 @@ def main(argv: list[str] | None = None) -> int:
                 res = pr_record.record(path, a.pr_ref, a.pr_gh_repo, repo_dir=a.pr_checkout)
             elif a.cmd == "round":
                 from . import review_round
-                if a.action == "plan":
+                if a.action == "plan" and a.rr_write:
+                    res = review_round.write_plan(path, a.rr_force)
+                elif a.action == "plan":
                     res = review_round.plan(path)
                 elif a.action == "list":
                     res = review_round.show(path)
