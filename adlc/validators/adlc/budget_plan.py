@@ -15,6 +15,8 @@ keeps its default. USE-004 / USE-003 still stop the task beyond what the person 
 
   BUD-001  the estimate (per state, the task total, and the lines to approve)                      INFO
   BUD-002  no earlier task in this workspace has a usage.json: the defaults stand                  WARN
+
+I177: with three or more finished subagent runs on those tasks, per_subagent is sized too (75th percentile x margin).
 """
 from __future__ import annotations
 
@@ -70,6 +72,23 @@ def history(tasks_dir: Path, own: Path, task_type: str = "", like: list[str] | N
     return seen, used
 
 
+def agent_runs(tasks_dir: Path, own: Path, names: list[str], scale: float = 1.0,
+               role: str = "software-developer") -> list[int]:
+    """I177: what one subagent run really used on the comparable tasks (finished agents, not the main session)."""
+    out = []
+    for name in names:
+        try:
+            agents = json.loads((tasks_dir / name / "usage.json").read_text(encoding="utf-8")).get("by_agent") or {}
+        except (OSError, ValueError):
+            continue
+        for who, b in agents.items():
+            n = int(int((b or {}).get("budgeted") or 0) * scale)
+            kind = str((b or {}).get("agent_type") or "")
+            if who != "main" and n > 0 and (not role or not kind or role in kind):
+                out.append(n)
+    return out
+
+
 def spent(task_dir: Path) -> int:
     try:
         return int((json.loads((task_dir / "usage.json").read_text(encoding="utf-8")).get("overall") or {})
@@ -115,9 +134,22 @@ def estimate(path: str, like: list[str] | None = None, scale: float = 1.0) -> Re
                     + (f"{cap:,} -> {want:,}" if want > cap else f"{cap:,} kept"))
     used = spent(task_dir)
     total = _up((used + need) * MARGIN)
+    # I177: every batch agent of a review round ran 2-6x over per_subagent (2.4M, 1.2M, 3.0M against 500k), so the cap
+    # only stopped them late. Size it with the plan from the agents of the same comparable tasks.
+    runs = sorted(agent_runs(task_dir.parent, task_dir, used_tasks, scale))
+    sub = 0
+    if len(runs) >= 3:
+        p75 = runs[min(len(runs) - 1, int(math.ceil(len(runs) * 0.75)) - 1)]
+        sub = _up(p75 * MARGIN)
+        rows.append(f"one subagent: typical {statistics.median(runs):,.0f}, 75th percentile {p75:,} over {len(runs)} "
+                    f"run(s): per_subagent " + (f"{budget['per_subagent']:,} -> {sub:,}" if sub > budget["per_subagent"]
+                                               else f"{budget['per_subagent']:,} kept"))
     lines = []
-    if raise_to:
-        lines.append(f'adlc budget set --id {tid} ' + " ".join(f"--hot-state {s}={n}" for s, n in raise_to.items())
+    flags = " ".join(f"--hot-state {s}={n}" for s, n in raise_to.items())
+    if sub > budget["per_subagent"]:
+        flags = (flags + f" --per-subagent {sub}").strip()
+    if flags:
+        lines.append(f'adlc budget set --id {tid} ' + flags
                      + ' --approver "<person>" --reason "sized from the plan and earlier tasks (adlc budget estimate)"')
     if total > budget["per_task"]:
         lines.append(f'adlc approval add --id {tid} --for gate_exception --exception --gate token_budget '

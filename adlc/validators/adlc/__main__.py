@@ -505,7 +505,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--hot-state", dest="bud_hot", action="append", default=[], metavar="STATE=N",
                    help="raise one state's cap (repeat); `budget estimate` prints these from earlier tasks (I158)")
     for key in ("per_state", "per_subagent", "context_warn", "context_warn_1m", "packet_max_chars", "wall_min"):
-        p.add_argument("--" + key.replace("_", "-"), dest="bud_" + key, type=token_count, metavar="N")
+        p.add_argument("--" + key.replace("_", "-"), "--" + key, dest="bud_" + key, type=token_count, metavar="N")   # I176
     p.add_argument("--approver", dest="bud_approver"); p.add_argument("--reason", dest="bud_reason")
     p = sub.add_parser("wait", help="wait until a log matches --until or stops changing, without a child process (I112)")
     p.add_argument("--file", dest="wait_file", required=True)
@@ -1139,10 +1139,16 @@ def main(argv: list[str] | None = None) -> int:
                         res = _test_change_records(a, path, a.target or a.scope or "")
                     else:
                         # B165: --target names the object as --scope does (TIN-009's remediation says --target)
-                        res = records.approval_add(path, a.for_action or "", a.approver, a.reason, a.scope or a.target or "",
+                        scope, note = a.scope or a.target or "", None
+                        if a.for_action == "scope_change" and a.target:
+                            # B223: a scope_change grants the paths it names; --target wins over a sentence in
+                            # --scope, which is kept as the note (before, the prose granted nothing)
+                            scope = " ".join(t.strip() for t in a.target.split(",") if t.strip())
+                            note = a.scope if a.scope and a.scope != a.target else None
+                        res = records.approval_add(path, a.for_action or "", a.approver, a.reason, scope,
                                                    a.gate, a.exception,
                                                    a.follow_up, a.no_follow_up, a.human_evidence, targets, gates,
-                                                   a.expires, a.for_later, budget_limit=a.budget_limit,
+                                                   a.expires, a.for_later, budget_limit=a.budget_limit, note=note,
                                                    for_repo=getattr(a, "for_repo", False))
             else:
                 res = records.limitation_add(path, a.lim, a.text, a.ref, a.follow_up, a.no_follow_up, a.lim_by)

@@ -27,6 +27,7 @@
            works in the ADLC Framework checkout is not a task session for it
   GRD-021  the adversarial twin writes product code or an existing test
   GRD-022  a write to a file that exists on the base branch and matches .adlc/module.yaml frozen
+  GRD-023  an existing test changes (Write/Edit, or a shell script) in a refactor, consolidation or review-round task with no test_change naming it (B222)
 
 The Cursor / Claude adapter runs this from a platform hook so the model cannot skip
 `adlc manifest` and still commit. Exit 0 PASS, 1 FAIL, 2 NOT_RUN.
@@ -566,6 +567,19 @@ _HELP = re.compile(r"(?:^|\s)(?:-h|--help)(?=\s|$)")
 _ECHO_ARG = re.compile(r"""(?i)(\b(?:echo|printf|write-output|write-host)\b(?:\s+-\S+)*(?:\s+(?:"[^"]*"|'[^']*'))*\s+)("[^"]*"|'[^']*')""")
 
 
+_GUARD_ARG = re.compile(r"""(?i)(\badlc(?:\.cmd|\.exe)?['"]?\s+guard\b(?:\s+--?[\w-]+(?:\s+[^\s'"-]\S*)?)*?\s+--(?:shell|write|read)\s+)("[^"]*"|'[^']*')""")
+
+
+def _drop_guard_text(text: str) -> str:
+    """B224: `adlc guard --shell '<line>'` checks a line without running it; its argument is text, not a decision."""
+    def blank(m: re.Match) -> str:
+        arg = m.group(2)
+        if arg.startswith('"') and ("$(" in arg or "`" in arg):
+            return m.group(0)
+        return m.group(1) + "''"
+    return _GUARD_ARG.sub(blank, text)
+
+
 def _drop_echo_text(text: str) -> str:
     """B221: `echo "adlc approval add ..." > batch.txt` writes the person's lines to a file; it records nothing, and
     asking the person to allow it looked like recording approvals. A quoted echo/printf argument is text, unless it
@@ -593,7 +607,7 @@ def person_decision(command: str) -> str:
     and runs the verb through a variable (PowerShell `& $c decide ... --apply`) counts as well: asking once too often
     costs the person a click, missing one records a decision nobody made.
     """
-    text = _drop_echo_text(_drop_data_heredocs(command or ""))
+    text = _drop_guard_text(_drop_echo_text(_drop_data_heredocs(command or "")))
     if re.search(r"(?i)(^|[\s;&|'\"(|])git(\.exe)?\s", text) and re.search(r"(?i)\bcommit\b", text):
         text = _COMMIT_MSG.sub(r"\1''", text)             # a commit message is text, not a command
     for m in PERSON_DECISION.finditer(text):
@@ -826,6 +840,43 @@ def _git_top(start: Path) -> Path | None:
     return Path(r.stdout.strip()).resolve() if r.returncode == 0 and r.stdout.strip() else None
 
 
+TEST_FREEZE_TYPES = {"refactor", "service-consolidation", "review-round"}
+
+
+def _test_comment_only(repo: str, old: str, new: str) -> bool:
+    try:
+        before = subprocess.run(["git", "-C", repo, "show", f"HEAD:{old}"], capture_output=True, timeout=15)
+        if before.returncode != 0:
+            return False
+        after = (Path(repo) / new).read_text(encoding="utf-8", errors="replace")
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    from .test_integrity import _comment_only
+    return _comment_only(before.stdout.decode("utf-8", "replace"), after, new)
+
+
+def unapproved_test_edit(doc: dict, rel: str, repo: str = "", source: str = "") -> str:
+    """B222: an existing test in a behaviour-preserving or review-round task changes only under a test_change naming
+    it. The Write/Edit target and, after a shell call, every modified tracked test file are checked, so a script that
+    rewrites a test (python - <<EOF ... open(p,'w')) is stopped at once, not at the gate."""
+    if (doc.get("task_type") or "") not in TEST_FREEZE_TYPES or not test_path(rel):
+        return ""
+    rel = rel.replace("\\", "/")
+    names = [n for n in (rel, (source or "").replace("\\", "/")) if n]     # a renamed test counts under its old name
+    for rec in doc.get("approvals") or []:
+        if rec.get("action") != "test_change" or not rec.get("approver") or rec.get("removed_at"):
+            continue
+        scope = str(rec.get("scope") or "").replace("\\", "/")
+        for n in names:
+            if scope == n or scope.endswith("/" + n) or n.endswith("/" + scope) or scope == n.rsplit("/", 1)[-1]:
+                return ""
+    if repo and _test_comment_only(repo, source or rel, rel):
+        return ""                                  # wording in comments only (the gate treats it the same way)
+    tid = doc.get("task_id") or "<task>"
+    return (f"{rel} is an existing test and no test_change names it: the person approves the change first "
+            f"(adlc approval add --id {tid} --for test_change --target {rel} --approver \"<person>\" --reason \"<why>\")")
+
+
 def test_path(rel: str) -> bool:
     """A file the adversarial twin is allowed to add. Product source is everything else."""
     text = rel.replace("\\", "/")
@@ -1030,7 +1081,13 @@ def post_shell(manifest_path: str, cwd: str | None = None) -> Result:
         repo = entry.get("path") or ""
         if not repo or not Path(repo).is_dir():
             continue
-        for code, path in _porcelain(repo):
+        rows = _porcelain(repo)
+        renamed, sources = {}, set()                   # B222: a rename is judged on its new path, with its old name
+        for i in range(len(rows) - 1):
+            if "R" in rows[i][0] and rows[i][0] == rows[i + 1][0] and rows[i][1] not in renamed:
+                renamed[rows[i + 1][1]] = rows[i][1]
+                sources.add(rows[i][1])
+        for code, path in rows:
             from .brief import frozen_reason
             why = frozen_reason(doc, repo, path)
             if why:
@@ -1042,6 +1099,16 @@ def post_shell(manifest_path: str, cwd: str | None = None) -> Result:
                             remediation="leave the base file; a new file on this branch is free. "
                                         "A person records an exception on gate frozen_file whose scope names the path")
                 continue
+            kind_code = code.strip()
+            if ("M" in kind_code or "R" in kind_code) and path not in sources:
+                why = unapproved_test_edit(doc, path, repo, renamed.get(path, ""))
+                if why:
+                    key = f"GRD-023|{_change_kind(code)}|{path}"
+                    now.add(key)
+                    if key not in seen:
+                        res.add("GRD-023", BLOCK, why, path=path,
+                                remediation="restore it (git checkout -- <file>) until the person approves the test_change")
+                    continue
             if granted(path):                      # a recorded scope_change names it (B80)
                 continue
             if os.environ.get("ADLC_ROLE") == "adversarial-twin":
@@ -1149,6 +1216,12 @@ def _check_write(path: str, manifest_path: str | None = None, cwd: str | None = 
                 remediation="leave the base file; a new file on this branch is free. "
                             "A person records an exception on gate frozen_file whose scope names the path")
         return res.finish()
+    if frozen_rel and target.is_file():
+        why = unapproved_test_edit(doc, frozen_rel)          # B222: an existing test, no test_change (an Edit is
+        # judged before it lands, so a comment-only Edit is not told apart here; the person approves or the shell path)
+        if why:
+            res.add("GRD-023", BLOCK, why, path=rel)
+            return res.finish()
     approved = doc.get("scope", {}).get("approved_paths") or []
     from .change_scope import scope_grants
     grants = scope_grants(doc)                     # scope_change items and the approved plan's named areas (I127)

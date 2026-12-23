@@ -574,6 +574,11 @@ def budget_set(path: str, values: dict[str, int], approver: str, reason: str, ho
     return _save(path, doc, res, "task budget set by " + approver)
 
 
+def _path_like(word: str) -> bool:
+    w = word.strip("'\"`()[]")
+    return bool(w) and ("/" in w or "*" in w or bool(re.search(r"\.[A-Za-z0-9]{1,10}$", w))) and not w.endswith(":")
+
+
 def approval_add(path: str, action: str, approver: str, reason: str, scope: str, gate: str | None = None,
                  exception: bool = False, follow_up: str | None = None, no_follow_up: str | None = None,
                  evidence: str | None = None, targets: list[str] | None = None,
@@ -605,6 +610,11 @@ def approval_add(path: str, action: str, approver: str, reason: str, scope: str,
         # B214: TIN-009 matches the scope against a file path, so a sentence is recorded and never honoured
         res.add("REC-001", BLOCK, f"a test_change scope is one test file's repository-relative path, not text: {scope[:80]!r}",
                 remediation="pass --target <path>[,<path>...] (one record per file); put the explanation in --reason")
+        return res.finish()
+    if action == "scope_change" and not any(_path_like(w) for w in str(scope or "").replace(",", " ").split()):
+        # B223: grants are read from the scope's words as path globs, so a sentence was recorded and granted nothing
+        res.add("REC-001", BLOCK, f"a scope_change names the paths it allows, not text: {str(scope)[:80]!r}",
+                remediation="pass --target <path>[,<path>...] (or path globs in --scope); put the explanation in --reason")
         return res.finish()
     if for_repo:
         from .exceptions import REPO_STANDING_GATES

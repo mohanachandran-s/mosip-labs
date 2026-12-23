@@ -240,6 +240,24 @@ def _repair_start(hist: list) -> float:
     return float("inf")
 
 
+def _agent_types(transcripts: list) -> dict:
+    out = {}
+    metas = []
+    for t in transcripts or []:
+        metas.append(Path(t).with_suffix(".meta.json"))
+        sub = Path(t).with_suffix("") / "subagents"
+        if sub.is_dir():
+            metas += sorted(sub.glob("*.meta.json"))
+    for meta in metas:
+        try:
+            kind = json.loads(meta.read_text(encoding="utf-8")).get("agentType")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if kind:
+            out[meta.name[:-len(".meta.json")]] = str(kind)
+    return out
+
+
 def _waiting(stage: str, step: str) -> bool:
     return stage in WAIT_STATES or step.lower().startswith("wait:")
 
@@ -477,7 +495,10 @@ def report(manifest_path: str, transcripts: list[str], out: str | None = None) -
         last_at[c["source"]] = max(c["at"], last_at.get(c["source"], c["at"]))
         last_session[c["source"]] = c.get("session") or ""
     back = handed_back(transcripts)
+    kinds = _agent_types(transcripts)                       # I177: per role, so a budget can be sized per role
     for src, b in by_agent.items():
+        if src in kinds:
+            b["agent_type"] = kinds[src]
         b["peak_context"] = peak.get(src, 0)
         b["last_context"] = last_ctx.get(src, 0)
         b["finished"] = _finished(src, last_at, last_session, back)
@@ -499,8 +520,13 @@ def report(manifest_path: str, transcripts: list[str], out: str | None = None) -
                     res.add("USE-011", WARN, f"subagent {src}: {b['budgeted']:,} {metric} exceeded per_subagent "
                             f"{budget['per_subagent']:,} (finished: history only; continuing it is refused by USE-014)")
                 else:
+                    need = int(b["budgeted"] * 1.5) // 100000 * 100000 + 100000
+                    tid = doc.get("task_id") or "<task>"
                     res.add("USE-011", BLOCK, f"subagent {src}: {b['budgeted']:,} {metric} exceeds per_subagent "
-                            f"{budget['per_subagent']:,} (split its batch; brief it from packets/FACTS.md, not the source tree)")
+                            f"{budget['per_subagent']:,} (split its batch; brief it from packets/FACTS.md, not the source tree)",
+                            remediation=f"the person decides: let it finish with `adlc budget set --id {tid} "
+                                        f"--per-subagent {need} --approver \"<person>\" --reason \"<why>\"`, "
+                                        "or stop it and split the rest into smaller agents (I176)")
             if src == "main":
                 peaks = [(sid, n) for (who, sid), n in session_peak.items() if who == "main" and n > budget["context_warn"]]
             else:

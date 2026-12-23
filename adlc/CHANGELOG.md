@@ -268,6 +268,22 @@ in progress continue; one past DESIGN does not need the new decisions until it r
 - **ADLC's own files stay out of product PRs (I166).** `.adlc/` and `.claude/` added or edited in a 1.7.0 task's
   change is refused (SCP-008); they go in `.git/info/exclude`, and only an approval `ship_adlc_files` naming them,
   in a task of its own, ships them. Deleting them is allowed.
+- **Five gaps from the review round's fixing (B222, B223, B224, I176, I177).**
+  - **B222:** an agent rewrote a frozen gate test with an inline `python - <<EOF ... open(p,'w')` script while no
+    test_change named it, and nothing stopped it. GRD-023 now refuses, on Write/Edit and after every shell call, a
+    change to an existing test in a refactor, consolidation or review-round task with no test_change naming it (a
+    renamed test counts under its old name; wording in comments only is free).
+  - **B223:** `approval add --for scope_change --target <file> --scope "<sentence>"` recorded PASS but granted
+    nothing: --target was dropped and grants come from the scope's words. A scope_change now keeps --target as what
+    it grants (the sentence becomes its note), and one that names no path is refused when it is recorded.
+  - **B224:** `adlc guard --shell '<line>'`, the session's dry-run check of a ready line, raised the person-decision
+    prompt and held the session 18 minutes. Its argument is text now, unless it runs a command itself.
+  - **I176:** USE-011 stopped a running batch agent with no line to approve; the session wrote `--per_subagent`,
+    which argparse refused, so the person's yes did nothing. USE-011 now prints the `budget set --per-subagent` line,
+    and every `budget set` key also takes the underscore spelling.
+  - **I177:** every batch agent ran 2-6x over per_subagent (2.4M, 1.2M, 3.0M against 500k). The usage report now
+    keeps each agent's role (from Claude Code's agent meta file), and `adlc budget estimate` sizes per_subagent from
+    the developer agents of comparable tasks (75th percentile x margin) in the plan's budget line.
 - **Writing the person's batch lines is not a decision (B221).** `echo "adlc approval add ..." > batch.txt` raised the
   person-decision prompt, because the quoted text matched: the person was asked to allow a file write that looked
   like recording approvals, and the session waited 19 minutes on it. A quoted echo/printf/Write-Output argument is
