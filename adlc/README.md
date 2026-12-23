@@ -1752,8 +1752,14 @@ python -m adlc review-guide --repo <worktree> --base <base_commit> \
     --out .adlc-work/tasks/<id>/packets/reviewer-guide.md --why .adlc-work/tasks/<id>/packets/reviewer-why.yaml
 
 # review comments on finished work: one review-round task per review, never one task per comment
+# discuss each point with the person first; only the points they agree with are fixed, after they close the discussion
 python -m adlc round add --comment C1 --summary "move the search classes back into masterdata" --class code --source <comment url>
-python -m adlc round close --approver "<person>" --reason "all comments from the architect review"   # the person, when the review is complete
+python -m adlc round agree --comment C1 --fix "move SearchHelper and its 3 callers to io.mosip.masterdata" --why "only masterdata uses them" \
+    --impact "SearchHelperTest moves too" --impact "the same helper in syncdata" --file admin/admin-service/AGENTS.md
+python -m adlc round add --comment C1 --impact "upgrade guide: package renamed"   # another impacted area found later
+python -m adlc round drop --comment C2 --why "the person keeps the shared mapper"       # discussed, not fixed
+python -m adlc round list                       # the fix list so far: agreed (fix + why), still under discussion, dropped
+python -m adlc round close --approver "<person>" --reason "discussion done"   # the person: binds the fix list; refused while a point is open
 python -m adlc round plan                       # the steps this round runs and their typical minutes, before any work
 python -m adlc round resolve --comment C1 --status fixed --note <commit>
 

@@ -797,6 +797,11 @@
               "summary": {"type": "string"},
               "class": {"enum": ["local", "code", "behaviour", "design"]},
               "status": {"enum": ["open", "fixed", "replied"]},
+              "decision": {"enum": ["proposed", "agreed", "dropped"], "description": "I163: the outcome of discussing the point with the person"},
+              "fix": {"type": "string", "description": "I163: what will change, as agreed"},
+              "why": {"type": "string", "description": "I163: why it is fixed, or why it is dropped"},
+              "decided_at": {"type": "string"},
+              "impacts": {"type": "array", "items": {"type": "string"}, "description": "I163: other areas the point touches, found in the discussion"},
               "source": {"type": "string"},
               "files": {"type": "array", "items": {"type": "string"}},
               "note": {"type": "string"},
@@ -807,7 +812,8 @@
         },
         "intake_closed_by": {"type": "string"},
         "intake_closed_at": {"type": "string"},
-        "intake_reason": {"type": "string"}
+        "intake_reason": {"type": "string"},
+        "fix_list_sha256": {"type": "string", "description": "I163: the agreed fix list as the person closed it"}
       }
     },
     "risk_tier": {

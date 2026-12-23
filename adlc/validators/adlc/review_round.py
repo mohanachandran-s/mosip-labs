@@ -6,9 +6,23 @@ analysis, design, test-case design, the second review and the full regression ar
 changes the design does not belong in a round: it gets its own refactor or feature task.
 
   adlc round add     --comment C1 --summary <text> --class local|code|behaviour|design [--source <url|who>] [--file <path>]...
-  adlc round close   --approver <person> --reason <why>     the person says the review is complete: the round starts
+  adlc round agree   --comment C1 --fix <what will change> --why <why> [--impact <area>]... [--file <path>]...
+                                                             the person agreed to this fix in the discussion
+  adlc round add     --comment C1 --impact <area> [--file <path>]...      note more impacted areas found while discussing
+  adlc round drop    --comment C1 --why <why not>                          the person decided not to fix it
+  adlc round list                                            the fix list so far: agreed, still under discussion, dropped
+  adlc round close   --approver <person> --reason <why>     the person says the discussion is done: the round starts
   adlc round resolve --comment C1 --status fixed|replied --note <commit, or the reply given>
   adlc round plan                                            which steps run, and how long they took on earlier tasks
+
+Discussion first (I163): each point is talked through with the person one at a time, in any order and as they come:
+the agent says what it understood, what it would change and why, the class, and what else it touches: callers,
+tests, configuration, docs, and the same pattern in other modules (`--impact`, `--file`), so the fix list names every
+place to change. A point the person agrees with goes on
+the fix list (`round agree`, with the fix and the reason); one they decide against is dropped (`round drop`). Points
+keep being added until the person says the discussion is done. Nothing is fixed before that: `round close`, the
+person's, refuses while a point is still under discussion, shows the whole fix list, and binds it (a hash). A point
+changed after the close is refused at the start of the fixing (RVR-009); it goes in the next round.
 
 Classes: `local` wording, a comment, a rename inside one file; `code` a code change that keeps what the service does
 (move, delete, refactor); `behaviour` changes what the service does, so the API test rigs run (system-tests evidence);
@@ -21,6 +35,9 @@ Classes: `local` wording, a comment, a rename inside one file; `code` a code cha
   RVR-005  `round add` after the intake was closed: start the next round when this one is done     BLOCK
   RVR-006  `round close` by an agent, or with no reason                                            BLOCK
   RVR-007  recorded / the plan preview                                                             INFO
+  RVR-008  a point still under discussion (no agree or drop) at the close or the start of fixing  BLOCK
+  RVR-009  the fix list changed after the person closed the round                                  BLOCK
+  RVR-010  the fix list: each agreed point with its fix and why, then open and dropped points     INFO
 """
 from __future__ import annotations
 
@@ -51,16 +68,66 @@ def _comments(doc: dict) -> list[dict]:
     return [c for c in (_round(doc).get("comments") or []) if isinstance(c, dict)]
 
 
+def _decision(c: dict) -> str:
+    """proposed (still being discussed), agreed (on the fix list) or dropped. A comment recorded before I163 has no
+    decision and counts as agreed, as it did then."""
+    return str(c.get("decision") or "agreed")
+
+
+def _to_fix(doc: dict) -> list[dict]:
+    return [c for c in _comments(doc) if _decision(c) == "agreed"]
+
+
+def _list_sha(doc: dict) -> str:
+    import hashlib
+    rows = sorted((str(c.get("id")), str(c.get("summary") or ""), str(c.get("class") or ""), str(c.get("fix") or ""),
+                   str(c.get("why") or ""), tuple(sorted(c.get("files") or [])), tuple(c.get("impacts") or []))
+                  for c in _to_fix(doc))
+    return hashlib.sha256(json.dumps(rows, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def _show(doc: dict, res: Result) -> None:
+    for c in _comments(doc):
+        d = _decision(c)
+        if d == "agreed":
+            line = f"fix {c.get('id')} ({c.get('class')}): {c.get('summary')}"
+            if c.get("fix"):
+                line += f" -> {c['fix']}"
+            if c.get("why"):
+                line += f" (why: {c['why']})"
+            if c.get("impacts"):
+                line += "; also: " + "; ".join(c["impacts"])
+            if c.get("files"):
+                line += "; files: " + ", ".join(c["files"])
+        elif d == "dropped":
+            line = f"dropped {c.get('id')}: {c.get('summary')} (why not: {c.get('why') or '-'})"
+        else:
+            line = f"still under discussion {c.get('id')}: {c.get('summary')}"
+        res.add("RVR-010", INFO, line, evidence=str(c.get("id")))
+
+
+def _undecided(doc: dict) -> list[str]:
+    return [str(c.get("id")) for c in _comments(doc) if _decision(c) == "proposed"]
+
+
 def check_start(doc: dict, res: Result) -> None:
     """Leaving IMPLEMENTATION_PLAN: the round is closed by a person and every comment fits this lane."""
-    comments = _comments(doc)
+    comments = _to_fix(doc)
     rr = _round(doc)
     if not comments:
-        res.add("RVR-001", BLOCK, "the review round has no comments",
-                remediation="adlc round add --comment C1 --summary <comment> --class local|code|behaviour --source <url|who>")
+        res.add("RVR-001", BLOCK, "the review round has nothing agreed to fix",
+                remediation="discuss each point with the person; record it with adlc round add, then adlc round agree "
+                            "--comment C1 --fix <what> --why <why> once they agree")
     if not rr.get("intake_closed_by"):
-        res.add("RVR-001", BLOCK, "no person closed the round: more comments may still be coming",
+        res.add("RVR-001", BLOCK, "no person closed the round: the discussion may not be done",
                 remediation="ask the person; they run: adlc round close --approver <name> --reason <why>")
+    left = _undecided(doc)
+    if left:
+        res.add("RVR-008", BLOCK, f"still under discussion: {', '.join(left)}",
+                remediation="finish the discussion: adlc round agree or adlc round drop for each")
+    if rr.get("fix_list_sha256") and rr["fix_list_sha256"] != _list_sha(doc):
+        res.add("RVR-009", BLOCK, f"the fix list changed after {rr.get('intake_closed_by')} closed the round",
+                remediation="put it back as closed; a new point goes in the next round")
     for c in comments:
         cls = c.get("class")
         if cls not in CLASSES:
@@ -75,19 +142,39 @@ def check_start(doc: dict, res: Result) -> None:
 
 def check_done(doc: dict, res: Result) -> None:
     """QUALITY_GATE -> COMMIT_PR: every comment is fixed or answered."""
-    for c in _comments(doc):
+    for c in _to_fix(doc):
         if c.get("status") not in DONE_STATUSES:
             res.add("RVR-004", BLOCK, f"{c.get('id')}: still {c.get('status') or 'open'}", evidence=str(c.get("id")),
                     remediation=f"adlc round resolve --comment {c.get('id')} --status fixed|replied --note <commit or reply>")
 
 
 def needs_system_tests(doc: dict) -> bool:
-    return any(c.get("class") == "behaviour" for c in _comments(doc))
+    return any(c.get("class") == "behaviour" for c in _to_fix(doc))
 
 
-def add(path: str, cid: str, summary: str, cls: str, source: str = "", files: list[str] | None = None) -> Result:
+def _note(rec: dict, impacts: list[str] | None, files: list[str] | None) -> None:
+    if impacts:
+        rec["impacts"] = list(dict.fromkeys((rec.get("impacts") or []) + [i.strip() for i in impacts if i.strip()]))
+    if files:
+        rec["files"] = sorted(set(rec.get("files") or []) | set(files))
+
+
+def add(path: str, cid: str, summary: str, cls: str, source: str = "", files: list[str] | None = None,
+        impacts: list[str] | None = None) -> Result:
     from .records import _load, _save_locked, manifest_lock
     res = Result("round-add", inputs={"manifest": path, "id": cid})
+    if not cls and (impacts or files):                 # I163: more impacted areas for a point already recorded
+        with manifest_lock(path):
+            doc = _load(path)
+            rr = doc.setdefault("review_round", {})
+            rec = next((c for c in _comments(doc) if c.get("id") == cid), None)
+            if rec is None or rr.get("intake_closed_by"):
+                res.add("REC-001" if rec is None else "RVR-005", BLOCK,
+                        f"no point {cid}" if rec is None else f"the round was closed by {rr['intake_closed_by']}")
+                return res.finish()
+            _note(rec, impacts, files)
+            return _save_locked(path, doc, res, f"{cid}: {len(rec.get('impacts') or [])} impacted area(s), "
+                                                f"{len(rec.get('files') or [])} file(s)")
     if cls not in CLASSES:
         res.add("RVR-002", BLOCK, f"class {cls!r} is not one of {', '.join(CLASSES)}")
         return res.finish()
@@ -101,16 +188,57 @@ def add(path: str, cid: str, summary: str, cls: str, source: str = "", files: li
         items = rr.setdefault("comments", [])
         rec = next((c for c in items if c.get("id") == cid), None)
         if rec is None:
-            rec = {"id": cid, "status": "open", "added_at": _now()}
+            rec = {"id": cid, "status": "open", "decision": "proposed", "added_at": _now()}
             items.append(rec)
         rec.update(summary=summary, **{"class": cls})
         if source:
             rec["source"] = source
-        if files:
-            rec["files"] = sorted(set(rec.get("files") or []) | set(files))
+        _note(rec, impacts, files)
         if cls == "design":
             res.add("RVR-003", WARN, f"{cid} is a design change: it will block this round; give it its own task")
-        return _save_locked(path, doc, res, f"{cid} ({cls}) in the round; {len(items)} comment(s)")
+        return _save_locked(path, doc, res, f"{cid} ({cls}) {_decision(rec)}; {len(items)} point(s)")
+
+
+def decide(path: str, cid: str, decision: str, why: str, fix: str = "", impacts: list[str] | None = None,
+           files: list[str] | None = None) -> Result:
+    """I163: the outcome of discussing one point with the person: agreed (with the fix and why) or dropped (why not).
+    The agent records it as the person said it; the person's `round close` then binds the whole list."""
+    from .records import _load, _save_locked, manifest_lock
+    res = Result(f"round-{'agree' if decision == 'agreed' else 'drop'}", inputs={"manifest": path, "id": cid})
+    if not why or (decision == "agreed" and not fix):
+        res.add("REC-001", BLOCK, "agree needs --fix <what will change> and --why <why>; drop needs --why <why not>")
+        return res.finish()
+    with manifest_lock(path):
+        doc = _load(path)
+        rr = doc.setdefault("review_round", {})
+        if rr.get("intake_closed_by"):
+            res.add("RVR-005", BLOCK, f"this round was closed by {rr['intake_closed_by']}: the fix list is fixed; "
+                                      f"{cid} goes in the next round")
+            return res.finish()
+        rec = next((c for c in _comments(doc) if c.get("id") == cid), None)
+        if rec is None:
+            res.add("REC-001", BLOCK, f"no point {cid}: adlc round add --comment {cid} ... first")
+            return res.finish()
+        rec.update(decision=decision, why=why, decided_at=_now())
+        _note(rec, impacts, files)
+        if decision == "agreed":
+            rec["fix"] = fix
+        else:
+            rec.pop("fix", None)
+        left = _undecided(doc)
+        _show(doc, res)
+        return _save_locked(path, doc, res, f"{cid} {decision}; {len(_to_fix(doc))} to fix, "
+                                            f"{len(left)} still under discussion")
+
+
+def show(path: str) -> Result:
+    from .records import _load
+    res = Result("round-list", inputs={"manifest": path})
+    doc = _load(path)
+    _show(doc, res)
+    if not _comments(doc):
+        res.add("RVR-010", INFO, "no points yet")
+    return res.finish()
 
 
 def close(path: str, approver: str, reason: str) -> Result:
@@ -128,8 +256,19 @@ def close(path: str, approver: str, reason: str) -> Result:
         if not _comments(doc):
             res.add("RVR-001", BLOCK, "the round has no comments to close")
             return res.finish()
-        rr.update(intake_closed_by=approver, intake_closed_at=_now(), intake_reason=reason)
-        return _save_locked(path, doc, res, f"round closed by {approver} with {len(_comments(doc))} comment(s)")
+        left = _undecided(doc)
+        if left:
+            _show(doc, res)
+            res.add("RVR-008", BLOCK, f"still under discussion: {', '.join(left)}; agree or drop each before the close")
+            return res.finish()
+        if not _to_fix(doc):
+            res.add("RVR-001", BLOCK, "nothing was agreed to fix: no round to run")
+            return res.finish()
+        rr.update(intake_closed_by=approver, intake_closed_at=_now(), intake_reason=reason,
+                  fix_list_sha256=_list_sha(doc))
+        _show(doc, res)
+        return _save_locked(path, doc, res, f"round closed by {approver}: {len(_to_fix(doc))} point(s) to fix, "
+                                            f"{len(_comments(doc)) - len(_to_fix(doc))} dropped")
 
 
 def resolve(path: str, cid: str, status: str, note: str) -> Result:
@@ -140,12 +279,12 @@ def resolve(path: str, cid: str, status: str, note: str) -> Result:
         return res.finish()
     with manifest_lock(path):
         doc = _load(path)
-        rec = next((c for c in _comments(doc) if c.get("id") == cid), None)
+        rec = next((c for c in _to_fix(doc) if c.get("id") == cid), None)
         if rec is None:
-            res.add("REC-001", BLOCK, f"no comment {cid} in this round")
+            res.add("REC-001", BLOCK, f"no agreed point {cid} in this round's fix list")
             return res.finish()
         rec.update(status=status, note=note, resolved_at=_now())
-        left = [c.get("id") for c in _comments(doc) if c.get("status") not in DONE_STATUSES]
+        left = [c.get("id") for c in _to_fix(doc) if c.get("status") not in DONE_STATUSES]
         return _save_locked(path, doc, res, f"{cid} {status}; open: {', '.join(left) or 'none'}")
 
 
@@ -192,15 +331,15 @@ def plan(path: str) -> Result:
         total += typ or 0
         lines.append("API test rigs (a behaviour comment) " + (f"~{typ:.0f} min" if typ is not None else "(no history)"))
     by_cls: dict[str, int] = {}
-    for c in _comments(doc):
+    for c in _to_fix(doc):
         by_cls[str(c.get("class"))] = by_cls.get(str(c.get("class")), 0) + 1
     full = manifest.load_template("refactor").get("path", [])
     skipped = [s for s in full if s not in steps and s not in ("S0_BOOTSTRAP_CHECK", "INTAKE", "DONE")]
-    res.add("RVR-007", INFO, f"{len(_comments(doc))} comment(s) "
+    res.add("RVR-007", INFO, f"{len(_to_fix(doc))} point(s) to fix "
             f"({', '.join(f'{k} {v}' for k, v in sorted(by_cls.items())) or 'none yet'}); "
             f"steps: {'; '.join(lines)}; typical total ~{total:.0f} min from earlier tasks here; "
             f"not run (a refactor task would): {', '.join(skipped) or 'none'}"
             + ("" if rigs else "; API test rigs only if a comment is classed behaviour"))
-    if any(c.get("class") == "design" for c in _comments(doc)):
+    if any(c.get("class") == "design" for c in _to_fix(doc)):
         res.add("RVR-003", WARN, "a design comment is in the list: it needs its own task before this round can start")
     return res.finish()

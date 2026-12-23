@@ -107,6 +107,7 @@ def test_a_batch_can_close_a_review_round(tmp_path, monkeypatch):
     m = _task(tmp_path, monkeypatch)
     assert main(["round", "add", "--id", "T1", "--comment", "C1", "--summary", "rename x", "--class", "local",
                  "--source", "reviewer"]) == 0
+    assert main(["round", "agree", "--id", "T1", "--comment", "C1", "--fix", "rename x to y", "--why", "clearer"]) == 0
     f = tmp_path / "round.txt"
     f.write_text("adlc round close --id T1 --approver \"Mohanachandran S\" --reason \"all comments given\"\n"
                  "adlc approval add --id T1 --for scope_change --scope \"golden/x.json\" "

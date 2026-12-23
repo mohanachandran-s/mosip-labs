@@ -189,6 +189,13 @@ in progress continue; one past DESIGN does not need the new decisions until it r
   approvals.yaml. In ARCH-REVIEW-FIXES a batch recorded both lines as PASS and cleared nothing.
 - **GRD-004 reads a redirect for what it writes (B213).** `... --manifest <m> ... > $D/tin.txt` writes tin.txt, so it
   is no longer refused as a manifest write; a bare variable that may hold the manifest path still is.
+- **A review round discusses every point before fixing any (I163).** Each point is talked through with the person
+  one at a time, with what else it touches (callers, tests, configuration, docs, the same pattern in other modules,
+  noted with `--impact <area>` and `--file <path>`, and shown with the point), and goes on the fix list only when they agree: `adlc round agree --comment C1 --fix <what> --why
+  <why>`, or `adlc round drop --why <why not>`; `adlc round list` shows the list so far. Points keep being added until
+  the person says the discussion is done. `round close` (theirs) is refused while a point is undecided (RVR-008),
+  shows the whole fix list and binds it, so a point changed after the close is refused (RVR-009); only agreed points
+  are fixed, resolved and checked before COMMIT_PR. A round recorded before this has no decisions and counts as agreed.
 - **`approval batch` also runs `round close` lines (I154),** so closing a review round goes in the plan's one batch.
 - **The person's values file is given once (I162).** `adlc creds merge --from <file> --save --into <rig> --into
   <rig>` keeps it as `~/.adlc/creds/<repository>.properties` (CRD-007), so every later rig, rebuild and task merges

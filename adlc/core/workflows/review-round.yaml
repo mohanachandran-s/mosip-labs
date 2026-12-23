@@ -9,9 +9,12 @@ required_gates: [build, unit_tests, deterministic_validation, coding_standards, 
 not_applicable_gates:
   full_regression: the unit suite runs on the branch and records stay valid where their inputs did not change (EVD-019); a comment classed behaviour needs system-tests evidence before COMMIT_PR (SYS-001)
 notes: >-
-  One task per review round, never one per comment. `adlc round add` collects each comment with its class (local,
-  code, behaviour, design); the person runs `adlc round close` when the review is complete, and only then does the
-  round leave IMPLEMENTATION_PLAN (RVR-001). A design comment is refused here (RVR-003): it gets its own refactor or
+  One task per review round, never one per comment. Discussion first (I163): each point is talked through with the
+  person one at a time, as they give them; `adlc round add` records it with its class (local, code, behaviour,
+  design), and once the person agrees `adlc round agree --fix <what> --why <why>` puts it on the fix list, or
+  `adlc round drop --why <why not>` drops it. Points keep being added until the person says the discussion is done
+  and runs `adlc round close`, which is refused while a point is undecided (RVR-008), shows the fix list and binds it
+  (RVR-009 if it changes after); only then does the round leave IMPLEMENTATION_PLAN (RVR-001) and fixing start. A design comment is refused here (RVR-003): it gets its own refactor or
   feature task. `adlc round plan` shows the steps and their typical minutes before any work starts. Every comment
   is fixed or replied to (`adlc round resolve`) before COMMIT_PR (RVR-004). Comments that arrive after the close go
   in the next round.

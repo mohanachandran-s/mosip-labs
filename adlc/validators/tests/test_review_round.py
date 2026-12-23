@@ -27,6 +27,14 @@ def _ids(res):
     return {f.rule_id for f in res.findings if f.severity == "BLOCK"}
 
 
+def _add(m, cid, summary, cls, source="", files=None):
+    """A point the person agreed to in the discussion (I163)."""
+    res = review_round.add(m, cid, summary, cls, source, files)
+    if res.status == "PASS":
+        assert review_round.decide(m, cid, "agreed", "agreed in the discussion", f"fix {cid}").status == "PASS"
+    return res
+
+
 def _enforce(m, to_state):
     res = Result("t")
     d = _doc(m)
@@ -45,8 +53,8 @@ def test_the_template_skips_design_and_the_second_review():
 def test_the_round_cannot_start_until_a_person_closes_it(tmp_path):
     m = _m(tmp_path)
     assert "RVR-001" in _ids(_enforce(m, "REPO_READY"))                        # no comments
-    assert review_round.add(m, "C1", "move search classes back", "code", "architect").status == "PASS"
-    assert review_round.add(m, "C2", "drop the module switches", "code").status == "PASS"
+    assert _add(m, "C1", "move search classes back", "code", "architect").status == "PASS"
+    assert _add(m, "C2", "drop the module switches", "code").status == "PASS"
     assert "RVR-001" in _ids(_enforce(m, "REPO_READY"))                        # nobody closed it
     assert review_round.close(m, "orchestrator", "done").status == "FAIL"     # an agent never closes it
     assert review_round.close(m, "Mohanachandran S", "").status == "FAIL"
@@ -57,23 +65,23 @@ def test_the_round_cannot_start_until_a_person_closes_it(tmp_path):
 
 def test_a_comment_after_the_close_goes_to_the_next_round(tmp_path):
     m = _m(tmp_path)
-    review_round.add(m, "C1", "x", "local")
+    _add(m, "C1", "x", "local")
     review_round.close(m, "Mohanachandran S", "complete")
-    res = review_round.add(m, "C2", "late comment", "code")
+    res = _add(m, "C2", "late comment", "code")
     assert "RVR-005" in _ids(res) and len(_doc(m)["review_round"]["comments"]) == 1
 
 
 def test_a_design_comment_blocks_the_round(tmp_path):
     m = _m(tmp_path)
-    review_round.add(m, "C1", "split admin into two services", "design")
+    _add(m, "C1", "split admin into two services", "design")
     review_round.close(m, "Mohanachandran S", "complete")
     assert "RVR-003" in _ids(_enforce(m, "REPO_READY"))
 
 
 def test_every_comment_is_fixed_or_answered_before_the_commit(tmp_path):
     m = _m(tmp_path)
-    review_round.add(m, "C1", "a", "local")
-    review_round.add(m, "C2", "b", "code")
+    _add(m, "C1", "a", "local")
+    _add(m, "C2", "b", "code")
     review_round.close(m, "Mohanachandran S", "complete")
     d = _doc(m); d["current_state"] = "QUALITY_GATE"; Path(m).write_text(json.dumps(d), encoding="utf-8")
     manifest.stamp_manifest(m)
@@ -86,13 +94,13 @@ def test_every_comment_is_fixed_or_answered_before_the_commit(tmp_path):
 
 def test_a_behaviour_comment_needs_the_api_rigs_and_only_then(tmp_path):
     m = _m(tmp_path, "QUALITY_GATE")
-    review_round.add(m, "C1", "a", "code")
+    _add(m, "C1", "a", "code")
     review_round.close(m, "Mohanachandran S", "complete")
     review_round.resolve(m, "C1", "fixed", "abc")
     assert "SYS-001" not in _ids(_enforce(m, "COMMIT_PR"))
     assert "RVR-004" not in _ids(_enforce(m, "COMMIT_PR"))
     m2 = _m(tmp_path / "b", "QUALITY_GATE")
-    review_round.add(m2, "C1", "return 404 not 500", "behaviour")
+    _add(m2, "C1", "return 404 not 500", "behaviour")
     review_round.close(m2, "Mohanachandran S", "complete")
     review_round.resolve(m2, "C1", "fixed", "abc")
     assert "SYS-001" in _ids(_enforce(m2, "COMMIT_PR"))
@@ -115,7 +123,59 @@ def test_plan_shows_the_steps_and_their_typical_minutes(tmp_path):
         {"from": "IMPLEMENTATION", "to": "DETERMINISTIC_VALIDATION", "at": at(40)},
         {"from": "DETERMINISTIC_VALIDATION", "to": "UNIT_INTEGRATION_TEST", "at": at(45)}]}), encoding="utf-8")
     m = _m(tasks / "NEW")
-    review_round.add(m, "C1", "a", "code")
+    _add(m, "C1", "a", "code")
     (f,) = [f for f in review_round.plan(m).findings if f.rule_id == "RVR-007"]
     assert "IMPLEMENTATION ~40 min" in f.message and "DETERMINISTIC_VALIDATION ~5 min" in f.message
     assert "DESIGN" in f.message.split("not run")[1] and "API test rigs only if" in f.message
+
+
+def test_points_are_discussed_and_only_agreed_ones_are_fixed(tmp_path):
+    """I163: the person discusses each point; the round closes only when every point is agreed or dropped, and only
+    the agreed ones are fixed."""
+    m = _m(tmp_path)
+    assert review_round.add(m, "C1", "merge ModuleConfiguration into the import config", "code").status == "PASS"
+    assert review_round.add(m, "C2", "one shared environment post-processor", "code").status == "PASS"
+    assert review_round.close(m, "Mohanachandran S", "discussion done").status == "FAIL"     # both still open
+    assert "RVR-008" in _ids(_enforce(m, "REPO_READY"))
+    assert review_round.decide(m, "C1", "agreed", "", "x").status == "FAIL"                  # agree needs a why
+    assert review_round.decide(m, "C1", "agreed", "one less class per module",
+                               "fold HotlistModuleConfiguration into HotlistModuleImportConfig").status == "PASS"
+    assert review_round.close(m, "Mohanachandran S", "discussion done").status == "FAIL"     # C2 still open
+    assert review_round.decide(m, "C2", "dropped", "each module keeps its own keys").status == "PASS"
+    closed = review_round.close(m, "Mohanachandran S", "discussion done")
+    assert closed.status == "PASS"
+    shown = [f.message for f in closed.findings if f.rule_id == "RVR-010"]
+    assert any("fix C1" in x and "HotlistModuleImportConfig" in x and "one less class" in x for x in shown)
+    assert any("dropped C2" in x for x in shown)
+    assert not _ids(_enforce(m, "REPO_READY")) & {"RVR-001", "RVR-008", "RVR-009"}
+    assert review_round.decide(m, "C2", "agreed", "changed my mind", "share it").status == "FAIL"   # list is bound
+    d = _doc(m)
+    d["review_round"]["comments"][0]["fix"] = "something else"                # an edit after the close
+    Path(m).write_text(json.dumps(d), encoding="utf-8")
+    assert "RVR-009" in _ids(_enforce(m, "REPO_READY"))
+
+
+def test_a_dropped_point_is_not_needed_before_the_commit(tmp_path):
+    m = _m(tmp_path, "QUALITY_GATE")
+    _add(m, "C1", "rename x", "local")
+    review_round.add(m, "C2", "share the mapper", "code")
+    review_round.decide(m, "C2", "dropped", "not now")
+    assert review_round.resolve(m, "C2", "fixed", "abc").status == "FAIL"     # not on the fix list
+    assert review_round.resolve(m, "C1", "fixed", "abc1234").status == "PASS"
+    assert "RVR-004" not in _ids(_enforce(m, "COMMIT_PR"))
+
+
+def test_impacted_areas_are_noted_on_the_point_and_shown(tmp_path):
+    """I163: the discussion notes what else a point touches, so the fix list names every place to change."""
+    m = _m(tmp_path)
+    review_round.add(m, "C1", "fold ModuleConfiguration into the import config", "code",
+                     impacts=["the same pattern in PMS and syncdata"])
+    assert review_round.add(m, "C1", "", "", impacts=["FullApplicationContextTest"],
+                            files=["admin/admin-service/AGENTS.md"]).status == "PASS"       # found later
+    res = review_round.decide(m, "C1", "agreed", "one class less per module", "fold it",
+                              impacts=["upgrade guide"])
+    line = next(f.message for f in res.findings if f.rule_id == "RVR-010")
+    for part in ("PMS and syncdata", "FullApplicationContextTest", "upgrade guide", "AGENTS.md"):
+        assert part in line
+    assert review_round.close(m, "Mohanachandran S", "discussion done").status == "PASS"
+    assert review_round.add(m, "C1", "", "", impacts=["late"]).status == "FAIL"           # bound at the close

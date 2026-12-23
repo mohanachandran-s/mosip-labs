@@ -556,7 +556,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--from", dest="results_from", required=True, help="a TEST-*.xml file or a directory of them")
     p = sub.add_parser("round", help="review round: collect one review's comments, close the round (the person), "
                                      "resolve each comment, or preview the steps and their typical minutes")
-    p.add_argument("action", choices=["add", "close", "resolve", "plan"]); task_arg(p)
+    p.add_argument("action", choices=["add", "agree", "drop", "list", "close", "resolve", "plan"]); task_arg(p)
     p.add_argument("--comment", dest="rr_id", help="comment id, e.g. C1 (add, resolve)")
     p.add_argument("--summary", dest="rr_summary"); p.add_argument("--class", dest="rr_class",
                    choices=["local", "code", "behaviour", "design"])
@@ -566,6 +566,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--reason", dest="rr_reason", default="")
     p.add_argument("--status", dest="rr_status", choices=["fixed", "replied"])
     p.add_argument("--note", dest="rr_note", default="", help="resolve: the commit, or the reply given")
+    p.add_argument("--fix", dest="rr_fix", default="", help="agree: what will change, as agreed with the person")
+    p.add_argument("--why", dest="rr_why", default="", help="agree: why; drop: why it is not fixed")
+    p.add_argument("--impact", dest="rr_impacts", action="append", default=[],
+                   help="add/agree: another area the point touches (callers, tests, config, docs, the same pattern "
+                        "in another module); repeat")
     p = sub.add_parser("limitation", help="limitation add: a known limitation and its follow-up")
     p.add_argument("action", choices=["add"]); task_arg(p)
     p.add_argument("--lim", required=True, help="limitation id, e.g. KL-PYSDK-001"); p.add_argument("--text")
@@ -932,12 +937,18 @@ def main(argv: list[str] | None = None) -> int:
                 from . import review_round
                 if a.action == "plan":
                     res = review_round.plan(path)
+                elif a.action == "list":
+                    res = review_round.show(path)
                 elif a.action == "close":
                     res = review_round.close(path, a.rr_approver or "", a.rr_reason)
                 elif not a.rr_id:
                     res = Result.not_run("round", "--comment <id> is required")
                 elif a.action == "add":
-                    res = review_round.add(path, a.rr_id, a.rr_summary or "", a.rr_class or "", a.rr_source, a.rr_files)
+                    res = review_round.add(path, a.rr_id, a.rr_summary or "", a.rr_class or "", a.rr_source, a.rr_files,
+                                           a.rr_impacts)
+                elif a.action in ("agree", "drop"):
+                    res = review_round.decide(path, a.rr_id, "agreed" if a.action == "agree" else "dropped",
+                                              a.rr_why, a.rr_fix, a.rr_impacts, a.rr_files)
                 else:
                     res = review_round.resolve(path, a.rr_id, a.rr_status or "", a.rr_note)
             elif a.cmd == "decide":
