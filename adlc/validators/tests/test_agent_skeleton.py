@@ -18,8 +18,10 @@ def _skeleton2() -> list[Path]:
 def test_model_tier_escalates_with_risk():
     from adlc.models import for_state, tier
     assert tier("security-engineer") == "top"
-    assert tier("software-developer", "L2") == "mid"
-    assert tier("failure-analyst", "L4") == "top"
+    assert tier("software-developer", "L2") == "top"                         # 1.6.0: every state defaults to top
+    cheaper = {"tiers": {"top": "top", "mid": "mid"}, "default": "mid", "risk": {"L4": "top"}}
+    assert tier("failure-analyst", "L2", cheaper) == "mid"
+    assert tier("failure-analyst", "L4", cheaper) == "top"
     assert for_state("IMPLEMENTATION_REVIEW") == "top"
 
 

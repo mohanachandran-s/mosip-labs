@@ -337,7 +337,8 @@ def _full_report(path, groups):
     return str(path)
 
 
-def test_gates_refresh_finds_coverage_regression_and_usage(tmp_path, repo):
+def test_gates_refresh_finds_coverage_regression_and_usage(tmp_path, repo, monkeypatch):
+    monkeypatch.delenv("CLAUDECODE", raising=False)        # USE-010 wants a transcript when the suite runs in a session
     m = wired(tmp_path, repo, current_state="QUALITY_GATE")
     ev = m.parent / "evidence"
     ev.mkdir()
