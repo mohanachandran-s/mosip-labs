@@ -317,7 +317,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--fail-on", dest="fail_on", metavar="REGEX",
                    help="stop as soon as the log matches, e.g. 'HTTP 401|NotAuthorizedException' for a TestRig login")
     p.add_argument("--role", choices=["baseline", "candidate"], help="baseline: a non-zero exit is INFO, and gates ignore the record")
-    p.add_argument("--kind", choices=["build", "unit", "component", "system", "regression", "local-run"],
+    p.add_argument("--expect", dest="expects", action="append", default=[], metavar="STATUS",
+                   help="an HTTP status the command asserts (repeat: --expect 401 --expect 403); the command must exit "
+                        "non-zero when one differs (MAN-024 reads them, B219)")
+    p.add_argument("--kind", choices=["build", "unit", "component", "system", "regression", "local-run", "smoke"],
                    help="which gate this record satisfies when the file name does not say so")
     p.add_argument("--switched", action="append", default=[], metavar="PATH",
                    help="a tracked file switched for the run and restored after it (a test gateway mapping): left out "
@@ -833,7 +836,8 @@ def main(argv: list[str] | None = None) -> int:
             res = wait(a.wait_file, a.wait_until, a.wait_timeout, a.wait_quiet)
         elif a.cmd == "run":
             res = evidence.capture(a.repo, a.out, command, a.report, a.cwd, a.env, a.timeout, a.fail_on,
-                                   a.stall, a.role, a.kind, caller=os.getcwd(), switched=a.switched)
+                                   a.stall, a.role, a.kind, caller=os.getcwd(), switched=a.switched,
+                                   expects=a.expects)
         elif a.cmd == "observe":
             from .observe import main_observe
             return main_observe(a)

@@ -1565,16 +1565,34 @@ def _refactor_smoke(manifest_path: str, doc: dict, res: Result) -> None:
     proved = False
     if folder.is_dir():
         for path in list(folder.glob("smoke*.json")) + list(folder.glob("system-tests*.json")):
-            try:
-                text = path.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            if "401" in text or "403" in text:
+            if _smoke_proves(path):
                 proved = True
     if not proved:
         res.add("MAN-024", BLOCK, "refactor touches security or exception handling and waives system_tests or full_regression: "
                 "record a real-stack smoke that asserts 401/403",
-                remediation="adlc run --kind system --out <task>/evidence/smoke.json -- <suite with a role-negative case>")
+                remediation="adlc run --kind smoke --expect 401 --expect 403 --out <task>/evidence/smoke.json -- "
+                            "<script that calls the stack and exits non-zero when a status differs>")
+
+
+def _smoke_proves(path: Path) -> bool:
+    """B219: a passing `adlc run` record holds the command and exit code, not the output. It proves 401/403 when it
+    names them (--expect, or on its command line) and passed; a system-tests record still counts by its text."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    try:
+        rec = json.loads(text)
+    except ValueError:
+        rec = None
+    if isinstance(rec, dict) and "exit_code" in rec:
+        if rec.get("exit_code") != 0 or rec.get("role") == "baseline":
+            return False
+        named = set(map(str, rec.get("expects") or [])) | set(re.findall(r"\b40[13]\b", str(rec.get("command") or "")))
+        if named & {"401", "403"}:
+            return True
+        return path.name.startswith("system-tests") and ("401" in text or "403" in text)
+    return "401" in text or "403" in text
 
 
 LOOP_WARN_ROUND, LOOP_STOP_ROUND = 2, 3

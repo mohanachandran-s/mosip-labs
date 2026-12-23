@@ -82,7 +82,7 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/adlc\" hook --claude --plugin precompact",
-            "timeout": 20
+            "timeout": 60
           }
         ]
       }

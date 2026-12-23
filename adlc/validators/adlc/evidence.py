@@ -694,7 +694,7 @@ def _system_preflight(out: str, cwd: str, command: str = "") -> str:
 def capture(repo: str, out: str, command: list[str], report: str | None = None, cwd: str | None = None,
             env: list[str] | None = None, timeout_min: float | None = None, fail_on: str | None = None,
             stall_min: float | None = None, role: str | None = None, kind: str | None = None,
-            caller: str | None = None, switched: list[str] | None = None) -> Result:
+            caller: str | None = None, switched: list[str] | None = None, expects: list[str] | None = None) -> Result:
     res = Result("run", inputs={"repo": repo, "command": " ".join(command)})
     if not command:
         return Result.not_run("run", "no command given (put it after --)")
@@ -759,6 +759,8 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
                                  "content as it was when the run started)")
     if role:
         rec["role"] = role
+    if expects:                                         # B219: the status codes the command asserts (MAN-024 reads them)
+        rec["expects"] = sorted({str(e).strip() for e in expects if str(e).strip()})
     if kind:
         rec["kind"] = kind
         gate = {"build": "build", "unit": "unit_tests", "component": "component_tests",

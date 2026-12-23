@@ -280,7 +280,7 @@ def handle(mode: str, payload: dict, cwd: str | None = None) -> dict:
     if mode == "precompact":
         if manifest:
             from . import handover
-            handover.run(manifest)
+            handover.run(manifest, quick=True)                   # B220: within the hook's time limit
             brief = session.task_brief(Path(manifest))
         else:
             brief = ""

@@ -203,6 +203,13 @@ in progress continue; one past DESIGN does not need the new decisions until it r
 - **ADLC's own files stay out of product PRs (I166).** `.adlc/` and `.claude/` added or edited in a 1.7.0 task's
   change is refused (SCP-008); they go in `.git/info/exclude`, and only an approval `ship_adlc_files` naming them,
   in a task of its own, ships them. Deleting them is allowed.
+- **A role smoke can satisfy MAN-024, and the hand-over before a compact finishes (B219, B220).** MAN-024 looked for
+  the text 401/403 in a smoke record, but an `adlc run` record holds the command and exit code, not the output, and
+  the fix it printed (`--kind system`) was refused by EVD-020: a passing 16-check role smoke could never pass it. Now
+  `adlc run --kind smoke --expect 401 --expect 403` records the codes the command asserts, and MAN-024 counts a
+  passing record that names them (with --expect or on its command line); a failed or baseline run does not. The
+  PreCompact hand-over ran the full transition check (136 s on a large task) under a 20 s limit and was cancelled; it
+  now skips that check (1 s) and says to run `adlc task resume` after, and the limit is 60 s.
 - **A review round's discussion is the person's time; the closed list drafts the plan (I169, I170).** Calls before
   the person's `round close`, in the states before the fixing, count as waiting, not against per_task: a 22-point
   discussion had used 5.7M of a 3M budget and every move and subagent was refused. `adlc round plan --write` drafts
