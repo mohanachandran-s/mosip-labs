@@ -1210,13 +1210,14 @@ def _approval_batch(a) -> Result:
             res.add("REC-001", BLOCK, f"line {n} does not parse: {e}")
             return res.finish()
         # I158: the plan stage's person decisions in one file: approvals, the budget sized from the plan, a waiver
-        at = next((i for i, w in enumerate(words) if w in ("approval", "budget", "tracker")), None)
+        at = next((i for i, w in enumerate(words) if w in ("approval", "budget", "tracker", "round")), None)
         argv = words[at:] if at is not None else []
-        allowed = {"approval": ("add", "remove"), "budget": ("set",), "tracker": ("waive",)}
+        # a review round's close is a person decision of the plan stage too (I154): one batch, not one more command
+        allowed = {"approval": ("add", "remove"), "budget": ("set",), "tracker": ("waive",), "round": ("close",)}
         if not argv or len(argv) < 2 or argv[1] not in allowed.get(argv[0], ()) or argv[1:].count("--id") != 1 \
                 or argv[argv.index("--id") + 1] != a.task_id or "--manifest" in argv or "--json" in argv \
                 or "--lines" in argv or ops or any("`" in w or "$(" in w for w in words):
-            res.add("REC-001", BLOCK, f"line {n} is not one `approval add|remove`, `budget set` or `tracker waive` command "
+            res.add("REC-001", BLOCK, f"line {n} is not one `approval add|remove`, `budget set`, `tracker waive` or `round close` command "
                                       f"with --id {a.task_id}: {text[:100]}")
             return res.finish()
         plan.append((n, argv))

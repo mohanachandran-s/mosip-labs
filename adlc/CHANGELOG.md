@@ -189,6 +189,7 @@ in progress continue; one past DESIGN does not need the new decisions until it r
   approvals.yaml. In ARCH-REVIEW-FIXES a batch recorded both lines as PASS and cleared nothing.
 - **GRD-004 reads a redirect for what it writes (B213).** `... --manifest <m> ... > $D/tin.txt` writes tin.txt, so it
   is no longer refused as a manifest write; a bare variable that may hold the manifest path still is.
+- **`approval batch` also runs `round close` lines (I154),** so closing a review round goes in the plan's one batch.
 - **The person's values file is given once (I162).** `adlc creds merge --from <file> --save --into <rig> --into
   <rig>` keeps it as `~/.adlc/creds/<repository>.properties` (CRD-007), so every later rig, rebuild and task merges
   with no source and the agent runs it; CRD-001 gives the one line with every `--into`.

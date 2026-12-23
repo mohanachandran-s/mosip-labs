@@ -100,3 +100,19 @@ def test_a_subagent_cannot_run_a_batch_and_the_guard_asks_the_person(tmp_path, m
     assert not json.loads(m.read_text(encoding="utf-8"))["approvals"]
     assert guard.person_decision(f"adlc approval batch --id T1 --lines {f} --sha256 x") == "approval batch"
     assert guard.person_decision("adlc approval remove --id T1 --for x --approver M --reason r") == "approval remove"
+
+
+def test_a_batch_can_close_a_review_round(tmp_path, monkeypatch):
+    """I154: closing the round is the plan stage's person decision too, so it goes in the same batch."""
+    m = _task(tmp_path, monkeypatch)
+    assert main(["round", "add", "--id", "T1", "--comment", "C1", "--summary", "rename x", "--class", "local",
+                 "--source", "reviewer"]) == 0
+    f = tmp_path / "round.txt"
+    f.write_text("adlc round close --id T1 --approver \"Mohanachandran S\" --reason \"all comments given\"\n"
+                 "adlc approval add --id T1 --for scope_change --scope \"golden/x.json\" "
+                 "--approver \"Mohanachandran S\" --reason \"one key\"\n", encoding="utf-8")
+    assert main(["approval", "batch", "--id", "T1", "--lines", str(f), "--sha256", _sha(f)[:12]]) == 0
+    d = json.loads(m.read_text(encoding="utf-8"))
+    assert d["review_round"]["intake_closed_by"] == "Mohanachandran S"
+    f.write_text("adlc round add --id T1 --comment C9 --summary x --class local --source y\n", encoding="utf-8")
+    assert main(["approval", "batch", "--id", "T1", "--lines", str(f), "--sha256", _sha(f)[:12]]) != 0   # not a decision
