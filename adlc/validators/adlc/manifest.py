@@ -1070,6 +1070,8 @@ def transition(manifest_path: str, to_state: str) -> Result:
         res.add("TRN-006", BLOCK, "full_regression found new breaks: ask the user once whether to fix them or raise a bug "
                 "and defer", remediation="adlc regression-decision --manifest <m> --fix --approver <who> --reason <why>,"
                 " or --defer --bug <KEY> --record <evidence/full-regression.json> ...")
+    from . import learn
+    learn.on_transition(manifest_path, doc, to_state, res)
     _tracker_guard(ctx, src, to_state, res)
     _compact_first(ctx, manifest_path, doc, src, to_state, res)
     _subtask_guard(ctx, src, to_state, res)

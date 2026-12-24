@@ -78,6 +78,9 @@ worktree: `adlc task worktree --id <id> --base <ref> --branch <name>`, then open
 6. Fork model: ask the upstream base branch before creating any branch; branch from it; only task changes; push to `origin`;
    (to add work to an existing PR the user names: work on that PR's head branch, allow its existing commits, push to it - orchestrator step 4b);
    PR against the upstream branch (`adlc branch`). Linked repos each get their own branch, gates and PR, dependency first.
+   The person learns the change: write `<task>/learn/lesson.yaml` (`${CLAUDE_PLUGIN_ROOT}/templates/lesson.yaml`) before
+   the plan's approval and again at QUALITY_GATE, run `adlc learn check`, and point them to `adlc ui --learn`. Answer the
+   questions `adlc learn show` lists. It never blocks (orchestrator step 6a).
 7. Evidence: run builds and tests through `adlc run --repo <dir> --out <record> -- <command>`; gates use
    `adlc evidence`, `change-scope`, `test-integrity`, `migration`, `trace`, `coding-standards`, `robustness`, `requirement-clarity`, `integration-disposition`, `dependencies-merged`, `requirement-fit`, `branch-env`, `defect-reports`, `adapter-check`, `evals`, `regression` (TestRig reports or surefire XML),
    plus (MOSIP pack) the SDET validators (`testcase`, `expected-diff`, `scope`, `coverage`) and `secrets` / `dco`.

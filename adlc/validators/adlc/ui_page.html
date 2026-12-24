@@ -81,6 +81,50 @@
   .msg.PASS { color: var(--ok); }
   .msg.FAIL { color: var(--block); }
   @media (max-width: 800px) { main { grid-template-columns: 1fr; } aside { border-right: 0; border-bottom: 1px solid var(--line); } }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 14px 0 4px; }
+  .tabs button {
+    font: inherit; padding: 8px 14px; border: 0; border-bottom: 3px solid transparent;
+    background: none; color: var(--muted); cursor: pointer;
+  }
+  .tabs button[aria-selected="true"] { color: var(--navy); border-bottom-color: var(--orange); font-weight: 700; }
+  :focus-visible { outline: 3px solid var(--sky); outline-offset: 2px; }
+  main > section { min-width: 0; }
+  #learn { max-width: 60rem; line-height: 1.55; }
+  #learn .part {
+    background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 12px 0;
+  }
+  #learn h2 { font-size: 18px; margin: 0 0 8px; }
+  #learn h3 { font-size: 15px; margin: 16px 0 6px; }
+  #learn p { margin: 0 0 10px; max-width: 70ch; }
+  #learn .muted { color: var(--muted); }
+  #learn .part button.pick {
+    font: inherit; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--navy);
+    background: var(--card); color: var(--navy); cursor: pointer; text-align: left;
+  }
+  #learn .part button.pick[aria-pressed="true"] { background: var(--navy); color: #fff; }
+  #learn .part button:disabled { opacity: .45; cursor: default; }
+  #learn dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0; }
+  #learn dt { font-weight: 700; }
+  #learn dd { margin: 0; }
+  #learn ol.flow { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 10px 0; padding: 0; }
+  #learn ol.flow li { flex: 1 1 130px; max-width: 240px; }
+  #learn .flow .card, #learn .flow button {
+    display: block; width: 100%; height: 100%; text-align: left; font: inherit; font-size: 14px; line-height: 1.35;
+    color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+  }
+  #learn .flow button { cursor: pointer; }
+  #learn .flow button[aria-current="step"] { background: #eef4fc; border-color: var(--navy); }
+  #learn .flow b { display: block; }
+  #learn .note { background: #eef4fc; border-radius: 8px; padding: 10px 12px; margin: 10px 0; }
+  #learn .note p:last-child { margin-bottom: 0; }
+  #learn .code { overflow-x: auto; white-space: pre; font: 13px/1.5 Consolas, monospace; background: var(--paper); }
+  #learn table { border-collapse: collapse; width: 100%; margin: 10px 0; }
+  #learn th, #learn td { text-align: left; vertical-align: top; padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line); }
+  #learn textarea, #learn input[type=text] { width: 100%; max-width: 42rem; display: block; }
+  #learn label.tick { display: flex; gap: 8px; align-items: baseline; font-size: inherit; color: inherit; margin: 6px 0; }
+  #learn ul { margin: 0 0 10px; padding-left: 22px; }
+  [hidden] { display: none !important; }
+  @media (max-width: 800px) { #learn dl { grid-template-columns: minmax(0, 1fr); gap: 2px; } #learn dd { margin-bottom: 8px; } }
 </style>
 </head>
 <body>
@@ -108,6 +152,15 @@
         <span class="badge" id="state"></span>
         <span class="badge" id="outcome"></span>
       </div>
+      <div class="tabs" role="tablist" aria-label="View">
+        <button type="button" role="tab" id="tab-work" aria-controls="work-tab" aria-selected="true">Work</button>
+        <button type="button" role="tab" id="tab-learn" aria-controls="learn" aria-selected="false" tabindex="-1">Learn</button>
+      </div>
+      <div id="learn" role="tabpanel" aria-labelledby="tab-learn" hidden>
+        <p class="msg FAIL" id="learn-msg" role="status"></p>
+        <div id="learn-body"></div>
+      </div>
+      <div id="work-tab" role="tabpanel" aria-labelledby="tab-work">
       <h2>Next move</h2>
       <form class="apply" id="apply">
         <label>Move to
@@ -148,6 +201,7 @@
       <pre id="facts"></pre>
       <h2>Handoff</h2>
       <pre id="handoff"></pre>
+      </div>
     </div>
   </section>
 </main>
@@ -209,11 +263,23 @@ async function loadTasks() {
 
 async function openTask(id) {
   const seq = ++loadSeq;
-  const data = await (await fetch("/api/task?id=" + encodeURIComponent(id))).json();
-  if (seq !== loadSeq) return;
+  if (id !== current) {
+    Object.assign(L, {data: null, stamp: "", side: "before", at: 0, draft: {}, showAnswer: false});
+    $("learn-body").replaceChildren();
+    $("title").textContent = id;
+    $("state").textContent = "Checking…";
+    $("outcome").textContent = "";
+  }
   current = id;
   $("empty").hidden = true;
   $("detail").hidden = false;
+  $("work-tab").inert = true;                       // the last task's moves must not be applied to this one
+  $("work-tab").style.opacity = ".5";
+  loadLearn(true);                                  // the lesson does not wait for the gate checks below
+  const data = await (await fetch("/api/task?id=" + encodeURIComponent(id))).json();
+  if (seq !== loadSeq) return;
+  $("work-tab").inert = false;
+  $("work-tab").style.opacity = "";
   $("title").textContent = data.task_id + " · " + data.task_type;
   $("state").textContent = data.state;
   $("outcome").textContent = data.outcome;
@@ -269,6 +335,241 @@ $("approve").onsubmit = async (ev) => {
   showMsg($("approve-msg"), res);
   openTask(current);
 };
+
+// ---- Learn tab: the lesson the agent wrote, and what the person answered. Text only ever goes in as text.
+const L = { data: null, stamp: "", side: "before", at: 0, draft: {}, showAnswer: false };
+const LEVEL_TEXT = {
+  new: ["It's new to me", "You see the key words and the simplest explanation of every step."],
+  some: ["I know some of it", "Key words are hidden. The rest stays."],
+  well: ["I know it well", "Only the change, the code and the decisions."],
+  off: ["No lessons here", "The AI writes no lessons for this module. You can turn them on again here."]
+};
+
+function el(tag, props, ...kids) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === "class") node.className = v;
+    else if (k.startsWith("on")) node[k] = v;
+    else if (v !== false && v != null) node.setAttribute(k, v === true ? "" : v);
+  }
+  node.append(...kids.filter(k => k != null && k !== false));
+  return node;
+}
+const list = (v) => Array.isArray(v) ? v : [];
+const part = (title, ...kids) => el("div", {class: "part"}, el("h2", {}, title), ...kids);
+
+async function tell(kind, more) {
+  const reply = await fetch("/api/learn", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({id: current, kind, ...more})
+  });
+  const res = await reply.json();
+  if (!reply.ok) { $("learn-msg").textContent = res.summary || "That was not saved."; return false; }
+  $("learn-msg").textContent = "";
+  await loadLearn(true);
+  return true;
+}
+
+async function loadLearn(force) {
+  if (!current || $("learn").hidden) return;
+  const id = current;
+  let text;
+  try {
+    const reply = await fetch("/api/learn?id=" + encodeURIComponent(id));
+    if (!reply.ok) throw new Error();
+    text = await reply.text();
+  } catch (e) {
+    $("learn-msg").textContent = "The screen lost its connection. Start adlc ui again.";
+    return;
+  }
+  if (id !== current) return;
+  if ($("learn-msg").textContent.startsWith("The screen lost")) $("learn-msg").textContent = "";
+  if (text === L.stamp) return;
+  const typing = $("learn").contains(document.activeElement) && /^(TEXTAREA|INPUT)$/.test(document.activeElement.tagName)
+    && document.activeElement.type !== "checkbox";
+  if (typing && !force) return;                     // never redraw under someone who is writing
+  L.stamp = text;
+  L.data = JSON.parse(text);
+  drawLearn();
+}
+
+function levelPart(d) {
+  const row = el("div", {class: "row"});
+  for (const [key, [label]] of Object.entries(LEVEL_TEXT)) {
+    row.append(el("button", {type: "button", class: "pick", "aria-pressed": String(d.level === key),
+      onclick: () => tell("level", {text: key})}, label));
+  }
+  return part("How well do you know " + (d.module || "this module") + "?", row,
+    el("p", {class: "muted"}, d.level ? LEVEL_TEXT[d.level][1] : "Pick one. It is kept for this module, so you choose it once."));
+}
+
+function codeBlock(code) {
+  if (!code || typeof code !== "object") return null;
+  if (code.problem) return el("p", {class: "muted"}, "Code: " + code.problem);
+  const rows = String(code.text || "").split("\n").map((t, i) => String(code.from + i).padStart(5) + "  " + t);
+  return el("div", {}, el("p", {class: "muted"}, code.path + ", line " + code.lines), el("pre", {class: "code", tabindex: "0"}, rows.join("\n")));
+}
+
+function examplePart(d, ex) {
+  const steps = list(ex[L.side]);
+  L.at = Math.max(0, Math.min(L.at, steps.length - 1));
+  const s = steps[L.at];
+  if (!s) return null;
+  const go = (side, at) => { L.side = side; L.at = at; drawLearn(); };
+  const flow = el("ol", {class: "flow"});
+  steps.forEach((x, i) => flow.append(el("li", {}, el("button", {
+    type: "button", "data-key": "step" + i, "aria-current": i === L.at ? "step" : false, onclick: () => go(L.side, i)
+  }, el("span", {class: "muted"}, "Step " + (i + 1)), el("b", {}, String(x.title || ""))))));
+  const last = L.at === steps.length - 1;
+  return part("Follow one example",
+    el("p", {}, String(ex.title || "")),
+    el("div", {class: "row"}, ...["before", "after"].map(side => el("button", {
+      type: "button", class: "pick", "data-key": side, "aria-pressed": String(L.side === side), onclick: () => go(side, 0)
+    }, side === "before" ? "Before the change" : "After the change"))),
+    flow,
+    el("div", {class: "note", "aria-live": "polite"}, el("p", {}, el("strong", {}, String(s.what || ""))),
+      s.simple && d.level !== "well" ? el("p", {}, String(s.simple)) : null),
+    codeBlock(s.code),
+    el("div", {class: "row"},
+      el("button", {type: "button", class: "pick", "data-key": "back", disabled: L.at === 0, onclick: () => go(L.side, L.at - 1)}, "Back"),
+      !last ? el("button", {type: "button", class: "go", "data-key": "next", onclick: () => go(L.side, L.at + 1)}, "Next step")
+        : L.side === "before" ? el("button", {type: "button", class: "go", "data-key": "next", onclick: () => go("after", 0)}, "Now see it after the change")
+        : el("button", {type: "button", class: "go", "data-key": "next", disabled: !!d.learner.done.example, onclick: () => tell("part", {key: "example"})},
+            d.learner.done.example ? "Done" : "I followed it")));
+}
+
+function decisionPart(d, one) {
+  const pick = d.learner.picks[one.id];
+  const row = el("div", {class: "row"});
+  for (const name of list(one.options).map(o => String(o.name)).concat("I don't know")) {
+    row.append(el("button", {type: "button", class: "pick", "aria-pressed": String(pick === name),
+      onclick: () => tell("pick", {key: String(one.id), text: name})}, name));
+  }
+  const box = el("div", {}, el("h3", {}, String(one.question || "")), row);
+  if (!pick) return box;
+  const chosen = String(one.chosen);
+  const line = pick === chosen ? "This is also what was chosen." : pick === "I don't know"
+    ? "That's fine. Compare the good and bad side of each." : "The choice here was different: " + chosen + ".";
+  const body = el("tbody");
+  for (const o of list(one.options)) {
+    body.append(el("tr", {}, el("td", {}, String(o.name) === chosen ? el("strong", {}, chosen + " (chosen)") : String(o.name)),
+      el("td", {}, String(o.good || "")), el("td", {}, String(o.bad || ""))));
+  }
+  box.append(el("div", {class: "note"}, el("p", {}, line), el("p", {}, String(one.why || ""))),
+    el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, "Option"), el("th", {}, "Good"), el("th", {}, "Bad"))), body));
+  return box;
+}
+
+function explainPart(d, lesson) {
+  const ex = lesson.explain || {};
+  if (!ex.question) return null;
+  const area = el("textarea", {id: "learn-explain", oninput: (ev) => { L.draft.explain = ev.target.value; }});
+  area.value = L.draft.explain ?? d.learner.explain ?? "";
+  const box = part("Explain it back", el("label", {for: "learn-explain"}, String(ex.question)), area,
+    el("div", {class: "row", style: "margin-top:8px"},
+      el("button", {type: "button", class: "go", onclick: async () => {
+        L.showAnswer = true;
+        if (area.value.trim() && await tell("explain", {text: area.value})) delete L.draft.explain;
+        drawLearn();
+      }}, "Compare with the answer"),
+      el("button", {type: "button", class: "pick", onclick: () => { L.showAnswer = true; drawLearn(); }}, "I don't know yet")));
+  if (L.showAnswer || d.learner.explain) {
+    box.append(el("h3", {}, "The answer"), el("p", {}, String(ex.answer || "")));
+    if (list(lesson.risks).length) box.append(el("h3", {}, "What could go wrong"), el("ul", {}, ...lesson.risks.map(r => el("li", {}, String(r)))));
+    if (lesson.debug) box.append(el("h3", {}, "If it goes wrong, start here"), el("p", {}, String(lesson.debug)));
+  }
+  return box;
+}
+
+function askPart(d) {
+  const input = el("input", {type: "text", id: "learn-ask", autocomplete: "off", oninput: (ev) => { L.draft.ask = ev.target.value; }});
+  input.value = L.draft.ask || "";
+  const form = el("form", {onsubmit: async (ev) => {
+    ev.preventDefault();
+    if (!input.value.trim()) return;
+    const text = input.value;
+    L.draft.ask = "";
+    if (!await tell("ask", {text})) { L.draft.ask = text; }
+  }}, el("label", {for: "learn-ask"}, "Ask about anything here"), input, el("button", {class: "go", type: "submit"}, "Ask"));
+  const box = part("Your questions", form,
+    el("p", {class: "muted", style: "margin-top:8px"}, "The AI session answers here at its next step. For an answer now, ask in the chat."));
+  for (const q of d.learner.questions.slice().reverse()) {
+    box.append(el("div", {class: "note"}, el("p", {}, el("strong", {}, String(q.text))),
+      el("p", {class: q.answer ? "" : "muted"}, q.answer ? String(q.answer) : "Waiting for an answer.")));
+  }
+  return box;
+}
+
+function knowledgePart(d, lesson) {
+  const box = part("What you can do now");
+  const can = list((lesson || {}).can_do);
+  if (can.length) {
+    box.append(el("p", {class: "muted"}, "Tick only what you could do without help."));
+    for (const c of can) {
+      const tick = el("input", {type: "checkbox", onchange: (ev) => tell("can", {key: String(c), on: ev.target.checked})});
+      tick.checked = !!d.learner.can[c];
+      box.append(el("label", {class: "tick"}, tick, String(c)));
+    }
+  }
+  const rows = Object.entries(d.knowledge).filter(([, m]) => Object.keys(m.can || {}).length);
+  if (rows.length) {
+    box.append(el("h3", {}, "By module"));
+    for (const [name, m] of rows) box.append(el("p", {}, el("strong", {}, name + ": "), Object.keys(m.can).join("; ")));
+  }
+  return can.length || rows.length ? box : null;
+}
+
+function drawLearn() {
+  const d = L.data, box = $("learn-body");
+  if (!d) return;
+  const held = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : "";
+  const lesson = d.level === "off" ? null : d.lesson;
+  const kids = [part("Happening now", el("p", {}, d.meaning || d.state)), levelPart(d)];
+  if (!lesson) {
+    if (d.level !== "off") kids.push(part("No lesson yet", el("p", {}, d.problem ? "The lesson can't be shown: " + d.problem
+      : d.due ? "The AI writes it with the plan, before you approve the plan. Until then you can ask questions below."
+      : "This kind of work has no lesson. You can still ask questions below.")));
+  } else {
+    if (d.problem) kids.push(part("This lesson is not finished", el("p", {}, "Still missing: " + d.problem)));
+    kids.push(part(String(lesson.title || "This change"),
+      el("h3", {}, "The problem"), el("p", {}, String(lesson.problem || "")),
+      el("h3", {}, "The change"), el("p", {}, String(lesson.change || "")),
+      d.level !== "well" && list(lesson.picture).length ? el("h3", {}, "The parts, in order") : null,
+      d.level !== "well" ? el("ol", {class: "flow"}, ...list(lesson.picture).map(p =>
+        el("li", {}, el("div", {class: "card"}, el("b", {}, String(p.name || "")), String(p.does || ""))))) : null,
+      d.level !== "well" && d.level !== "some" && list(lesson.words).length ? el("h3", {}, "Words you need") : null,
+      d.level !== "well" && d.level !== "some" ? el("dl", {}, ...list(lesson.words).flatMap(w =>
+        [el("dt", {}, String(w.word || "")), el("dd", {}, String(w.means || ""))])) : null));
+    if (lesson.example) kids.push(examplePart(d, lesson.example));
+    if (list(lesson.decisions).length) kids.push(part("You choose first", ...lesson.decisions.map(one => decisionPart(d, one))));
+    kids.push(explainPart(d, lesson));
+  }
+  kids.push(askPart(d), knowledgePart(d, lesson));
+  box.replaceChildren(...kids.filter(Boolean));
+  if (held) { const again = box.querySelector(`[data-key="${held}"]:not(:disabled)`); if (again) again.focus(); }
+}
+
+function showTab(name) {
+  const learn = name === "learn";
+  $("work-tab").hidden = learn;
+  $("learn").hidden = !learn;
+  $("tab-work").setAttribute("aria-selected", String(!learn));
+  $("tab-learn").setAttribute("aria-selected", String(learn));
+  $("tab-work").tabIndex = learn ? -1 : 0;
+  $("tab-learn").tabIndex = learn ? 0 : -1;
+  history.replaceState(null, "", learn ? "#learn" : location.pathname);
+  if (learn) loadLearn(true);
+}
+$("tab-work").onclick = () => showTab("work");
+$("tab-learn").onclick = () => showTab("learn");
+document.querySelector(".tabs").onkeydown = (ev) => {
+  if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+  const name = $("learn").hidden ? "learn" : "work";
+  showTab(name);
+  $("tab-" + name).focus();
+};
+setInterval(() => { if (!document.hidden) loadLearn(false); }, 5000);
+if (location.hash === "#learn") showTab("learn");
 loadTasks();
 </script>
 </body>

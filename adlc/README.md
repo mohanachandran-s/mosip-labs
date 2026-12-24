@@ -454,7 +454,23 @@ Hooks, session start, Cursor, and Claude do not open it. Leave it closed and the
 adlc ui                 # print the address and open a browser
 adlc ui --no-open       # print the address only
 adlc ui --port 8765
+adlc ui --learn         # open on the Learn tab
 ```
+
+#### Learn tab
+
+An approval is worth more when the person understands what they approve. The Learn tab teaches the task's change to someone who may never have opened the module:
+
+1. **Happening now:** what the current step is for, in one plain sentence.
+2. **How well you know the module:** new, some, well, or no lessons. You choose once per module. It sets how much is explained.
+3. **The change:** the problem, the parts it goes through, and the words you need.
+4. **Follow one example:** the same request before and after the change, step by step, with the real lines of code.
+5. **You choose first:** pick an option, then see what was chosen and why.
+6. **Explain it back:** write it in your words, then compare. "I don't know yet" is a fine answer.
+7. **Your questions:** the AI session answers at its next step. The page has no AI of its own.
+8. **What you can do now:** tick what you could do without help. It is kept per module.
+
+The agent writes the lesson before the plan's approval and updates it when the change is finished (`<task>/learn/lesson.yaml`, from `templates/lesson.yaml`). Your answers stay on this machine: `<task>/learn/learner.json` and `~/.adlc/learning.json`. Nothing on this tab blocks a move or grades you. Lessons are written for features, bug fixes, refactors, migrations, consolidations, dependency upgrades and test automation, not for fast upgrades, documents or review rounds. They cost tokens; `adlc learn level --level off` stops them for a module.
 
 ### <span style="background:#fff8e1;color:#f57f17;border-bottom:3px solid #f57f17;padding:1px 8px;border-radius:4px">A list of Jira bugs</span>
 
@@ -1629,6 +1645,7 @@ flowchart TB
 | `upgrade deps` | JLV-001..010 | a Java level change, on both upgrade types: the class-file level of every resolved, packaged and runtime-loaded jar and the Java of the image, against `--target`. Own jars (`own_groups` in the pack) left below it, unpublished versions, jars newer than the image, undeclared runtime jars and records from another JDK block the commit |
 | `upgrade` | UPG-001..006 | a `dependency-upgrade-fast` task: `classify` (build-only, runtime, or outside the fast path, with the reasons), `approve --approver <person> --base <remote>/<branch>` (the plan, base, commit and push approvals in one file for `approval batch`), `baseline` (an earlier system run of the same files as the base), `widen --reason <why>` (to the full `dependency-upgrade`, keeping the records) |
 | `review` / `approval` / `limitation` / `tracker` / `ac` / `paths` / `decision` / `batch` | REC-001..005 | write records through a command. `review record` accepts `PASS_CONDITIONAL` with `--condition` and `--evidence`. `approval add --for standing` names gates and an expiry. `approval add` runs from the main session after the person said yes, and their Allow on the hook prompt is the approval (APR-003). `approval request` waits 30 minutes and then becomes a refusal; `approval list` prints what is still open; `task stop` cancels those requests. `wall_min` pauses while the task is in `WAITING_FOR_USER` or a `wait:` step. `ac add` requires `WHEN <event> THE SYSTEM SHALL <response>`; `ac amend --ac <id> --text <t> --by <person> --reason <r>` restates one the person changed and keeps the old text in `amended[]`. `decision add/reopen` and `ac amend` are person decisions under APR-003 too. `approval add --exception --gate <g>` implies `--for gate_exception` and scope `<g>`. `tracker preview` lists what a write would create. `paths set` / `paths base`, `decision add`, `batch record` |
+| `learn` | LSN-001..006 | the person's lesson: `show`, `check` (every part present, every code reference real), `level --level new\|some\|well\|off` (kept per module), `answer --question <id> --text <t>`. Warnings only on a state move; `adlc ui --learn` shows it |
 | `ci-coverage` | CIC-001..003 | test suites the task ran that no CI workflow runs (checked on the move to FINAL_REPORT) |
 | `resume` | TSK-009 | `adlc resume [<id>]`: writes `HANDOVER.md` from the manifest (state, open findings, attempts, next commands) and makes the task active; run it instead of writing a hand-over |
 | `rails` | RAIL-001 | proves the refusals still fire: subagent approval (APR-003), force-push, secret redaction, a missing escalation approval, an empty test freeze (TIN-009), and a budget reserve (USE-014/015) |

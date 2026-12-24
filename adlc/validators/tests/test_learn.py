@@ -1,0 +1,183 @@
+"""1.9.0: a lesson per task, the person's answers, and what they know per module. It reminds, and never blocks."""
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+from adlc import learn, manifest, session, task, ui
+
+CORE = Path(__file__).resolve().parents[2]
+
+
+def ids(res):
+    return {f.rule_id for f in res.findings}
+
+
+def _git(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), "-c", "user.name=T", "-c", "user.email=t@e.x", *args],
+                          check=True, capture_output=True, text=True).stdout.strip()
+
+
+def _lesson(**over) -> dict:
+    data = yaml.safe_load((CORE / "templates" / "lesson.yaml").read_text(encoding="utf-8"))
+    data["example"]["before"][0]["code"] = {"path": "src/guard.py", "lines": "1-2"}
+    data["example"]["after"][0]["code"] = {"path": "src/guard.py", "lines": "2"}
+    return {**data, **over}
+
+
+@pytest.fixture
+def job(tmp_path, monkeypatch):
+    """(manifest path, repo). The base commit has the old code; the working copy has the new code."""
+    monkeypatch.setenv("ADLC_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("ADLC_TASKS", str(tmp_path / "tasks"))
+    monkeypatch.delenv("ADLC_TASK_MANIFEST", raising=False)
+    repo = tmp_path / "svc"
+    (repo / "src").mkdir(parents=True)
+    _git(tmp_path, "init", "-q", str(repo))
+    (repo / "src" / "guard.py").write_text("old one\nold two\n", encoding="utf-8")
+    (repo / "app.properties").write_text("db.password=\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "base")
+    (repo / "src" / "guard.py").write_text("new one\nnew two\nnew three\n", encoding="utf-8")
+    doc = task.skeleton("learn-1", "feature")
+    doc.update(current_state="IMPLEMENTATION_PLAN", adlc_version="1.9.0")
+    doc["scope"] = {"module": "kernel", "repositories": [
+        {"name": "svc", "path": str(repo), "baseline_commit": _git(repo, "rev-parse", "HEAD")}]}
+    path = tmp_path / "tasks" / "learn-1" / "task-manifest.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return path, repo
+
+
+def _put(path, lesson):
+    learn.lesson_path(path).parent.mkdir(exist_ok=True)
+    learn.lesson_path(path).write_text(yaml.safe_dump(lesson), encoding="utf-8")
+
+
+def _post(**body):
+    code, _kind, raw = ui.dispatch("POST", "/api/learn", {}, {"id": "learn-1", **body})
+    return code, json.loads(raw)["summary"]
+
+
+def _doc(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _remind(path, to="REPO_READY", **over):
+    res = learn.Result("t")
+    learn.on_transition(str(path), {**_doc(path), **over}, to, res)
+    assert all(f.severity != "BLOCK" for f in res.findings)          # a lesson never stops the work
+    return ids(res)
+
+
+def test_the_template_is_a_complete_lesson_and_bad_ones_are_named(job):
+    path, _repo = job
+    assert "LSN-002" in ids(learn.run("check", str(path)))                          # none yet
+    for stage in learn.STAGES:
+        _put(path, _lesson(stage=stage))
+        assert learn.run("check", str(path)).status == "PASS"
+    broken = _lesson(stage="built", risks=[])
+    broken["decisions"][0]["chosen"] = "Something else"
+    _put(path, broken)
+    said = " ".join(f.message for f in learn.run("check", str(path)).findings)
+    assert "risks" in said and "decision when" in said
+    learn.lesson_path(path).write_text("title: [unclosed", encoding="utf-8")
+    assert learn.run("check", str(path)).status == "FAIL"
+    assert learn.view(path, _doc(path))["problem"]                                   # and the page still answers
+
+
+def test_code_is_the_real_lines_before_and_after_and_stays_in_the_repository(job, tmp_path):
+    path, repo = job
+    doc = _doc(path)
+    assert learn.snippet(doc, {"path": "src/guard.py", "lines": "1-2"}, before=True)["text"] == "old one\nold two"
+    assert learn.snippet(doc, {"path": "src/guard.py", "lines": "3"})["text"] == "new three"
+    (tmp_path / "secret.py").write_text("x", encoding="utf-8")
+    for bad in ({"path": "../secret.py", "lines": "1"}, {"path": str(tmp_path / "secret.py"), "lines": "1"},
+                {"path": "src/none.py", "lines": "1"}, {"path": "src/guard.py", "lines": "9"}, {"path": "src/guard.py"}):
+        assert "problem" in learn.snippet(doc, bad) and "text" not in learn.snippet(doc, bad)
+    # a credential merged into the working copy for a local run is never shown
+    (repo / "app.properties").write_text("db.password=hunter2\n", encoding="utf-8")
+    assert learn.snippet(doc, {"path": "app.properties", "lines": "1"})["text"] == "db.password="
+    lesson = _lesson()
+    lesson["example"]["after"][0]["code"] = {"path": "src/gone.py", "lines": "1"}
+    _put(path, lesson)
+    assert "LSN-003" in ids(learn.run("check", str(path)))
+
+
+def test_reminders_come_when_the_plan_and_the_commit_are_near(job):
+    path, _repo = job
+    assert _remind(path) == {"LSN-001", "LSN-006"}
+    assert _remind(path, adlc_version="1.8.0") == set()                              # an older task is left alone
+    assert _remind(path, task_type="documentation") == set()
+    assert _remind(path, current_state="IMPLEMENTATION") == set()
+    assert learn.run("level", str(path), "new").status == "PASS"
+    _put(path, _lesson())
+    assert _remind(path) == set()
+    assert _remind(path, "COMMIT_PR", current_state="QUALITY_GATE") == {"LSN-001"}   # a plan lesson is not the change
+    _put(path, _lesson(stage="built"))
+    assert _remind(path, "COMMIT_PR", current_state="QUALITY_GATE") == set()
+    learn.lesson_path(path).unlink()
+    learn.run("level", str(path), "off")
+    assert _remind(path) == set()
+    real = manifest.transition(str(path), "WAITING_FOR_USER")
+    assert not any(i.startswith("LSN") for i in ids(real))
+
+
+def test_a_question_goes_to_the_session_and_the_answer_comes_back(job):
+    path, _repo = job
+    assert _post(kind="ask", text="  ")[0] == 400
+    assert _post(kind="ask", text="What is a hook?") == (200, "")
+    assert "LSN-004" in _remind(path, current_state="IMPLEMENTATION")
+    assert "LSN-004" in ids(manifest.transition(str(path), "REPO_READY"))
+    assert "1 question(s) wait" in session.task_brief(path)
+    assert learn.run("answer", str(path), question="q9", text="x").status == "FAIL"
+    assert learn.run("answer", str(path), question="q1", text="A small program.").status == "PASS"
+    assert learn.waiting(path) == [] and "Learn board" not in session.task_brief(path)
+    shown = json.loads(ui.dispatch("GET", "/api/learn", {"id": ["learn-1"]}, None)[2])
+    assert shown["learner"]["questions"][0]["answer"] == "A small program."
+
+
+def test_the_page_keeps_answers_and_what_the_person_can_do(job):
+    path, _repo = job
+    before = path.read_bytes()
+    _put(path, _lesson(stage="built"))
+    assert _post(kind="level", text="some")[0] == 200 and _post(kind="level", text="expert")[0] == 400
+    assert _post(kind="pick", key="when", text="Before the push")[0] == 200
+    assert _post(kind="pick", key="nope", text="x")[0] == 400
+    assert _post(kind="explain", text="The ticket comes first.")[0] == 200
+    assert _post(kind="explain", text="x" * 5000)[0] == 400
+    can = "Find the code behind a refusal"
+    assert _post(kind="can", key=can, on=True)[0] == 200
+    assert _post(kind="part", key="example")[0] == 200
+    shown = json.loads(ui.dispatch("GET", "/api/learn", {"id": ["learn-1"]}, None)[2])
+    assert shown["level"] == "some" and shown["learner"]["picks"] == {"when": "Before the push"}
+    assert shown["knowledge"]["kernel"]["can"] == {can: "learn-1"}
+    assert shown["lesson"]["example"]["before"][0]["code"]["text"] == "old one\nold two"
+    said = " ".join(f.message for f in learn.run("show", str(path)).findings)
+    assert "not the chosen 'Before the commit'" in said and "The ticket comes first." in said
+    _post(kind="can", key=can, on=False)
+    assert learn.knowledge()["kernel"]["can"] == {}
+    assert path.read_bytes() == before                                               # the task itself is untouched
+    assert ui.dispatch("GET", "/api/learn", {"id": ["../x"]}, None)[0] == 404
+
+
+def test_every_state_and_task_type_is_known():
+    wf = yaml.safe_load((CORE / "core" / "workflow.yaml").read_text(encoding="utf-8"))
+    assert set(learn.STATES) == set(wf["states"]) | set(wf["special_states"])
+    assert learn.TAUGHT <= {p.stem for p in (CORE / "core" / "workflows").glob("*.yaml")}
+    assert set(learn.DUE) <= set(wf["states"])
+
+
+def test_the_command_runs_as_typed(job, capsys):
+    from adlc.__main__ import main
+    path, _repo = job
+    _put(path, _lesson())
+    for args in (["check"], ["show"], ["level", "--level", "well"]):
+        assert main(["learn", *args, "--manifest", str(path)]) == 0
+    assert main(["learn", "level", "--manifest", str(path)]) != 0                    # no level given
+    assert "Traceback" not in capsys.readouterr().out
+    assert learn.level(_doc(path)) == "well"

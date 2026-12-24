@@ -1,0 +1,46 @@
+# A lesson on this change for the person who owns it. Save as <task>/learn/lesson.yaml, then: adlc learn check
+# Write for someone who has never opened this module: short sentences, everyday words, no rule ids or agent names.
+# Say only what you have read in the code. Every `code` reference is shown to the person as the real lines.
+
+title: Every commit starts with its ticket
+stage: plan                      # plan = before the code; built = the finished change (then fill the last four parts)
+
+problem: A commit could name its ticket anywhere, so a wrong message was found only after the commit was made.
+change: The message is now read before the commit is made, and it must start with the ticket.
+
+picture:                         # the parts this change goes through, in order
+  - {name: Hook, does: Runs before each command and asks the guard.}
+  - {name: Guard, does: Decides whether the command may run.}
+
+words:                           # every term the lesson uses that a newcomer would not know
+  - {word: Hook, means: A small program that runs automatically before a command.}
+
+example:                         # one real request, followed step by step
+  title: The AI runs git commit -m "Fix login"
+  before:                        # as it was; code is read from the task's base commit
+    - title: The guard looks at the command
+      what: It checks the sign-off, but not the ticket.
+      simple: Like a doorman who checks your coat but not your name.        # optional: a comparison or a plainer line
+      code: {path: src/guard.py, lines: 10-18}                              # optional; repo: <name> when there are several
+  after:                         # as it will be; leave `code` out until the code exists
+    - title: The guard reads the message
+      what: The message does not start with the ticket, so the commit is refused.
+
+decisions:                       # real choices only; leave it out when there were none
+  - id: when
+    question: When should the message be checked?
+    options:
+      - {name: Before the commit, good: Nothing has to be rewritten., bad: Misses commits made elsewhere.}
+      - {name: Before the push, good: Sees every commit., bad: A bad message has to be rewritten.}
+    chosen: Before the commit
+    why: A mistake is cheapest to fix before anything is saved.
+
+# Fill these when stage is built:
+explain:
+  question: What changed, and what could go wrong with it?
+  answer: The ticket is compared with the start of the message before the commit is made.
+risks:
+  - A message kept in a file that cannot be opened is refused.
+debug: Search the code for the rule id in the refusal, then read the function above it.
+can_do:                          # what the person should now be able to do without help
+  - Find the code behind a refusal

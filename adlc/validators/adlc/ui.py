@@ -1,11 +1,12 @@
 """Optional local screen for the same task the terminal uses.
 
-  python -m adlc ui [--port 8765]
+  python -m adlc ui [--port 8765] [--learn]
 
 Cursor and Claude stay the way you work. This command is the only thing that opens the screen.
 Hooks and session start do not call it. The page lists tasks, shows what blocks the next move,
 and records an approval or a transition through the existing commands. It listens on 127.0.0.1
-only. A gate passes only when its check passes.
+only. A gate passes only when its check passes. The Learn tab shows the task's lesson and keeps the person's
+answers and questions (learn.py); it never changes the task.
 
   UI-001  the page was served                                                     INFO
 """
@@ -16,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import manifest, records, task, workspace
+from . import learn, manifest, records, task, workspace
 from .result import BLOCK, Result
 
 PAGE = Path(__file__).with_name("ui_page.html")
@@ -119,6 +120,18 @@ def apply_move(body: dict) -> Result:
     return manifest.apply(str(path), to_state, str(body.get("note") or ""))
 
 
+def learn_view(task_id: str) -> dict | None:
+    path = _manifest(task_id)
+    return None if path is None else learn.view(path, json.loads(path.read_text(encoding="utf-8")))
+
+
+def learn_save(body: dict) -> str:
+    path = _manifest(str(body.get("id") or ""))
+    if path is None:
+        return "unknown task"
+    return learn.save(path, json.loads(path.read_text(encoding="utf-8")), body)
+
+
 def _brand(path: str) -> tuple[str, bytes] | None:
     name = path.removeprefix("/brand/")
     if not name or "/" in name or "\\" in name or not task.ID_RX.match(name):
@@ -152,6 +165,14 @@ def dispatch(method: str, path: str, query: dict, body: dict | None) -> tuple[in
         if view is None:
             return 404, "application/json", b'{"status":"NOT_RUN","summary":"unknown task"}'
         return 200, "application/json", json.dumps(view).encode()
+    if method == "GET" and path == "/api/learn":
+        shown = learn_view((query.get("id") or [""])[0])
+        if shown is None:
+            return 404, "application/json", b'{"summary":"unknown task"}'
+        return 200, "application/json", json.dumps(shown).encode()
+    if method == "POST" and path == "/api/learn":
+        problem = learn_save(body or {})
+        return (400 if problem else 200), "application/json", json.dumps({"summary": problem}).encode()
     if method == "POST" and path == "/api/approve":
         res = approve(body or {})
         return (200 if res.status == "PASS" else 400), "application/json", res.to_json().encode()
@@ -222,13 +243,15 @@ class Handler(BaseHTTPRequestHandler):
         return
 
 
-def serve(port: int = 8765, host: str = "127.0.0.1", open_browser: bool = True) -> int:
+def serve(port: int = 8765, host: str = "127.0.0.1", open_browser: bool = True, learn: bool = False) -> int:
     if host not in HOSTS:
         print("the UI listens on this machine only")
         return 2
     server = ThreadingHTTPServer((host, port), Handler)
     url = f"http://{host}:{server.server_address[1]}/"
     server.ui_origin = url
+    if learn:
+        url += "#learn"
     print(f"ADLC UI {url}  (Ctrl+C to stop)", flush=True)
     if open_browser:
         import webbrowser

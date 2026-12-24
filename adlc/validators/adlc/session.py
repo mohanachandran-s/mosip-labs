@@ -77,6 +77,10 @@ def task_brief(manifest_path: Path) -> str:
     limits = [str(item.get("id")) for item in doc.get("known_limitations") or [] if isinstance(item, dict) and item.get("id")]
     if limits:
         bits.append("Open limitations: " + ", ".join(limits[:5]) + ".")
+    from . import learn
+    asked = learn.waiting(manifest_path)
+    if asked:
+        bits.append(f"{len(asked)} question(s) wait on the Learn board (adlc learn show).")
     if state == "WAITING_FOR_USER":
         bits.append(f"Waiting because resume_state is {doc.get('resume_state') or 'unset'}.")
     return " ".join(bits)

@@ -646,6 +646,14 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("ui", help="optional local screen; Cursor and Claude keep working without it")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--no-open", action="store_true", help="print the address without opening a browser")
+    p.add_argument("--learn", action="store_true", help="open on the Learn tab")
+    p = sub.add_parser("learn", help="the lesson on this change, the person's level per module, and their questions")
+    p.add_argument("learn_action", choices=["show", "check", "level", "answer"])
+    p.add_argument("--manifest", help="default: the active task")
+    p.add_argument("--level", dest="learn_level", choices=["new", "some", "well", "off"],
+                   help="how well the person knows this module, as they said it; off = no lessons for it")
+    p.add_argument("--question", help="for answer: the question's id")
+    p.add_argument("--text", dest="learn_text", help="for answer: the answer, in simple words")
     p = sub.add_parser("version", help="print the ADLC Framework version; with --base, check that shipped changes raise it")
     p.add_argument("--repo", help="git checkout that contains adlc/ (default: this ADLC Framework)")
     p.add_argument("--base", help="base ref of the pull request, e.g. origin/develop")
@@ -679,7 +687,7 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.cmd == "ui":
         from . import ui
-        return ui.serve(a.port, open_browser=not a.no_open)
+        return ui.serve(a.port, open_browser=not a.no_open, learn=a.learn)
     if a.cmd == "session-start":
         from . import session
         return session.run()
@@ -1188,6 +1196,11 @@ def main(argv: list[str] | None = None) -> int:
                     res = Result.not_run("usage", "no task manifest: pass --manifest or activate a task")
                 else:
                     res = usage.mark(path, a.mark) if a.mark else usage.report(path, a.transcript, a.out)
+        elif a.cmd == "learn":
+            from . import learn
+            path = _task_manifest(a.manifest, None)
+            res = (learn.run(a.learn_action, str(path), a.learn_level, a.question, a.learn_text) if path
+                   else Result.not_run("learn", "no task manifest: pass --manifest"))
         elif a.cmd == "housekeeping":
             path = _task_manifest(getattr(a, "manifest", None), getattr(a, "task_id", None))
             if not path:

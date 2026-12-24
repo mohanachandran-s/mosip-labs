@@ -9,6 +9,24 @@ because Claude Code updates an installed plugin only when that version changes. 
   changed for them.
 - **MAJOR**: a change that can break a task in progress (state machine, manifest schema). Finish or restart open tasks.
 
+## 1.9.0
+
+MINOR. The person learns the change, not only approves it. Nothing here blocks, and a task started before 1.9.0 gets no
+reminders.
+
+- **`adlc ui` has a Learn tab.** It says in plain words what the current step is for, explains the problem and the
+  change, follows one real example before and after with the real lines of code, lets the person choose before it shows
+  what was chosen and why, asks them to explain it back, and takes their questions. `adlc ui --learn` opens on it.
+- **The agent writes the lesson, `<task>/learn/lesson.yaml`** (templates/lesson.yaml), with the plan and again when the
+  change is finished, for the task types where someone has to own the change. `adlc learn check` refuses a lesson with a
+  missing part (LSN-002) or a code reference that is not there (LSN-003). Leaving IMPLEMENTATION_PLAN and QUALITY_GATE
+  warns when the lesson is missing (LSN-001).
+- **The person says how well they know the module once** (`adlc learn level --level new|some|well|off`, or on the page).
+  It sets how much is explained. `off` means no lessons for that module.
+- **Questions asked on the board reach the session** at the next state move (LSN-004) and in the session brief; `adlc learn
+  answer` puts the answer on the board.
+- What the person ticked as "can do without help" is kept per module in `~/.adlc/learning.json`, on their machine only.
+
 ## 1.8.0
 
 MINOR. Every task has a ticket, and every commit starts with it. A task started before 1.8.0 may finish on a waiver it

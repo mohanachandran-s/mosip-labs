@@ -146,6 +146,15 @@ At the start of every session, before any move. Stop with WAITING_FOR_USER on th
    `adlc budget estimate` (`--like <comparable task> --scale <this plan's size against it>` when no task of the same
    type has run here). The person runs `approval batch --id <task> --lines <file> --sha256 <hex>` once. Do not stop
    mid-task for a budget the plan could have sized; a later request is only for something the plan did not foresee.
+6a. **The person learns the change** (feature, bug-fix, refactor, database-migration, dependency-upgrade,
+   service-consolidation, test-automation). With your first questions, ask how well they know this module (new, some,
+   well, or no lessons) unless `adlc learn show` already has it, and record their words with `adlc learn level`. Before
+   you show the plan for approval, write `learn/lesson.yaml` from `templates/lesson.yaml` (`stage: plan`), run `adlc learn
+   check`, and tell them once that `adlc ui --learn` opens it. At QUALITY_GATE bring it to `stage: built` with the final
+   lines of code. Write for a newcomer, only what you read in the code, under a page and a half; at level `well` keep the
+   words and comparisons minimal, at `off` write none. When a move says a question waits, answer it from the code with
+   `adlc learn answer`, before other work. The lesson never delays an approval, their answers are not graded, and you
+   never write `learner.json` yourself.
 6b. Before IMPLEMENTATION_REVIEW: `python -m adlc coding-standards --repo <dir> --base <base> --manifest <m>`,
     `python -m adlc robustness --repo <dir> --base <base> --manifest <m>`, and
     `python -m adlc requirement-fit --repo <dir> --base <base> --manifest <m>`. Missing linters, debug leftovers,

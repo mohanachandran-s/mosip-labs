@@ -34,6 +34,9 @@ On every task:
    `gh issue list --search`, Jira search) and ask the user to confirm it; none -> ask GitHub or Jira (project, type),
    draft it from the brief + ACs, create it only on approval `create_tracker_item`. It cannot be waived.
    Closed -> ask; on yes reopen it on approval `reopen_tracker_item`, then `python -m adlc tracker state --state open`.
+   The person learns the change: write `<task>/learn/lesson.yaml` (`{{CORE}}/templates/lesson.yaml`) before the plan's
+   approval and again at QUALITY_GATE, run `python -m adlc learn check`, point them to `python -m adlc ui --learn`, and
+   answer the questions `python -m adlc learn show` lists. It never blocks.
    Nothing after INPUT_VALIDATION moves without it (MAN-017). Commit subjects and the PR title
    start with `tracker.key` (`<KEY>: <summary>`, GRD-024, GRD-009); the PR body links the
    ticket. GITHUB_PLANNING: one subtask per template kind, created on approval `create_tracker_subtasks` or waived
