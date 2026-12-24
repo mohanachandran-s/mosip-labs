@@ -303,6 +303,8 @@ def _worktree(task_id: str | None, base: str | None, branch: str | None, res: Re
         res.add("TSK-010", INFO, f"work in place at {clone.as_posix()}; no worktree is created")
         return res.finish()
     tree = clone / ".adlc-work" / "worktrees" / task_id
+    if tree.is_dir() and base:
+        return _rebase_record(path, doc, tree, base, res)
     if not tree.is_dir():
         if not base or not branch:
             res.add("TSK-002", BLOCK, f"{tree} does not exist: pass --base <upstream ref> --branch <name>")
@@ -334,6 +336,47 @@ def _worktree(task_id: str | None, base: str | None, branch: str | None, res: Re
     res.add("TSK-010", INFO, f"open the session in {tree.as_posix()}; it finds task {task_id} and context "
                              f"{ctx.as_posix() if ctx else '(none)'} by itself")
     return res.finish()
+
+
+def _rebase_record(path: Path, doc: dict, tree: Path, base: str, res: Result) -> Result:
+    """B231: record a new base for a task whose worktree branch was moved onto it. REVIEW-ROUND-3's branch was moved
+    from b5896dd01b to round 2's pushed d614d90367 while the task kept b5896dd01b, so test_integrity, deterministic
+    validation and the never-waivable secrets gate judged round 2's changes as round 3's: three person decisions. The
+    new base must be an ancestor of the worktree's HEAD (the branch really sits on it); records made against the old
+    base are marked stale by their commit check."""
+    if not any(manifest._approval_live(doc, a, "base_branch") for a in doc.get("approvals", [])):
+        res.add("TSK-002", BLOCK, "ask the upstream base branch first: no approval base_branch on the task")
+        return res.finish()
+    try:
+        sha = gitio.git(tree, "rev-parse", "--verify", f"{base}^{{commit}}").strip()
+        head = gitio.git(tree, "rev-parse", "HEAD").strip()
+        gitio.git(tree, "merge-base", "--is-ancestor", sha, head)
+    except RuntimeError:
+        res.add("TSK-002", BLOCK, f"--base {base} is not an ancestor of the worktree's HEAD: move the branch onto it "
+                                  f"first (git -C {tree.as_posix()} rebase {base}, or merge --ff-only)")
+        return res.finish()
+    repo = next(iter(manifest.changed_repos(doc)), None)
+    if repo is None:
+        res.add("TSK-002", BLOCK, "the task names no repository to rebase")
+        return res.finish()
+    old = repo.get("baseline_commit") or ""
+    if old == sha:
+        res.add("TSK-010", INFO, f"base is already {sha[:12]}")
+        return res.finish()
+    repo.setdefault("base_history", []).append({"from": old, "to": sha, "ref": base, "at": _now_iso()})
+    repo.update(base_ref=base, baseline_commit=sha)
+    scope = doc.setdefault("scope", {})
+    if scope.get("base_commit"):
+        scope["base_commit"] = sha
+    _write_doc(path, doc)
+    res.add("TSK-010", INFO, f"base {old[:12] or '(none)'} -> {sha[:12]} ({base}); gates and reviews compare with it "
+                             "from now on: run `adlc gates refresh` before the next move")
+    return res.finish()
+
+
+def _now_iso() -> str:
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _close(task_id: str | None, report: str | None, res: Result) -> Result:

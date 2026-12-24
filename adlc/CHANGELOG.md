@@ -276,6 +276,39 @@ in progress continue; one past DESIGN does not need the new decisions until it r
   REVIEW-ROUND-3's and CONFIG-FILES-SPLIT's worktrees wrote the main checkout's `.adlc-work/active-task`, the file
   REVIEW-ROUND-2's session is guarded by. Inside a task worktree, resume leaves it alone, and activate is a no-op for
   the worktree's own task and refused for another.
+- **The comments-only lane (I185).** REVIEW-ROUND-3 removed MPL headers from 572 files and still needed a
+  full-suite waiver, two gate exceptions, an allow-list entry and a budget raised to 6M for two reviews of comments.
+  `adlc comment-only` compares each changed file with the base after removing comments and layout (C-like `//` and
+  `/* */` outside strings, XML `<!-- -->`, whole-line `#` and `--`). When every file is comments only (CMT-001), the
+  build, unit, component and full-regression gates and the fresh-context review pass by that check; a new, deleted
+  or renamed file, Python, or any code change leaves the normal workflow (CMT-002). CMT-003 gives a budget line
+  when the task is sized for code.
+- **A review round has one review (I187).** orchestrator.md listed the fresh-context reviewer in every code flow, so
+  REVIEW-ROUND-2 ran one and REVIEW-ROUND-3 tried to move to FRESH_CONTEXT_REVIEW, which its workflow does not
+  have. The delegation line now says so.
+- **Independent steps run together (I186).** REVIEW-ROUND-2 waited about 45 minutes on steps that did not need each
+  other: the confirming re-review waited for a 15-minute suite, a targeted run came just before the full run of
+  the same tests, and FIX-001 was asked after the fixes. orchestrator.md 14c starts the code review and the full suite
+  together once the diff is final, the fresh-context review as soon as the code review is recorded, runs the confirming re-review while the suite re-runs, skips the targeted run
+  when a full one follows, and asks a step's approvals in one batch. Still one Maven run per checkout at a time.
+- **A build record without a kind reads only its module (B232).** `adlc run --out evidence/build.json` wrote no
+  `kind`, so I140's rule (a Maven run reads only the module it builds) never applied: REVIEW-ROUND-2's `.adlc/`
+  files at the repository root made the build stale and it was rebuilt (5 minutes). The kind now comes from the
+  record's or log's file name (build, unit, component) when it is missing.
+- **No source change before IMPLEMENTATION (B229).** CONFIG-FILES-SPLIT edited 13 classes at INTAKE and
+  REVIEW-ROUND-3 removed headers in 573 files at INPUT_VALIDATION, so the analysis and plan the person approves came
+  after the code. GRD-024 now refuses a Write/Edit to a repository file, and reports a shell change once, while the
+  task is before IMPLEMENTATION on its path. The task folder and `.adlc/` stay free, and test design states may
+  change tests.
+- **A command in the task's other repository keeps the rails (B230).** CONFIG-FILES-SPLIT cd'ed into `../mosip-config`
+  (no `.adlc/`) and committed there at INTAKE with a Co-Authored-By trailer: the hook saw no module and allowed it.
+  When the command's directory has no module but the session's project does, the project's task governs the call,
+  so GRD-003 and GRD-010 apply.
+- **A worktree task records a new base (B231).** REVIEW-ROUND-3's branch moved onto round 2's pushed commit while
+  the task kept the old base, so test_integrity, deterministic validation and the secrets gate judged round 2's
+  changes as round 3's: two exceptions and an allow-list entry. `adlc task worktree --id <task> --base <ref>` now
+  works on an existing worktree: with the base_branch approval and the base an ancestor of the worktree's HEAD, it
+  updates `baseline_commit` and keeps the old one in `base_history`.
 - **Review rounds check test integrity, and a test_change counts (B228).** No gate of a review round ran
   test-integrity, and when the reviewer ran it by hand, 16 files the person had approved by test_change blocked again,
   so they were approved twice. `test_integrity` is now a required gate of review-round, and a test_change naming a

@@ -27,6 +27,7 @@
            works in the ADLC Framework checkout is not a task session for it
   GRD-021  the adversarial twin writes product code or an existing test
   GRD-022  a write to a file that exists on the base branch and matches .adlc/module.yaml frozen
+  GRD-024  a source change before IMPLEMENTATION (Write/Edit, or after a shell call); test design states may change tests (B229)
   GRD-023  an existing test changes (Write/Edit, or a shell script) in a refactor, consolidation or review-round task with no test_change naming it (B222)
 
 The Cursor / Claude adapter runs this from a platform hook so the model cannot skip
@@ -840,6 +841,28 @@ def _git_top(start: Path) -> Path | None:
     return Path(r.stdout.strip()).resolve() if r.returncode == 0 and r.stdout.strip() else None
 
 
+TEST_DESIGN_STATES = {"TESTCASE_DESIGN", "TESTCASE_REVIEW"}
+
+
+def pre_code(doc: dict, rel: str) -> str:
+    """B229: '' or why a change to `rel` (repository-relative) comes before its time. CONFIG-FILES-SPLIT edited 13
+    classes at INTAKE and REVIEW-ROUND-3 removed headers in 573 files at INPUT_VALIDATION; nothing refused them, so the
+    analysis, design and plan the person approves came after the code. Before IMPLEMENTATION on the task's path only
+    the task folder and `.adlc/` change; in test design states, tests too."""
+    from .manifest import load_template
+    path = (load_template(doc.get("task_type")) or {}).get("path") or []
+    state = doc.get("current_state") or ""
+    if "IMPLEMENTATION" not in path or state not in path or path.index(state) >= path.index("IMPLEMENTATION"):
+        return ""
+    rel = rel.replace("\\", "/")
+    if rel.startswith((".adlc-work/", ".adlc/")) or rel in (".adlc-work", ".adlc"):
+        return ""
+    if state in TEST_DESIGN_STATES and test_path(rel):
+        return ""
+    return (f"the task is at {state}: source changes start at IMPLEMENTATION, after the plan the person approves "
+            "(`adlc manifest <m> --next` lists what is left)")
+
+
 TEST_FREEZE_TYPES = {"refactor", "service-consolidation", "review-round"}
 
 
@@ -1087,6 +1110,17 @@ def post_shell(manifest_path: str, cwd: str | None = None) -> Result:
             if "R" in rows[i][0] and rows[i][0] == rows[i + 1][0] and rows[i][1] not in renamed:
                 renamed[rows[i + 1][1]] = rows[i][1]
                 sources.add(rows[i][1])
+        early_paths = [p for _, p in rows if p not in sources and pre_code(doc, p)]
+        codes = dict((p, c) for c, p in rows)
+        keys = {p: f"GRD-024|{_change_kind(codes[p])}|{p}" for p in early_paths}
+        now.update(keys.values())
+        fresh = [p for p in early_paths if keys[p] not in seen]     # each early change is reported once
+        if fresh:
+            res.add("GRD-024", BLOCK, f"{len(fresh)} file(s) changed in {Path(repo).name} before "
+                        f"IMPLEMENTATION: {', '.join(fresh[:8])}" + (" ..." if len(fresh) > 8 else "")
+                        + "; " + pre_code(doc, fresh[0]).split(": ", 1)[-1], path=fresh[0],
+                        remediation="stop editing; finish the analysis, design and plan, and show the person the "
+                                    "changes already made before they are kept")
         for code, path in rows:
             from .brief import frozen_reason
             why = frozen_reason(doc, repo, path)
@@ -1215,6 +1249,10 @@ def _check_write(path: str, manifest_path: str | None = None, cwd: str | None = 
         res.add("GRD-022", BLOCK, why, path=rel,
                 remediation="leave the base file; a new file on this branch is free. "
                             "A person records an exception on gate frozen_file whose scope names the path")
+        return res.finish()
+    early = pre_code(doc, frozen_rel) if frozen_rel and repo is not None else ""
+    if early:
+        res.add("GRD-024", BLOCK, f"{rel}: {early}", path=rel)
         return res.finish()
     if frozen_rel and target.is_file():
         why = unapproved_test_edit(doc, frozen_rel)          # B222: an existing test, no test_change (an Edit is

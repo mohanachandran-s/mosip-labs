@@ -195,9 +195,22 @@ PLUGIN_RAILS = (
 )
 
 
+def _rails_cwd(cwd: str | None) -> str | None:
+    """B230: the directory the rails are chosen from. CONFIG-FILES-SPLIT's session had cd'ed into ../mosip-config (the
+    task's second repository, no `.adlc/`) and committed there at INTAKE with a Co-Authored-By trailer: with the cwd
+    outside a module, the hook allowed everything. When the cwd has no module but the session's project directory is
+    one, the project's task still governs the call."""
+    if workspace.module_top(cwd) is not None:
+        return cwd
+    project = os.environ.get("CLAUDE_PROJECT_DIR") or ""
+    if project and workspace.module_top(project) is not None:
+        return project
+    return cwd
+
+
 def handle_plugin(mode: str, payload: dict) -> dict:
     """Plugin hooks run in every repository where the plugin is enabled: rails apply only where `.adlc/` exists."""
-    cwd = _cwd_from(payload)
+    cwd = _rails_cwd(_cwd_from(payload))
     if mode == "shell" and workspace.module_top(cwd) is not None:
         stopped = hard_stop(_command_from(payload))
         if stopped is not None:

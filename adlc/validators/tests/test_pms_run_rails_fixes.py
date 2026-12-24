@@ -85,7 +85,7 @@ def test_post_shell_honours_scope_grants_and_reports_once(tmp_path):
     d = doc(scope={"module": "m", "approved_paths": ["local/**"],
                    "repositories": [{"name": "r", "path": str(repo)}]},
             approvals=[{"action": "scope_change", "approver": "mohan", "reason": "r", "scope": "api-test/**",
-                        "timestamp": "2026-12-03T00:00:00Z"}])
+                        "timestamp": "2026-12-03T00:00:00Z"}], current_state="IMPLEMENTATION")   # B229
     m = write(tmp_path, d)
     (repo / "api-test").mkdir()
     (repo / "api-test" / "pom.xml").write_text("<p/>\n", encoding="utf-8")

@@ -186,7 +186,7 @@ At the start of every session, before any move. Stop with WAITING_FOR_USER on th
     manifest; never hand-write one. After a repair: `adlc gates refresh --id <id> --all [--rerun]`. Read-only gates in that refresh run together. A `--rerun` of a build or unit suite stays one command at a time and finishes first. A PASS whose inputs did not change is kept (GAT-007), and after the commit only `dco` and `branch_scope` run again. Never a per-task gate
     script, and never set a gate a command decides by hand. Q8 laptop: `evals/q8-local-stack.md`; never treat
     `api-internal.released` as the branch.
-7. SDET is in every code flow (agents/qa/sdet-architect.md, 'Always in code flows'): test plan before code, automation for every user-facing AC, TestRig run on the branch build before the PR, defects tracked to closure. Delegate by state (role map: docs/agents-by-role.md): requirement-analyst -> acceptance-reviewer -> impact-analyst -> solution-architect (+ api-contract-designer / database-engineer when the design touches contracts or data, + ux-designer when it touches a user interface) -> sdet-architect (tests from ACs, before code) -> software-developer -> code-reviewer -> fresh-context-reviewer (new context) -> sdet-architect (system tests) -> security-engineer when risk_tier >= L2 and the diff touches auth/crypto/input handling/dependencies -> release-manager / devops-engineer -> knowledge-curator.
+7. SDET is in every code flow (agents/qa/sdet-architect.md, 'Always in code flows'): test plan before code, automation for every user-facing AC, TestRig run on the branch build before the PR, defects tracked to closure. Delegate by state (role map: docs/agents-by-role.md): requirement-analyst -> acceptance-reviewer -> impact-analyst -> solution-architect (+ api-contract-designer / database-engineer when the design touches contracts or data, + ux-designer when it touches a user interface) -> sdet-architect (tests from ACs, before code) -> software-developer -> code-reviewer -> fresh-context-reviewer (new context; only where the workflow has FRESH_CONTEXT_REVIEW: a review-round has one review, I187) -> sdet-architect (system tests) -> security-engineer when risk_tier >= L2 and the diff touches auth/crypto/input handling/dependencies -> release-manager / devops-engineer -> knowledge-curator.
 8. Record authorship: every agent context that writes the change goes into `implementation.authors`; reviewers go into `reviews.reviewers`. A reviewer must not be an author and the two reviews need different contexts (MAN-011).
 9. Record evidence with `adlc run` (never a pasted summary) and re-check it with `adlc evidence` before a gate uses it.
 10. FAILURE_TRIAGE: have the failure-analyst classify; route AUTOMATION to the SDET loop and CODE_UNDER_CHANGE to the developer loop, each capped at 3; APPLICATION/SECURITY/SPECIFICATION escalate (templates/escalation-report.md).
@@ -223,6 +223,24 @@ At the start of every session, before any move. Stop with WAITING_FOR_USER on th
     only that each finding is fixed and the fix broke nothing near it; it does not re-read the whole change. After the
     second round with new findings, stop and ask the user: fix them now, or record the rest as known limitations.
     (KM-COV-001 ran five fresh-context rounds, each re-reading the matrices.)
+14c. **Run independent steps together (I186).** REVIEW-ROUND-2 spent about 45 minutes waiting on steps that did not
+    need each other. Once the diff is final for a round:
+    - start the code review and the full unit suite together, in the background: reviews read the diff, not test
+      results. If a review leads to a code fix, MAN-025 re-records what that fix touched;
+    - start the fresh-context review the moment the code review is recorded (its packet lists that review's finding
+      ids), without waiting for the suite or for the person;
+    - after fixes, start the confirming re-review (14b) while the suite re-runs; do not wait for the suite first;
+    - when a full suite will run on this tree anyway, skip the targeted run of the same tests before it;
+    - ask every approval the step will need (FIX-001, test_change, scope_change, a gate exception) in one batch with
+      the fixes, not one at a time as gates reach them.
+    - comments only (I185): once the change is made, run `adlc comment-only`. CMT-001 means every changed file differs
+      from the base only in comments and layout: build, unit, component and full-regression gates and the
+      fresh-context review pass by that check, so run no suite and ask no waiver; one code review checks the files
+      against the agreed list (diff stat and a sample, not every file). If CMT-003 says the budget is sized for code,
+      give the person its `adlc budget set` line. Any file with code (CMT-002) leaves the normal workflow.
+    Still one Maven or Gradle run at a time per checkout and local repository (`target/` and the lock are shared),
+    and at most 2 subagents writing files at once (14a). Reviews and rigs against a running stack may overlap a
+    build only when the build uses another checkout.
 
 ## When something fails
 

@@ -447,6 +447,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--state", dest="packet_state", required=True)
     p.add_argument("--agent", dest="packet_agent", required=True)
     p.add_argument("--context-id", dest="packet_context", required=True)
+    p = sub.add_parser("comment-only", help="I185: is every changed file comments only against the task's base? "
+                       "Then build, unit, component, full-regression and the fresh-context review pass by this check")
+    task_arg(p)
     p = sub.add_parser("fresh-review", help="write packets/FRESH_CONTEXT_REVIEW.md from findings and the diff, not resolution prose")
     task_arg(p)
     p = sub.add_parser("refs", help="refs prefetch: save https pages under packets/refs for read-only specialists")
@@ -964,7 +967,7 @@ def main(argv: list[str] | None = None) -> int:
             res = slices.run(a.action, a.manifest, units=a.units, unit_id=a.slice_id, mode=a.mode, text=a.text,
                              repo=a.repo, base=a.base, packet=a.packet, heading=a.heading, to=a.rewind_to, note=a.note)
         elif a.cmd in ("status", "review", "approval", "limitation", "tracker", "exclude", "ac", "budget", "scope", "decision", "decide", "packet", "refs", "round", "upgrade", "pr",
-                       "fresh-review", "as-built",
+                       "fresh-review", "comment-only", "as-built",
                        "results", "impl", "triage", "input-readiness", "quality-gate", "paths", "batch", "test-plan"):
             from . import records
             if a.cmd == "status" and getattr(a, "status_task", None):
@@ -1082,6 +1085,9 @@ def main(argv: list[str] | None = None) -> int:
             elif a.cmd == "fresh-review":
                 from . import packets
                 res = packets.build_fresh(path)
+            elif a.cmd == "comment-only":
+                from . import comment_only
+                res = comment_only.run(path)
             elif a.cmd == "refs" and a.action == "check":
                 from .capabilities import refs_check
                 res = refs_check(a.ref_path, a.upstream)

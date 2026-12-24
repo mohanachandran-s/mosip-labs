@@ -18,7 +18,7 @@ PLAN = "packets/IMPLEMENTATION_PLAN.md"
 
 def _manifest(tmp_path, repo, paths):
     scope = {"module": "svc", "repositories": [{"name": "svc", "path": str(repo)}], "approved_paths": paths}
-    return write(tmp_path, doc(scope=scope))
+    return write(tmp_path, doc(scope=scope, current_state="IMPLEMENTATION"))       # B229: writes start here
 
 
 def _approve_plan(m):

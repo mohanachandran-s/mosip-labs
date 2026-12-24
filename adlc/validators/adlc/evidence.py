@@ -558,10 +558,21 @@ def _argv(rec: dict) -> list[str]:
     return str(rec.get("command") or "").split()
 
 
+def kind_from_name(record: str | Path) -> str | None:
+    """B232: the kind a record's file name gives (evidence/build.json -> build). REVIEW-ROUND-2 recorded build.json and
+    unit.json with `adlc run --out` and no kind, so I140's rule (a Maven run reads only the module it builds) never
+    applied: edits to `.adlc/` files at the repository root made the build stale and it was rebuilt (5 minutes)."""
+    name = Path(record).name.lower()
+    for kind, prefix in (("build", "build"), ("unit", "unit"), ("component", "component")):
+        if name.startswith(prefix) and name.endswith((".json", ".log")):
+            return kind
+    return None
+
+
 def input_root(rec: dict, repo: str) -> str:
     """Repo-relative folder a Maven build/unit/component run builds; "" when the run reads the whole repository (or
     its kind or tool is not one whose inputs are known)."""
-    if rec.get("kind") not in MODULE_KINDS:
+    if (rec.get("kind") or kind_from_name(str(rec.get("log") or ""))) not in MODULE_KINDS:
         return ""
     argv = _argv(rec)
     if not argv or not Path(argv[0]).name.lower().startswith(("mvn", "mvnw")):
@@ -1008,6 +1019,8 @@ def run(record: str, repo: str) -> Result:
         rec = json.loads(Path(record).read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         return Result.not_run("evidence", f"cannot read record: {e}")
+    if not rec.get("kind"):
+        rec["kind"] = kind_from_name(record)
     missing = [k for k in REQUIRED if rec.get(k) in (None, "")]
     if missing:
         res.add("EVD-001", BLOCK, f"record misses {', '.join(missing)} (produce it with `adlc run`)")

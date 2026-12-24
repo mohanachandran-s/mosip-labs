@@ -245,6 +245,11 @@ def _record_matches(gate: str, path: Path, rec: dict) -> bool:
 
 
 def _records(gate: str, r: Repo, rerun: bool) -> Result:
+    from . import comment_only
+    if gate in comment_only.LANE_GATES and comment_only.applies(getattr(r, "doc", None) or {}):
+        res = Result(gate, inputs={"lane": "comment-only"})        # I185: nothing a build or a test reads changed
+        res.add("CMT-001", INFO, f"{gate}: every changed file is comments only against the base (adlc comment-only)")
+        return res.finish()
     folder = r.task_dir / "evidence"
     found = []
     for path in sorted(folder.glob("*.json")):

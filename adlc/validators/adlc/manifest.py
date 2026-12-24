@@ -232,6 +232,10 @@ class Ctx:
         if gate in self.tpl.get("not_applicable_gates", {}) and gate not in self.tpl.get("required_gates", []) \
                 and gate not in NEVER_WAIVABLE:
             return True, ""                  # the template states why this type has nothing for the gate to measure
+        if gate in ("build", "unit_tests", "component_tests", "full_regression", "fresh_context_review"):
+            from . import comment_only
+            if comment_only.applies(doc):
+                return True, ""              # I185: every changed file is comments only; nothing for it to measure
         if "gate" in guard and gate in GUARD_WAIVABLE and any(
                 e.get("gate") == gate and not e.get("test_ids") and not e.get("removed_at") and not foreign(e)
                 and all(e.get(k) for k in APPROVAL_FIELDS) and exception_live(e, self.doc)
