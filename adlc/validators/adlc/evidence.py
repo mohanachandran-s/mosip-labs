@@ -40,6 +40,7 @@ needs no guess of the total run time. The record says `stopped` and why.
            when the file is not back at its staged content as of the run's start (or is product source) when the
            record is checked
   EVD-026  still valid: the files are the ones the run tested (same git tree), only the commit is new (B215)  INFO
+  EVD-027  a Maven run in a linked worktree gets -Dmaven.gitcommitid.skip=true when a POM uses the plugin (I190)  INFO
 Inert files: `*.md`, `*.adoc`, `docs/**`, LICENSE, NOTICE, `.adlc-work/**`, plus `evidence.inert` in module.yaml. A record
 made before 0.12.0 has no `dirty_paths`, so for it any change is stale, as before.
 """
@@ -436,6 +437,36 @@ def _changed_since(out: str, env: list[str] | None, cwd: str) -> list[str]:
     return changes
 
 
+def _worktree_commit_id(command: list[str], repo: str, cwd: str | None = None) -> tuple[list[str], str]:
+    """I190: in a linked git worktree the git-commit-id plugin cannot read the repository (`.git` is a file), so the
+    build fails. CONFIG-FILES-SPLIT's two API rig builds failed for it; each session rediscovered the flag. When the
+    command is Maven, the checkout is a linked worktree and a POM uses the plugin, the skip flag is added and said."""
+    if not command or not Path(command[0]).name.lower().startswith(("mvn", "mvnw")):
+        return command, ""
+    if any("gitcommitid.skip" in a or "git-commit-id" in a and "skip" in a for a in command):
+        return command, ""
+    from .gitio import git as _git
+    where = cwd or repo
+    try:
+        git_dir = Path(_git(where, "rev-parse", "--absolute-git-dir").strip()).resolve()
+        common = Path(_git(where, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()).resolve()
+    except (RuntimeError, OSError):
+        return command, ""
+    if git_dir == common:
+        return command, ""
+    try:
+        poms = _git(where, "ls-files", "--", "pom.xml", "*/pom.xml").splitlines()
+        root = Path(_git(where, "rev-parse", "--show-toplevel").strip())
+        uses = any("git-commit-id" in (root / p).read_text(encoding="utf-8", errors="replace") for p in poms[:200])
+    except (RuntimeError, OSError):
+        return command, ""
+    if not uses:
+        return command, ""
+    return command[:1] + ["-Dmaven.gitcommitid.skip=true"] + command[1:], (
+        "added -Dmaven.gitcommitid.skip=true: this checkout is a linked git worktree, where the git-commit-id plugin "
+        "cannot read the repository")
+
+
 def _isolate_maven(command: list[str], out: str) -> tuple[list[str], str]:
     """`mvn install` writes the task's own repository, not ~/.m2."""
     exe = Path(command[0]).name.lower()
@@ -718,6 +749,9 @@ def capture(repo: str, out: str, command: list[str], report: str | None = None, 
     wsl = _wsl_bash(command)
     if wsl:
         res.add("EVD-018", WARN, wsl)
+    command, commit_id_note = _worktree_commit_id(command, repo, cwd)
+    if commit_id_note:
+        res.add("EVD-027", INFO, commit_id_note)
     command, maven_note = _isolate_maven(command, out)
     command, reactor_note = _use_reactor_cache(command, out)
     if reactor_note:

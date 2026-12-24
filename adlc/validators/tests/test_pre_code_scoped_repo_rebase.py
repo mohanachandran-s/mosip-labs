@@ -132,3 +132,22 @@ def test_a_co_authored_trailer_in_a_message_file_is_refused(tmp_path):
     assert guard.has_signoff(f'git commit -q -F "{msg.as_posix()}"')           # the file's Signed-off-by line counts
     msg.write_text("[#1] x\n\nSigned-off-by: A <a@b>\n", encoding="utf-8")
     assert not any(f.rule_id == "GRD-010" for f in guard.check_shell(f'git commit -q -F "{msg.as_posix()}"', str(m)).findings)
+
+
+def test_a_maven_run_in_a_linked_worktree_skips_git_commit_id(tmp_path):
+    """I190: the git-commit-id plugin cannot read a linked worktree; the flag is added only there and only when used."""
+    from adlc import evidence
+    r = tmp_path / "main"
+    r.mkdir()
+    _git("init", "-q", str(r))
+    (r / "pom.xml").write_text("<project><plugin>git-commit-id-maven-plugin</plugin></project>\n", encoding="utf-8")
+    _git("-C", str(r), "add", ".")
+    _git("-C", str(r), "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", "x")
+    wt = tmp_path / "wt"
+    _git("-C", str(r), "worktree", "add", "-q", str(wt))
+    cmd, note = evidence._worktree_commit_id(["mvn", "-B", "verify"], str(wt))
+    assert cmd == ["mvn", "-Dmaven.gitcommitid.skip=true", "-B", "verify"] and note
+    assert evidence._worktree_commit_id(["mvn", "-B", "verify"], str(r)) == (["mvn", "-B", "verify"], "")   # main clone
+    kept = ["mvn", "-Dmaven.gitcommitid.skip=true", "verify"]
+    assert evidence._worktree_commit_id(kept, str(wt))[0] == kept                                     # not twice
+    assert evidence._worktree_commit_id(["npm", "test"], str(wt))[0] == ["npm", "test"]

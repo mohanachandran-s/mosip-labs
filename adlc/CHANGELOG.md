@@ -276,6 +276,14 @@ in progress continue; one past DESIGN does not need the new decisions until it r
   REVIEW-ROUND-3's and CONFIG-FILES-SPLIT's worktrees wrote the main checkout's `.adlc-work/active-task`, the file
   REVIEW-ROUND-2's session is guarded by. Inside a task worktree, resume leaves it alone, and activate is a no-op for
   the worktree's own task and refused for another.
+- **Maven in a task worktree skips git-commit-id by itself (I190).** CONFIG-FILES-SPLIT's two API rig builds failed
+  in its worktree because the command left out `-Dmaven.gitcommitid.skip=true`; each session rediscovered it. `adlc
+  run` adds the flag (EVD-027) when the command is Maven, the checkout is a linked worktree and a POM uses the plugin.
+- **No offer to go around the gates; a defined catch-up path (I191).** CONFIG-FILES-SPLIT, with its code, unit suite
+  and rigs done at INTAKE, offered the person a local commit "as-is, outside ADLC's gates". orchestrator.md now says
+  the only choices are to clear a block or the person's exception, and names the catch-up path for work done ahead
+  of its state: packets written from the change as built and said to be, the person's plan approval, then
+  IMPLEMENTATION and `gates refresh`, which keeps runs on the same files.
 - **A commit's checks read the commit, not the whole command (B233).** REVIEW-ROUND-3 ran `git commit -q -F
   msg.txt; ...; git status -sb` with a Co-Authored-By trailer in msg.txt: the `-sb` of git status counted as the
   commit's `-s` (GRD-005), and GRD-010 read only the command line. Both now read the `git commit` part and its

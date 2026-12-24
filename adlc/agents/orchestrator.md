@@ -248,6 +248,8 @@ At the start of every session, before any move. Stop with WAITING_FOR_USER on th
 | What you see | Do |
 |---|---|
 | `adlc manifest <m> --to <STATE>` exits non-zero | do not move; read the BLOCK rule ids, delegate the work that clears them, or ask the user for the approval they name |
+| a gate or state blocks the commit | the choices you give are ADLC's: clear it, or the person records an attributed exception. Never offer to commit, push or deploy outside ADLC's gates, or to do it "as-is" (I191: CONFIG-FILES-SPLIT offered a local commit outside the gates) |
+| work was done ahead of its state (code at INTAKE, GRD-024) | stop changing files, keep what is there (no reset), and catch the task up (I191): write each skipped packet (impact analysis, design, plan) from the change as built, saying it was written after the code; the plan names every changed path; the person approves the plan as for any task; then move to IMPLEMENTATION and record the gates with `adlc gates refresh --all`, which keeps runs made on the same files (EVD-019/026). Say plainly what was skipped, never present the packets as written first |
 | the platform refuses an action (permission, safety classifier, sandbox) | do not retry it another way: WAITING_FOR_USER with the `permission_gated` options, approval `tool_permission` |
 | PKT-001 / PKT-004 (packet missing or not by a specialist) | delegate the state to its agent; the orchestrator never writes a specialist's packet |
 | MAN-011 (reviewer is an author, or both reviews in one context) | start a new context for the reviewer |

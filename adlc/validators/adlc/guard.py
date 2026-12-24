@@ -874,7 +874,8 @@ def pre_code(doc: dict, rel: str) -> str:
     if state in TEST_DESIGN_STATES and test_path(rel):
         return ""
     return (f"the task is at {state}: source changes start at IMPLEMENTATION, after the plan the person approves "
-            "(`adlc manifest <m> --next` lists what is left)")
+            "(`adlc manifest <m> --next` lists what is left; changes already made stay: catch the task up, "
+            "orchestrator.md 'work was done ahead of its state')")
 
 
 TEST_FREEZE_TYPES = {"refactor", "service-consolidation", "review-round"}
