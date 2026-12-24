@@ -41,6 +41,7 @@ needs no guess of the total run time. The record says `stopped` and why.
            record is checked
   EVD-026  still valid: the files are the ones the run tested (same git tree), only the commit is new (B215)  INFO
   EVD-027  a Maven run in a linked worktree gets -Dmaven.gitcommitid.skip=true when a POM uses the plugin (I190)  INFO
+  EVD-028  a run refused before it started: the record and log named still hold the earlier run (I193)    BLOCK
 Inert files: `*.md`, `*.adoc`, `docs/**`, LICENSE, NOTICE, `.adlc-work/**`, plus `evidence.inert` in module.yaml. A record
 made before 0.12.0 has no `dirty_paths`, so for it any change is stale, as before.
 """
@@ -579,6 +580,10 @@ def _inert_patterns(repo: str) -> list[str]:
 # outside it (a rig YAML under api-test/, a seed script, a chart) cannot change its result. Any pom.xml and the
 # Maven wrapper stay inputs wherever they are: a parent POM may sit above the module.
 MODULE_KINDS = ("build", "unit", "component")
+# B234: a smoke or system run tests the deployed stack, built from main code; unit test sources and resources are not
+# in it, so changing them leaves the run valid (CONFIG-FILES-SPLIT reran smoke and both rigs, ~30 minutes, for that)
+STACK_KINDS = ("system", "smoke")
+UNIT_TEST_SOURCES = ("src/test/**", "**/src/test/**")
 BUILD_FILES = ["pom.xml", "**/pom.xml", ".mvn/**", "mvnw", "mvnw.cmd"]
 
 
@@ -644,6 +649,8 @@ def scope_changes(rec: dict, repo: str) -> tuple[list[str], str, list[str]]:
     if not paths:
         return [], "", []
     inert, root = _inert_patterns(repo), input_root(rec, repo)
+    if (rec.get("kind") or "") in STACK_KINDS:
+        inert = list(inert) + list(UNIT_TEST_SOURCES)
     outside, hits = [], []
     for p in sorted(paths):
         if path_ignored(p, inert):
@@ -771,7 +778,34 @@ def _system_preflight(out: str, cwd: str, command: str = "") -> str:
     return ""
 
 
+def _started_at(out: str | Path) -> str | None:
+    try:
+        return str(json.loads(Path(out).read_text(encoding="utf-8")).get("started_at") or "")
+    except (OSError, ValueError):
+        return None
+
+
+def _says_not_started(out: str | Path, before: str | None, res: Result) -> Result:
+    """I193: a run refused before it started left the previous record and log under the same name, and a script that
+    read the log next reported the old pass counts as the new run's. Say so on the first line."""
+    if before is None or _started_at(out) != before or res.status == "PASS":
+        return res
+    note = f"NOT STARTED: {Path(out).name} and its log still hold the run of {before or 'an earlier time'}"
+    res.summary = f"{note}; {res.summary}" if res.summary else note
+    res.add("EVD-028", BLOCK if res.status != "NOT_RUN" else INFO, note + ", not a new result")
+    return res
+
+
 def capture(repo: str, out: str, command: list[str], report: str | None = None, cwd: str | None = None,
+            env: list[str] | None = None, timeout_min: float | None = None, fail_on: str | None = None,
+            stall_min: float | None = None, role: str | None = None, kind: str | None = None,
+            caller: str | None = None, switched: list[str] | None = None, expects: list[str] | None = None) -> Result:
+    before = _started_at(out)
+    return _says_not_started(out, before, _capture(repo, out, command, report, cwd, env, timeout_min, fail_on,
+                                                   stall_min, role, kind, caller, switched, expects))
+
+
+def _capture(repo: str, out: str, command: list[str], report: str | None = None, cwd: str | None = None,
             env: list[str] | None = None, timeout_min: float | None = None, fail_on: str | None = None,
             stall_min: float | None = None, role: str | None = None, kind: str | None = None,
             caller: str | None = None, switched: list[str] | None = None, expects: list[str] | None = None) -> Result:
@@ -1013,6 +1047,11 @@ def _executed_cases(log: Path, report: str | None) -> int | None:
 
 def rerun(record: str, repo: str) -> Result:
     """Run a recorded command again. A different JDK never overwrites a passing record."""
+    before = _started_at(record)
+    return _says_not_started(record, before, _rerun(record, repo))
+
+
+def _rerun(record: str, repo: str) -> Result:
     path = Path(record)
     try:
         rec = json.loads(path.read_text(encoding="utf-8"))

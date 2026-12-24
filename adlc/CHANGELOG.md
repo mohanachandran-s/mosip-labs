@@ -276,6 +276,12 @@ in progress continue; one past DESIGN does not need the new decisions until it r
   REVIEW-ROUND-3's and CONFIG-FILES-SPLIT's worktrees wrote the main checkout's `.adlc-work/active-task`, the file
   REVIEW-ROUND-2's session is guarded by. Inside a task worktree, resume leaves it alone, and activate is a no-op for
   the worktree's own task and refused for another.
+- **Smoke and system runs ignore unit-test changes (B234).** They test the deployed stack, built from main code, and
+  unit test sources and resources (`src/test/**`) are not in it. A unit-test or docs fix after the rigs no longer
+  makes smoke and both rigs (~30 minutes) run again. A change under `src/main`, a POM or anything else still does.
+- **A run that did not start says so (I193).** When `adlc run` was refused before starting, the record and log of the
+  earlier run stayed under the same name, and a script read the old pass counts as the new run's. The result now
+  starts `NOT STARTED: <record> and its log still hold the run of <time>` (EVD-028).
 - **A docs edit keeps a run valid in a task with uncommitted work (B235).** Every file uncommitted at the run
   counted as changed forever, so seven guide edits after a passing suite, smoke and Helm made all three stale and
   the whole 35-minute run started again. A file still exactly as tested, or deleted then and still deleted, is now

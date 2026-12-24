@@ -6,6 +6,9 @@ from pathlib import Path
 from adlc import gates, records, task
 from test_sdlc import doc, write  # noqa: F401
 
+import sys
+OK = [sys.executable, "-c", "print('Tests run: 1, Failures: 0, Errors: 0, Skipped: 0')"]
+
 
 def _git(cwd, *a):
     return subprocess.run(["git", "-C", str(cwd), *a], check=True, capture_output=True, text=True).stdout.strip()
@@ -50,3 +53,37 @@ def test_a_worktree_gets_the_modules_local_plugin_settings_and_status_warns_with
     assert got == {"adlc@mosip-labs": False, "adlc@adlc-local": True}
     assert task.plugin_off(tree) == ""
     assert task.plugin_off(clone) == ""                                                # the main checkout: no warning
+
+
+def test_smoke_and_system_records_ignore_unit_test_changes(tmp_path):
+    """B234: a unit test edit after the rigs kept nothing the deployed stack runs from being the same."""
+    import sys
+    from adlc import evidence
+    r = tmp_path / "r"; _init(r)
+    (r / "src/test/java").mkdir(parents=True); (r / "src/main/java").mkdir(parents=True)
+    (r / "src/test/java/T.java").write_text("class T {}\n"); (r / "src/main/java/A.java").write_text("class A {}\n")
+    _git(r, "add", "-A"); _git(r, "commit", "-qm", "code")
+    outs = {}
+    for kind in ("smoke", "unit"):
+        outs[kind] = tmp_path / "ev" / f"{kind}.json"
+        assert evidence.capture(str(r), str(outs[kind]), OK, kind=kind).status == "PASS"
+    (r / "src/test/java/T.java").write_text("class T { int x; }\n")
+    assert not any(f.rule_id == "EVD-002" for f in evidence.run(str(outs["smoke"]), str(r)).findings)
+    assert any(f.rule_id == "EVD-002" for f in evidence.run(str(outs["unit"]), str(r)).findings)   # unit still stale
+    (r / "src/main/java/A.java").write_text("class A { int y; }\n")
+    assert any(f.rule_id == "EVD-002" for f in evidence.run(str(outs["smoke"]), str(r)).findings)  # main code: stale
+
+
+def test_a_run_that_did_not_start_says_the_record_is_the_old_one(tmp_path):
+    """I193: a refused start left the old record and log in place, and a script reported them as new."""
+    import sys
+    from adlc import evidence
+    r = tmp_path / "r"; _init(r)
+    out = tmp_path / "ev" / "smoke.json"
+    assert evidence.capture(str(r), str(out), OK, kind="smoke").status == "PASS"
+    old = json.loads(out.read_text(encoding="utf-8"))["started_at"]
+    res = evidence.capture(str(r), str(out), OK, cwd=str(tmp_path / "missing"), kind="smoke")
+    assert res.status != "PASS"
+    assert res.summary.startswith("NOT STARTED") and old in res.summary, res.to_text()
+    ok = evidence.capture(str(r), str(out), OK, kind="smoke")
+    assert "NOT STARTED" not in ok.to_text()                                           # a real run: no note
