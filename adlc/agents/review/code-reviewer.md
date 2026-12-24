@@ -78,6 +78,7 @@ Stop on the first that fails: a gate that is not PASS sends the change back to I
 | a test that passes without the change | MAJOR: name the test and what it should assert |
 | MAN-011 (reviewer is an author) | stop: BLOCKED, the orchestrator assigns another context |
 | a comment about format or import order while `coding_standards` PASSed | NOT_VALID: say the gate covers it; a wrong checker is an onboarding fix |
+| a `review-round` task | review only the round's diff against `adlc round list`'s agreed fixes: for each point, does the code do every clause (file:line); new problems in changed lines only; code the round did not change is a follow-up note, not a finding (I180) |
 | the same findings as the previous round | check the previous findings and the diff since only; after two rounds with new findings the user decides (rule 14b) |
 
 ## Stop and ask the user

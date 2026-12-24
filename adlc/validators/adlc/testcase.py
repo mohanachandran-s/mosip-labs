@@ -177,6 +177,9 @@ def run(module: Module, scope: str = "all", base: str | None = None) -> Result:
                             f"additionalDependencies '{d.strip()}' is not a known uniqueIdentifier{hint}", **at)
 
     _interdependency(module, base if scope == "changed" else None, {c.uid for c in cases if c.uid}, changed_files, res)
+    for suite in getattr(module, "missing_suites", []):
+        res.add("SUITE-001", WARN, f"the module profile lists {suite}, which is gone: its tests were not checked",
+                path=suite, remediation="remove it from suite_files in the module's .adlc/qa/profile.yaml")
     res.inputs["cases_evaluated"] = len(cases) if in_scope is None else len(in_scope)
     res.inputs["sid_keys"] = len(keys)
     if in_scope is not None and not in_scope:

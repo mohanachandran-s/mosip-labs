@@ -268,6 +268,19 @@ in progress continue; one past DESIGN does not need the new decisions until it r
 - **ADLC's own files stay out of product PRs (I166).** `.adlc/` and `.claude/` added or edited in a 1.7.0 task's
   change is refused (SCP-008); they go in `.git/info/exclude`, and only an approval `ship_adlc_files` naming them,
   in a task of its own, ships them. Deleting them is allowed.
+- **A deleted suite file does not crash testcase (B225).** REVIEW-ROUND-2 deleted the syncdata rig (an agreed point,
+  `syncdataSuite.xml` with it) and `testcase` stopped with FileNotFoundError, NOT_RUN, so its gate needed an exception.
+  A suite the profile lists that is gone is now skipped with SUITE-001 (WARN: remove it from `suite_files`).
+- **VER-005 once, and not for a scratch copy (I178).** REVIEW-ROUND-2 printed the same "1.8.0 has run on this
+  machine" line on every `adlc` call, and at the end it named the temp-folder worktree where an ADLC fix was being
+  tested. A line is now said once per 12 hours (again when it changes), and a copy under the temp folder is neither
+  recorded nor counted.
+- **A review round's reviews read the round, not the branch (I180).** A review round fixes points in place on an
+  existing branch, so it had no base commit: its fresh-review packet had no diff stat and each reviewer picked its own
+  base (ARCH-REVIEW-FIXES' fresh-context review: 2.6M tokens). `round close` now records the commit it closed on; a
+  task without one uses HEAD (not the branch's upstream, which was the old remote tip). The packet lists the agreed
+  points and tells both reviewers to check each point's fix clause by clause in the round's diff, with code outside it
+  a follow-up note.
 - **Five gaps from the review round's fixing (B222, B223, B224, I176, I177).**
   - **B222:** an agent rewrote a frozen gate test with an inline `python - <<EOF ... open(p,'w')` script while no
     test_change named it, and nothing stopped it. GRD-023 now refuses, on Write/Edit and after every shell call, a

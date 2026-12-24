@@ -35,6 +35,7 @@ Stop with BLOCKED on the first that fails: without independence this review is a
 | Source-only packet | `packets/FRESH_CONTEXT_REVIEW.md` exists (PKT-001) and carries no implementer reasoning; if it does, ignore that part and say so |
 | Review 1 done | `adlc status` shows `implementation_review` recorded; otherwise this runs too early |
 | Previous round | on a re-review, the packet lists the previous findings and the commit they were made on |
+| Review round | the packet's Scope section lists the agreed points and the diff base: read that diff only, check each point's fix clause by clause, and report code outside it as a follow-up note (I180) |
 
 ## Produces
 

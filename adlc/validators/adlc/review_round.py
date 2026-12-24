@@ -280,6 +280,55 @@ def show(path: str) -> Result:
     return res.finish()
 
 
+def _repo_head(doc: dict) -> str:
+    repos = (doc.get("scope") or {}).get("repositories") or []
+    path = repos[0].get("path") if repos else ""
+    if not path:
+        return ""
+    try:
+        from .gitio import head
+        return head(path) or ""
+    except (RuntimeError, OSError):
+        return ""
+
+
+def review_base(doc: dict, path: str) -> str:
+    """I180: the commit a review of this task diffs against. A review round fixes points on an existing branch in place,
+    so REVIEW-ROUND-2 had no base_commit: its fresh-review packet had no diff stat, and each reviewer chose its own
+    base (ARCH-REVIEW-FIXES's fresh-context review read the consolidation: 2.6M tokens for 16 comments). Order: the
+    task's base_commit, the repository's baseline, the round's commit at close, then HEAD (a review round fixes
+    uncommitted; not the branch's upstream, which on REVIEW-ROUND-2 was the mosip remote's old branch tip and would
+    have put the whole consolidation in front of the reviewers again)."""
+    entry = next((e for e in (doc.get("scope") or {}).get("repositories") or [] if e.get("path") == path), {})
+    base = (doc.get("scope") or {}).get("base_commit") or entry.get("baseline_commit") or entry.get("base_commit") \
+        or (doc.get("review_round") or {}).get("base_commit") or ""
+    if base or doc.get("task_type") != "review-round" or not path:
+        return base
+    from .gitio import git
+    for ref in ("HEAD",):
+        try:
+            sha = git(path, "rev-parse", "--verify", "--quiet", ref).strip()
+        except (RuntimeError, OSError):
+            sha = ""
+        if sha:
+            return sha
+    return ""
+
+
+def review_scope(doc: dict) -> list[str]:
+    """I180: what a reviewer of a review round reads: the round's diff and its agreed points, not the code before it."""
+    if doc.get("task_type") != "review-round":
+        return []
+    out = ["", "Scope (review round): review only this round's diff (the stat below) against the agreed points. For "
+           "each point say whether the code does every clause of its agreed fix (file:line), and report new problems "
+           "in the changed lines. Code the round did not change is out of scope: a problem there is a note for a "
+           "follow-up, not a finding. Do not re-review the earlier task.", "", "Agreed points:"]
+    for c in _to_fix(doc):
+        fix = " ".join(str(c.get("fix") or "").split())
+        out.append(f"- {c.get('id')}: {fix[:400]}")
+    return out
+
+
 def close(path: str, approver: str, reason: str) -> Result:
     from .records import _is_agent, _load, _save_locked, manifest_lock
     res = Result("round-close", inputs={"manifest": path, "approver": approver})
@@ -305,6 +354,9 @@ def close(path: str, approver: str, reason: str) -> Result:
             return res.finish()
         rr.update(intake_closed_by=approver, intake_closed_at=_now(), intake_reason=reason,
                   fix_list_sha256=_list_sha(doc))
+        base = _repo_head(doc)
+        if base:
+            rr["base_commit"] = base        # I180: the round's fixes are the diff from here; reviews read only that
         _show(doc, res)
         _checkpoint(path, doc, res, closing=True)
         return _save_locked(path, doc, res, f"round closed by {approver}: {len(_to_fix(doc))} point(s) to fix, "

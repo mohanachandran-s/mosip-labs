@@ -106,7 +106,13 @@ class Module:
 
     def suite_tests(self) -> list[SuiteTest]:
         tests = []
+        self.missing_suites = []
         for suite in self.profile.get("suite_files", []):
+            if not (self.root / suite).is_file():
+                # B225: REVIEW-ROUND-2 deleted syncdataSuite.xml (an agreed point) and testcase crashed with
+                # FileNotFoundError, NOT_RUN, so its gate needed an exception. A suite that is gone has no tests.
+                self.missing_suites.append(suite)
+                continue
             tree = ET.parse(self.root / suite)
             for t in tree.getroot().iter("test"):
                 params = {p.get("name"): p.get("value", "") for p in t.findall("parameter")}

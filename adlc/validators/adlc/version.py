@@ -13,7 +13,7 @@ ships without a bump stays invisible on machines that already have ADLC Framewor
   VER-005  a newer ADLC Framework is on this machine: beside this copy in the plugin cache (restart the session
            after `/plugin update`), or another copy that has run here, such as a checkout called by full path   WARN
 
-Every command prints the VER-005 line on stderr, so a session that started before the plugin was installed or
+Every command prints the VER-005 line on stderr (once per 12 hours for the same line, I178), so a session that started before the plugin was installed or
 updated (MAT-ONBOARD ran the 0.7.2 CLI by full path with 0.8.0 installed) finds out on its first call.
 
 I119: the cache check alone could not see a copy outside the cache. HOTLIST-INTO-ADMIN ran the 0.10.0 plugin for a day
@@ -77,12 +77,27 @@ def _read_copies() -> dict[str, str]:
     return {str(k): str(v) for k, v in rows.items()} if isinstance(rows, dict) else {}
 
 
+def _scratch(root: Path) -> bool:
+    """I178: a copy under the temp folder is a build or test worktree, not one a task runs on. REVIEW-ROUND-2 was told
+    '1.8.0 has run on this machine from .../Temp/.../scratchpad/adlc-rebase' after a fix was tested there."""
+    import os
+    import tempfile
+    if os.environ.get("ADLC_TEMP_COPIES") == "1":     # the validator tests build their copies under the temp folder
+        return False
+    try:
+        tmp = Path(tempfile.gettempdir()).resolve()
+        root = root.resolve()
+    except OSError:
+        return False
+    return root == tmp or tmp in root.parents
+
+
 def register(core: Path = CORE) -> None:
     """Record this copy's root and version for VER-005 (I119). Copies that are gone are dropped. Never raises."""
     try:
         core = core.resolve()
         ver = current(core)
-        if not _key(ver):
+        if not _key(ver) or _scratch(core):
             return
         rows = {k: v for k, v in _read_copies().items() if (Path(k) / PLUGIN).is_file()}
         key = core.as_posix()
@@ -106,7 +121,7 @@ def _newer_elsewhere(core: Path) -> tuple[str, Path] | None:
     for root in _read_copies():
         other = Path(root)
         try:
-            if other.resolve() == core:
+            if other.resolve() == core or _scratch(other):
                 continue
         except OSError:
             continue
@@ -189,6 +204,37 @@ def stale_install(core: Path = CORE) -> str:
     return (f"VER-005 running ADLC Framework {core.name} from the plugin cache, but {ver} has run on this machine from "
             f"{root.as_posix()}: if this task should use it, call {_cli(root)} (or install it and restart the "
             "session); tell the person which copy the task runs on")
+
+
+NOTICE_EVERY = 12 * 3600
+
+
+def say_once(text: str) -> bool:
+    """I178: the same VER-005 line was printed on every `adlc` call of a task (service start, gateway, each rig build,
+    coverage), though the person had chosen the copy and the session could not act on it. A line is said once, then
+    again only after NOTICE_EVERY seconds or when its text changes (another copy, another version)."""
+    import hashlib
+    import time
+    if not text:
+        return False
+    key = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    path = _home() / "notices.json"
+    try:
+        seen = json.loads(path.read_text(encoding="utf-8"))
+        seen = seen if isinstance(seen, dict) else {}
+    except (OSError, ValueError):
+        seen = {}
+    now = time.time()
+    if now - float(seen.get(key) or 0) < NOTICE_EVERY:
+        return False
+    seen = {k: v for k, v in seen.items() if now - float(v or 0) < NOTICE_EVERY}
+    seen[key] = now
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(seen) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+    return True
 
 
 def acknowledge(manifest_path: str, ver: str | None = None, core: Path = CORE) -> Result:

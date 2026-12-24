@@ -24,3 +24,4 @@ def _hook_env_does_not_leak():
 def _adlc_home(tmp_path_factory, monkeypatch):
     """I119: every CLI call records its copy in <ADLC_HOME>/copies.json; tests keep that out of the real home."""
     monkeypatch.setenv("ADLC_HOME", str(tmp_path_factory.mktemp("adlc-home")))
+    monkeypatch.setenv("ADLC_TEMP_COPIES", "1")     # I178: copies under the temp folder count in tests

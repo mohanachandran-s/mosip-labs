@@ -550,10 +550,14 @@ def build_fresh(manifest_path: str) -> Result:
         lines.append(f"- {row.get('id', '?')}: {text}")
     if not rows:
         lines.append("- (no implementation_review findings recorded)")
-    lines += ["", "Diff stat:"]
-    repos = [(entry.get("path") or "", (doc.get("scope") or {}).get("base_commit") or entry.get("baseline_commit") or "")
+    from .review_round import review_base, review_scope
+    lines += review_scope(doc)                       # I180: a review round's reviewers read the round, not the branch
+    repos = [(entry.get("path") or "", review_base(doc, entry.get("path") or ""))
              for entry in (doc.get("scope") or {}).get("repositories") or []]
     repos = [(path, base) for path, base in repos if path and base]
+    lines += ["", "Diff stat" + (f" (against {repos[0][1][:12]}; the working tree included):" if repos else ":")]
+    if not repos:
+        lines.append("(no base commit recorded: name it with `adlc scope set --base <commit>`)")
     # B184: a 1000-file merge gave a 116k-char --stat, over packet_max_chars, so PKT-001 blocked the packet this
     # command writes. Each repository's stat gets an equal share of half the cap; past it, a per-folder summary.
     room = max(2000, load_budget(doc).get("packet_max_chars", 20000) // 2 // max(1, len(repos)))

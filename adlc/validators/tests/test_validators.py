@@ -501,3 +501,9 @@ def test_approval_that_covers_nothing_warns_with_the_reported_target(repo, tmp_p
     warns = [f for f in res.findings if f.rule_id == "EXP-012"]
     assert res.status == "FAIL" and len(warns) == 1          # the ROB approval is not this validator's
     assert "demo/Create/Create.yml::Demo_Create_All_Valid_Smoke_sid" in warns[0].message
+
+
+def test_a_deleted_suite_file_is_a_warning_not_a_crash(repo):                                 # B225
+    (repo / "api-test/testNgXmlFiles/demoSuite.xml").unlink()
+    res = testcase.run(module(repo))                    # no FileNotFoundError; its cases are then unwired, as they are
+    assert "SUITE-001" in {f.rule_id for f in res.findings} and res.status in ("PASS", "FAIL")

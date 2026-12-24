@@ -157,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
     from . import version as _version
     _stale = _version.stale_install()
     _version.register()
-    if _stale:
+    if _stale and _version.say_once(_stale):  # I178: not on every call of a task
         print(_stale, file=sys.stderr)
     command: list[str] = []
     if "--" in argv:                          # `run ... -- <command>`: everything after -- is the command
