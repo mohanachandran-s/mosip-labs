@@ -5,6 +5,7 @@
   TIN-003  fewer assertions in a test file than on the base                                      BLOCK
   TIN-004  test file deleted                                                                     BLOCK
   TIN-005  existing test file modified (only with --strict, e.g. a refactor)                     BLOCK
+  (TIN-001, TIN-003 and TIN-004 on a file are also cleared by a person's test_change naming that file, B228)
   TIN-006  expected exception / timeout relaxed (expected=, assertThrows type, timeout raised)   WARN
 
 Covers JUnit 4/5 and TestNG Java under src/test/; Jest/Vitest/Mocha (`__tests__/`, `*.test.*`, `*.spec.*`);
@@ -509,6 +510,36 @@ def run(repo: str, base: str, approvals_file: str | None = None, strict: bool = 
             if f.rule_id == appr.get("rule_id") and appr.get("target") in (f.evidence, f.path) \
                     and appr.get("approver") and appr.get("reason"):
                 f.approved_by = appr["approver"]
+    _test_change_clears(manifest_path, res)
     _freeze(root, manifest_path, res)
     res.inputs["changed_test_files"] = len(changed)
     return res.finish()
+
+
+CLEARED_BY_TEST_CHANGE = ("TIN-001", "TIN-003", "TIN-004")
+
+
+def _test_change_clears(manifest_path: str | None, res: Result) -> None:
+    """B228: a person's test_change naming a test file covers that file's removed tests, removed assertions and
+    deletion (not TIN-005, which asks why behaviour is unchanged). REVIEW-ROUND-2 had 59 test_change records, and the
+    fresh-context reviewer's test-integrity run still blocked 16 of those files, so the person approved them again."""
+    if not manifest_path:
+        return
+    try:
+        doc = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    named = {}
+    for rec in doc.get("approvals") or []:
+        if rec.get("action") == "test_change" and rec.get("approver") and rec.get("reason") \
+                and not rec.get("removed_at"):
+            named[str(rec.get("scope") or "").replace("\\", "/")] = rec["approver"]
+    if not named:
+        return
+    for f in res.findings:
+        if f.rule_id not in CLEARED_BY_TEST_CHANGE or f.approved_by:
+            continue
+        path = str(f.path or "").replace("\\", "/")
+        who = named.get(path) or next((v for k, v in named.items() if k and (path.endswith("/" + k) or k.endswith("/" + path))), None)
+        if who:
+            f.approved_by = who

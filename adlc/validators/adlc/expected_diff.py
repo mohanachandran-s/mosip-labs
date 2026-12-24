@@ -21,6 +21,7 @@ Rules
   EXP-008  case added to testCaseSkippedList.txt
   EXP-009  role changed (can turn an auth-negative case into a positive one)
   EXP-012  an approval in force covers no finding (its target names nothing this diff reports)   WARN
+  EXP-013  a folder is removed wholly: the one approval line per rule (`--target <folder>/`) that covers it  INFO
 
 B123: a target may name the file from the repository or module root (api-test/src/main/resources/pms/a.yml);
 it covers the finding whose path it ends with at a folder boundary (pms/a.yml).
@@ -34,7 +35,7 @@ from pathlib import Path
 import yaml
 
 from .apitestrig import Module
-from .result import BLOCK, WARN, Result
+from .result import BLOCK, INFO, WARN, Result
 
 RELAX_FLAGS = ("checkErrorsOnlyInResponse", "checkOnlyStatusCodeInResponse")
 
@@ -49,6 +50,40 @@ def _covers(target, f) -> bool:
         if mine and (target == mine or target.endswith("/" + mine)):
             return True
     return False
+
+
+FOLDER_RULES = ("EXP-005", "EXP-007")
+
+
+def _folder_covers(target, f, resources: Path) -> bool:
+    """B226: a target ending in `/` (or `/**`) covers the case-removed and template findings under a folder that is
+    gone from the working tree. REVIEW-ROUND-2 deleted the syncdata rig (agreed point C2): 58 BLOCKs in 14 files, one
+    approval per file. Only a deleted folder: a folder approval cannot hide a relaxed case in a file that is still there."""
+    raw = str(target or "").replace("\\", "/").strip()
+    if f.rule_id not in FOLDER_RULES or not (raw.endswith("/") or raw.endswith("/**")):
+        return False
+    folder = raw[:-3] if raw.endswith("/**") else raw.rstrip("/")
+    parts = str(f.path or "").replace("\\", "/").split("/")[:-1]
+    for i in range(1, len(parts) + 1):
+        prefix = "/".join(parts[:i])
+        if (folder == prefix or folder.endswith("/" + prefix)) and not (resources / prefix).exists():
+            return True
+    return False
+
+
+def removed_folders(findings, resources: Path) -> dict[str, int]:
+    """The top folders of EXP-005/EXP-007 findings that are wholly gone, with their finding counts."""
+    out: dict[str, int] = {}
+    for f in findings:
+        if f.rule_id not in FOLDER_RULES:
+            continue
+        parts = str(f.path or "").replace("\\", "/").split("/")[:-1]
+        for i in range(1, len(parts) + 1):
+            prefix = "/".join(parts[:i])
+            if not (resources / prefix).exists():
+                out[prefix] = out.get(prefix, 0) + 1
+                break
+    return out
 
 
 def _truthy(v) -> bool:
@@ -231,7 +266,8 @@ def run(module: Module, base: str, approvals_file: str | None = None) -> Result:
             continue
         hit = False
         for f in findings:
-            if f.rule_id == appr.get("rule_id") and _covers(appr.get("target"), f) \
+            if f.rule_id == appr.get("rule_id") and (_covers(appr.get("target"), f)
+                                                     or _folder_covers(appr.get("target"), f, module.resources)) \
                     and appr.get("approver") and appr.get("reason"):
                 f.approved_by = appr["approver"]
                 hit = True
@@ -242,5 +278,15 @@ def run(module: Module, base: str, approvals_file: str | None = None) -> Result:
             res.add("EXP-012", WARN, f"approval {appr.get('rule_id')} {appr.get('target')!r} covers no finding{want}",
                     path=approvals_file or "",
                     remediation="the target is the finding's `<yml>::<case name>` or its file path as reported")
+    gone = removed_folders([f for f in res.findings if not getattr(f, "approved_by", None)], module.resources)
+    if gone:
+        tid = Path(approvals_file).parent.name if approvals_file else "<task>"
+        for folder, n in sorted(gone.items()):
+            rules = sorted({f.rule_id for f in res.findings if f.rule_id in FOLDER_RULES
+                            and str(f.path or "").replace("\\", "/").startswith(folder + "/")})
+            lines = " ; ".join(f'adlc approval add --id {tid} --rule {r} --target {folder}/ --approver "<person>" '
+                               f'--reason "<why the folder is removed>"' for r in rules)
+            res.add("EXP-013", INFO, f"{folder}/ is removed wholly ({n} finding(s)): one line per rule covers it: {lines}",
+                    path=folder)
     res.inputs["changed_paths"] = len(changed)
     return res.finish()

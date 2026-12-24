@@ -127,6 +127,25 @@ def active_file(root: str | os.PathLike | None = None, cwd: str | os.PathLike | 
     return root.parent / "active-task" if root.parent.name == ".adlc-work" else root / "active-task"
 
 
+def worktree_task(cwd: str | os.PathLike | None = None) -> str:
+    """B227: the task whose worktree this process runs in ('' outside one). A worktree already selects its task, and
+    the active-task file is the main checkout's: REVIEW-ROUND-3's and CONFIG-FILES-SPLIT's sessions ran `adlc resume`
+    in their worktrees and rewrote the file REVIEW-ROUND-2's session (main checkout) is guarded by."""
+    start = Path(cwd or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    top = _git(start if start.is_dir() else start.parent, "rev-parse", "--show-toplevel")
+    if top and _task_worktree(Path(top)):
+        return Path(top).name.removesuffix("-base")
+    return ""
+
+
+def set_active(task_id: str, cwd: str | os.PathLike | None = None) -> bool:
+    """Write the active-task file, except from inside a task worktree (B227). True when written."""
+    if worktree_task(cwd):
+        return False
+    active_file().write_text(task_id + "\n", encoding="utf-8")
+    return True
+
+
 def _open_manifest(path: Path) -> bool:
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))

@@ -5,7 +5,7 @@ path: [S0_BOOTSTRAP_CHECK, INTAKE, INPUT_VALIDATION, IMPLEMENTATION_PLAN, REPO_R
        DETERMINISTIC_VALIDATION, UNIT_INTEGRATION_TEST, IMPLEMENTATION_REVIEW, QUALITY_GATE, COMMIT_PR, PR_CLOSEOUT,
        FINAL_REPORT, DONE]
 subtasks: [implementation, review, pr]
-required_gates: [build, unit_tests, deterministic_validation, coding_standards, secrets, change_scope, token_budget]
+required_gates: [build, unit_tests, deterministic_validation, test_integrity, coding_standards, secrets, change_scope, token_budget]   # test_integrity: B228
 not_applicable_gates:
   full_regression: the unit suite runs on the branch and records stay valid where their inputs did not change (EVD-019); a comment classed behaviour needs system-tests evidence before COMMIT_PR (SYS-001)
 notes: >-

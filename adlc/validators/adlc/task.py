@@ -496,6 +496,14 @@ def run(action: str, task_id: str | None = None, task_type: str | None = None,
         if doc.get("current_state") in workspace.TERMINAL_STATES or doc.get("outcome") in workspace.TERMINAL_OUTCOMES:
             res.add("TSK-008", BLOCK, f"{task_id} is closed ({doc.get('current_state')}, {doc.get('outcome')})")
             return res.finish()
+        here = workspace.worktree_task()
+        if here:                                  # B227: the active-task file belongs to the main checkout's session
+            if here == task_id:
+                res.add("TSK-008", INFO, f"this worktree already selects {task_id}; the shared active task is unchanged")
+                return res.finish()
+            res.add("TSK-008", BLOCK, f"this is {here}'s worktree: activating {task_id} here would switch the main "
+                                      "checkout's session to it", remediation=f"open the session in {task_id}'s worktree")
+            return res.finish()
         shared = _dirty_shared(doc, task_id)
         if shared:
             res.add("TSK-013", BLOCK, shared, remediation="commit the other task's changes through its workflow, or use a separate task worktree")

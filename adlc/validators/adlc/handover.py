@@ -173,7 +173,9 @@ def run(task_id: str | None, cwd: str | None = None, all_open: bool = False, qui
     text = build(path, doc, quick)
     out = path.parent / "HANDOVER.md"
     out.write_text(text, encoding="utf-8")
-    workspace.active_file().write_text(path.parent.name + "\n", encoding="utf-8")
+    pinned = workspace.set_active(path.parent.name, cwd)        # B227: not from inside a task worktree
     res.inputs.update(manifest=str(path), handover=str(out))
-    res.add("TSK-009", INFO, f"{path.parent.name} is now the active task; hand-over at {out}\n\n{text}")
+    res.add("TSK-009", INFO, (f"{path.parent.name} is now the active task" if pinned else
+                              f"{path.parent.name} runs in its own worktree (the shared active task is unchanged)")
+            + f"; hand-over at {out}\n\n{text}")
     return res.finish()

@@ -507,3 +507,20 @@ def test_a_deleted_suite_file_is_a_warning_not_a_crash(repo):                   
     (repo / "api-test/testNgXmlFiles/demoSuite.xml").unlink()
     res = testcase.run(module(repo))                    # no FileNotFoundError; its cases are then unwired, as they are
     assert "SUITE-001" in {f.rule_id for f in res.findings} and res.status in ("PASS", "FAIL")
+
+
+def test_a_folder_target_covers_a_folder_removed_wholly_only(repo, tmp_path):                 # B226
+    import shutil
+    from adlc import expected_diff
+    shutil.rmtree(repo / "api-test/src/main/resources/demo/Create")
+    res = expected_diff.run(module(repo), "HEAD")
+    assert "EXP-013" in {f.rule_id for f in res.findings}
+    appr = tmp_path / "approvals.yaml"
+    appr.write_text("approvals:\n"
+                    "  - {rule_id: EXP-005, target: demo/Create/, approver: Mohanachandran S, reason: C2}\n"
+                    "  - {rule_id: EXP-007, target: demo/Create/, approver: Mohanachandran S, reason: C2}\n",
+                    encoding="utf-8")
+    assert expected_diff.run(module(repo), "HEAD", str(appr)).status == "PASS"
+    appr.write_text("approvals:\n  - {rule_id: EXP-005, target: demo/, approver: Mohanachandran S, reason: x}\n",
+                    encoding="utf-8")                   # demo/ still has Get: a live folder is not covered
+    assert expected_diff.run(module(repo), "HEAD", str(appr)).status == "FAIL"

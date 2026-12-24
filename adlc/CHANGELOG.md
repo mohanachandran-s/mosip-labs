@@ -268,6 +268,18 @@ in progress continue; one past DESIGN does not need the new decisions until it r
 - **ADLC's own files stay out of product PRs (I166).** `.adlc/` and `.claude/` added or edited in a 1.7.0 task's
   change is refused (SCP-008); they go in `.git/info/exclude`, and only an approval `ship_adlc_files` naming them,
   in a task of its own, ships them. Deleting them is allowed.
+- **One line for a rig folder removed on purpose (B226).** REVIEW-ROUND-2 deleted the syncdata rig (agreed point C2):
+  expected-result-diff gave 58 BLOCKs across 14 files, and an approval named one file only. A target ending in `/`
+  now covers EXP-005/EXP-007 under a folder that is gone from the working tree (a live folder is never covered), and
+  EXP-013 prints the one line per rule.
+- **A worktree session does not switch the main session's task (B227).** `adlc resume` and `adlc task activate` in
+  REVIEW-ROUND-3's and CONFIG-FILES-SPLIT's worktrees wrote the main checkout's `.adlc-work/active-task`, the file
+  REVIEW-ROUND-2's session is guarded by. Inside a task worktree, resume leaves it alone, and activate is a no-op for
+  the worktree's own task and refused for another.
+- **Review rounds check test integrity, and a test_change counts (B228).** No gate of a review round ran
+  test-integrity, and when the reviewer ran it by hand, 16 files the person had approved by test_change blocked again,
+  so they were approved twice. `test_integrity` is now a required gate of review-round, and a test_change naming a
+  file clears its TIN-001, TIN-003 and TIN-004 (TIN-005 still needs its own reason).
 - **A deleted suite file does not crash testcase (B225).** REVIEW-ROUND-2 deleted the syncdata rig (an agreed point,
   `syncdataSuite.xml` with it) and `testcase` stopped with FileNotFoundError, NOT_RUN, so its gate needed an exception.
   A suite the profile lists that is gone is now skipped with SUITE-001 (WARN: remove it from `suite_files`).
