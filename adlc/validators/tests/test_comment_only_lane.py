@@ -84,3 +84,21 @@ def test_a_refactor_of_comments_only_needs_no_fresh_context_review(tmp_path):
     assert not W(d).holds(g)[0]                                                    # code (no change yet): required
     _strip_headers(r)
     assert W(d).holds(g)[0]
+
+
+def test_a_comment_fix_after_a_run_keeps_the_record_valid(tmp_path):
+    """I192: a Javadoc fix after the suite kept nothing it tested from being the same; a code change still blocks."""
+    import sys
+    from adlc import evidence
+    r, base = _repo(tmp_path)
+    a = r / "src/main/java/A.java"
+    a.write_text(a.read_text(encoding="utf-8").replace("int a = 1;", "int a = 2;"), encoding="utf-8")   # dirty, tested
+    out = tmp_path / "ev" / "unit.json"
+    res = evidence.capture(str(r), str(out), [sys.executable, "-c", "print('Tests run: 1, Failures: 0')"])
+    assert res.status == "PASS", res.to_text()
+    a.write_text("/** Javadoc fixed. */\n" + a.read_text(encoding="utf-8"), encoding="utf-8")
+    after = evidence.run(str(out), str(r))
+    assert any(f.rule_id == "EVD-019" and "comments" in f.message for f in after.findings), after.to_text()
+    assert not any(f.rule_id == "EVD-002" for f in after.findings)
+    a.write_text(a.read_text(encoding="utf-8").replace("int a = 2;", "int a = 3;"), encoding="utf-8")
+    assert any(f.rule_id == "EVD-002" for f in evidence.run(str(out), str(r)).findings)   # the real problem blocks

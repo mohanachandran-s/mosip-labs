@@ -652,11 +652,34 @@ def scope_changes(rec: dict, repo: str) -> tuple[list[str], str, list[str]]:
             outside.append(p)
             continue
         hits.append(p)
+    comments = [p for p in hits if _comments_only_since(rec, repo, p)]
+    hits = [p for p in hits if p not in comments]
     if hits:
         return [], "", hits
     why = (f"only files outside {root}/, which this run builds, or inert files changed" if outside
            else "only inert files changed")
+    if comments:
+        why = why.replace("inert files changed", f"inert files or only comments in {len(comments)} file(s) changed")
     return sorted(paths), why, []
+
+
+def _comments_only_since(rec: dict, repo: str, path: str) -> bool:
+    """I192: `path` differs from what the run tested only in comments and layout. A reviewer's Javadoc fix after a
+    13-minute suite made the build and unit records stale. The tested content is the record's `tree` (the working
+    state at the run, I155), or its commit for a file that was not dirty then; a new or deleted file is not."""
+    from .comment_only import code_of
+    from .gitio import git as _git, top as _top
+    ref = rec.get("tree") or ("" if path in (rec.get("dirty_paths") or []) else rec.get("commit") or "")
+    if not ref:
+        return False
+    try:
+        root = _top(repo)
+        old = _git(root, "show", f"{ref}:{path}")
+        new = (Path(root) / path).read_text(encoding="utf-8")
+    except (RuntimeError, OSError, UnicodeDecodeError):
+        return False
+    a, b = code_of(path, old), code_of(path, new)
+    return a is not None and a == b
 
 
 def _only_inert_changes(rec: dict, repo: str) -> list[str]:

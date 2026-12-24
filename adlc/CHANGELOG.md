@@ -276,6 +276,11 @@ in progress continue; one past DESIGN does not need the new decisions until it r
   REVIEW-ROUND-3's and CONFIG-FILES-SPLIT's worktrees wrote the main checkout's `.adlc-work/active-task`, the file
   REVIEW-ROUND-2's session is guarded by. Inside a task worktree, resume leaves it alone, and activate is a no-op for
   the worktree's own task and refused for another.
+- **A comment fix after a run keeps the run valid (I192).** Docs (`*.md`, `docs/**`) already left records valid; a
+  Javadoc or comment fix in a `.java` file made the build and unit records stale, so a reviewer's wording fix cost a
+  full suite. A file changed since the run only in comments and layout, against the content the run tested (the
+  record's `tree`, or its commit for a file clean then), now leaves the record valid (EVD-019 "only comments ...").
+  A new, deleted or Python file, or any code change, still makes it stale.
 - **Maven in a task worktree skips git-commit-id by itself (I190).** CONFIG-FILES-SPLIT's two API rig builds failed
   in its worktree because the command left out `-Dmaven.gitcommitid.skip=true`; each session rediscovered it. `adlc
   run` adds the flag (EVD-027) when the command is Maven, the checkout is a linked worktree and a POM uses the plugin.
