@@ -276,6 +276,16 @@ in progress continue; one past DESIGN does not need the new decisions until it r
   REVIEW-ROUND-3's and CONFIG-FILES-SPLIT's worktrees wrote the main checkout's `.adlc-work/active-task`, the file
   REVIEW-ROUND-2's session is guarded by. Inside a task worktree, resume leaves it alone, and activate is a no-op for
   the worktree's own task and refused for another.
+- **Editing another file beside an `adlc manifest` command is not a manifest edit (B238).** `sed -i` on a packet and,
+  on the next line, `adlc manifest <m> --to DESIGN --apply` were refused GRD-004. Plain shell lines are now checked one
+  by one, and an `adlc` line names the manifest without writing it. A write to the manifest, directly, through a
+  variable set to it, or from a script, still blocks.
+- **ADLC on PATH is not a write into ADLC (B239).** `export PATH="<adlc>/bin:$PATH"` plus a script that rewrote the
+  task's own packet was refused GRD-020. A PATH entry for ADLC's `bin` now counts as running adlc; a script that
+  writes a file inside ADLC still blocks.
+- **Two open tasks on the same work are named (I194).** At `task worktree`, at the plan approval and in `adlc status`,
+  ADLC warns (TSK-015) about another open task with the same ticket or base commit whose approved paths overlap, or
+  are not set yet, so the person decides their order before work starts.
 - **Smoke and system runs ignore unit-test changes (B234).** They test the deployed stack, built from main code, and
   unit test sources and resources (`src/test/**`) are not in it. A unit-test or docs fix after the rigs no longer
   makes smoke and both rigs (~30 minutes) run again. A change under `src/main`, a POM or anything else still does.

@@ -587,6 +587,27 @@ def approval_add(path: str, action: str, approver: str, reason: str, scope: str,
                  evidence: str | None = None, targets: list[str] | None = None,
                  gates: list[str] | None = None, expires: str | None = None, for_later: bool = False,
                  budget_limit: int | None = None, note: str | None = None, for_repo: bool = False) -> Result:
+    res = _approval_add(path, action, approver, reason, scope, gate, exception, follow_up, no_follow_up, evidence,
+                        targets, gates, expires, for_later, budget_limit, note, for_repo)
+    if action == "plan" and not exception and res.status == "PASS":
+        from .task import overlapping_tasks
+        try:
+            lines = overlapping_tasks(_load(path), path)
+        except (OSError, ValueError):
+            lines = []
+        for line in lines:                                             # I194: before the work starts
+            res.add("TSK-015", WARN, f"another open task works on the same thing: {line}. Decide their order now")
+        if lines:
+            res.summary = ""
+            res.finish()
+    return res
+
+
+def _approval_add(path: str, action: str, approver: str, reason: str, scope: str, gate: str | None = None,
+                  exception: bool = False, follow_up: str | None = None, no_follow_up: str | None = None,
+                  evidence: str | None = None, targets: list[str] | None = None,
+                  gates: list[str] | None = None, expires: str | None = None, for_later: bool = False,
+                  budget_limit: int | None = None, note: str | None = None, for_repo: bool = False) -> Result:
     if exception and not action:
         action = "gate_exception"            # B156: --exception is a gate exception; --for is implied
     if exception and gate and not scope:
@@ -1413,6 +1434,10 @@ def status(path: str, closed: bool = False) -> Result:
                 and w.get("path") and Path(w["path"]).is_dir() else ""
             if off:
                 res.add("TSK-014", WARN, off)
+        if not closed and doc.get("current_state") not in ("DONE",):
+            from .task import overlapping_tasks
+            for line in overlapping_tasks(doc, path):                  # I194
+                res.add("TSK-015", WARN, f"another open task works on the same thing: {line}")
         tampered = manifest.manifest_tampered(path)
         if tampered:
             res.add("MAN-023", BLOCK, tampered, remediation="edit the task through adlc commands so the checksum is rewritten")

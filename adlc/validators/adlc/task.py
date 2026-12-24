@@ -23,6 +23,7 @@
   TSK-012  close: record final_report_ref (--report), remove clean task worktrees, apply FINAL_REPORT -> DONE
   TSK-013  activate: another open task shares this checkout and has uncommitted changes in its scope         BLOCK
   TSK-014  status: this linked worktree enables no ADLC plugin, so no ADLC hook runs in it (B237)           WARN
+  TSK-015  another open task shares this task's ticket or base and its paths (I194)                      WARN
            (a dirty path that task's approved_paths or scope_change grants cover and this task's do not;
            a task with no approved_paths covers every path)
 
@@ -257,6 +258,46 @@ def _adlc_enabled(top: Path) -> bool:
     return any(k.split("@")[0] == "adlc" and v for k, v in on.items())
 
 
+def _base_of(doc: dict) -> str:
+    repo = next(iter(manifest.changed_repos(doc)), None) or {}
+    return str(repo.get("baseline_commit") or (doc.get("scope") or {}).get("base_commit") or "")
+
+
+def overlapping_tasks(doc: dict, path: str | Path) -> list[str]:
+    """I194: other open tasks beside this one that share its ticket or its base commit and whose approved paths
+    overlap (or are not set yet on either side). MERGE-PRODUCTION-CONFIG and SPLIT-HOTLIST opened on the same ticket
+    and base with opposite aims, and nothing said so. One line per task: id, state, what they share."""
+    here = Path(path).resolve()
+    key = (doc.get("tracker") or {}).get("key") or ""
+    base = _base_of(doc)
+    mine = set((doc.get("scope") or {}).get("approved_paths") or [])
+    out = []
+    for other in sorted(here.parent.parent.glob("*/task-manifest.json")):
+        if other.resolve() == here:
+            continue
+        try:
+            o = json.loads(other.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if o.get("current_state") in workspace.TERMINAL_STATES or o.get("outcome") in workspace.TERMINAL_OUTCOMES:
+            continue
+        okey = (o.get("tracker") or {}).get("key") or ""
+        obase = _base_of(o)
+        shared = [w for w, same in (("ticket " + key, key and key == okey), ("base " + base[:10], base and base == obase))
+                  if same]
+        if not shared:
+            continue
+        theirs = set((o.get("scope") or {}).get("approved_paths") or [])
+        common = sorted(p for p in mine for q in theirs if p == q or p.startswith(q.rstrip("/") + "/")
+                        or q.startswith(p.rstrip("/") + "/"))
+        if mine and theirs and not common:
+            continue
+        paths = ("paths " + ", ".join(common[:4]) + (" …" if len(common) > 4 else "")) if common else "paths not set yet"
+        out.append(f"{o.get('task_id') or other.parent.name} ({o.get('current_state')}): same {' and '.join(shared)}, "
+                   f"{paths}")
+    return out
+
+
 def plugin_off(cwd: str | Path) -> str:
     """B237: a reason when `cwd` is a linked worktree whose project settings turn on no adlc plugin, so Claude Code
     runs no ADLC hook there (no guard, no subagent marker); "" otherwise. User settings may still enable it."""
@@ -372,6 +413,9 @@ def _worktree(task_id: str | None, base: str | None, branch: str | None, res: Re
     _enable_plugin(tree, ctx, clone)
     _write_doc(path, doc)
     res.inputs.update(worktree=tree.as_posix(), context=str(ctx or ""))
+    for line in overlapping_tasks(doc, path):
+        res.add("TSK-015", WARN, f"another open task works on the same thing: {line}. Decide the order with the "
+                                 "person before work starts")
     if ctx is None:
         res.add("TSK-010", WARN, "no .adlc/ found in the clone or its worktrees: onboard the module first")
     res.add("TSK-010", INFO, f"open the session in {tree.as_posix()}; it finds task {task_id} and context "

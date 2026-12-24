@@ -270,6 +270,27 @@ def _target_may_be_manifest(target: str, raw: str) -> bool:
     return not set_to or any("task-manifest" in v for _, v in set_to)
 
 
+def _one_line_writes_manifest(raw: str) -> bool:
+    """B238: `sed -i … HANDOFF.md` and, on the next line, `adlc manifest <m> --to DESIGN --apply` were one segment, so
+    the sed counted as a manifest edit. Lines of plain shell are checked one by one; an `adlc` line names the manifest
+    without writing it. Code fed by heredoc, or a quote left open across lines (`python -c "…"`), stays whole: its
+    write and the manifest path may be on different lines."""
+    lines = [l for l in raw.split("\n") if l.strip()]
+    if len(lines) < 2 or HEREDOC_OPEN.search(raw) or any((l.count('"') % 2) or (l.count("'") % 2) for l in lines):
+        return True
+    held = {m.group(1) for m in re.finditer(r"(?:^|[\s;])\$?([a-z_][a-z0-9_]*)\s*=\s*\S*task-manifest\.json", raw)}
+    for line in lines:
+        if re.match(r"^\s*(\S*[/\\])?adlc(\.cmd|\.exe)?\b|^\s*python3?(\.exe)?\s+-m\s+adlc\b", line):
+            continue
+        if held and _writes_manifest(line) and any(re.search(r"\$\{?" + v + r"\b", line) for v in held):
+            return True                                # `sed -i … $M` with M set to the manifest on an earlier line
+        if "task-manifest.json" in line and _writes_manifest(line):
+            return True
+        if _writes_manifest(line) and any(_target_may_be_manifest(t, raw) for t in REDIRECT_TARGET.findall(line)):
+            return True                                # `> $M` with M set to the manifest on an earlier line
+    return False
+
+
 def _writes_manifest(raw: str) -> bool:
     if re.search(MANIFEST_WRITE, raw):
         return True
@@ -379,7 +400,7 @@ def _rm_rf(low: str) -> bool:
 
 def _classify_one(text: str, context: str = "") -> str:
     raw = _drop_data_heredocs(text).lower()
-    if "task-manifest.json" in raw and _writes_manifest(raw):
+    if "task-manifest.json" in raw and _writes_manifest(raw) and _one_line_writes_manifest(raw):
         return "deny_manifest"
     low = _code_only(text).lower()
     if re.search(r"(^|[\s;&|])(python(\.exe)?\s+-m\s+)?adlc(\.py)?\s+(change-scope|test-integrity)\b", low):
@@ -1006,6 +1027,9 @@ def _shell_writes_adlc(command: str) -> str:
             # B183: the same session changed ADLC through `python fix.py` / `python - <<EOF` and made a branch there.
             named = re.sub(r"(" + esc + r"/bin/adlc(\.cmd)?\b|\b(cd|pushd|Set-Location)\s+['\"]?" + esc
                            + r"(/validators)?/?(?=['\"]?(\s|$)))", " ", text, flags=re.I)   # running adlc is not a write
+            # B239: ADLC's bin folder in a PATH list (`export PATH="<root>/bin:$PATH"`) runs adlc too; SPLIT-HOTLIST was
+            # refused for that plus a python heredoc that rewrote its own DESIGN.md
+            named = re.sub(esc + r"/bin/?(?=[:;'\"]|\s|$)", " ", named, flags=re.I)
             if re.search(esc, named, re.I) and INTERPRETER.search(text) and CODE_WRITE.search(named):
                 return form
             inside = False
