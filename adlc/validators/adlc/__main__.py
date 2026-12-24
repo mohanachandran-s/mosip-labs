@@ -532,6 +532,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("action", choices=["set", "base"]); task_arg(p)
     p.add_argument("--path", dest="scope_path", action="append", default=[])
     p.add_argument("--commit", dest="base_commit")
+    p.add_argument("--repo", dest="base_repo", help="paths base: the scope.repositories[] entry to set (B236)")
     p = sub.add_parser("test-plan", help="test-plan set: where system tests run (test_plan.environment / kind)")
     p.add_argument("action", choices=["set"]); task_arg(p)
     p.add_argument("--kind", dest="tp_kind", choices=["branch-deployed-env", "local-stack", "post-merge-deferred",
@@ -1068,7 +1069,7 @@ def main(argv: list[str] | None = None) -> int:
             elif a.cmd == "quality-gate":
                 res = records.quality_gate(path)
             elif a.cmd == "paths":
-                res = records.scope_set(path, a.scope_path, a.base_commit)
+                res = records.scope_set(path, a.scope_path, a.base_commit, getattr(a, "base_repo", None))
             elif a.cmd == "test-plan":
                 res = records.test_plan_set(path, a.tp_kind, a.tp_env, a.tp_suites, a.tp_cases)
             elif a.cmd == "decision":

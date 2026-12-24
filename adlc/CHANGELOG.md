@@ -276,6 +276,18 @@ in progress continue; one past DESIGN does not need the new decisions until it r
   REVIEW-ROUND-3's and CONFIG-FILES-SPLIT's worktrees wrote the main checkout's `.adlc-work/active-task`, the file
   REVIEW-ROUND-2's session is guarded by. Inside a task worktree, resume leaves it alone, and activate is a no-op for
   the worktree's own task and refused for another.
+- **A docs edit keeps a run valid in a task with uncommitted work (B235).** Every file uncommitted at the run
+  counted as changed forever, so seven guide edits after a passing suite, smoke and Helm made all three stale and
+  the whole 35-minute run started again. A file still exactly as tested, or deleted then and still deleted, is now
+  unchanged; a real change still makes the record stale.
+- **A second repository gets its own base (B236).** `adlc paths base --repo <name> --commit <sha>` sets that
+  `scope.repositories[]` entry, after checking the commit exists there. The task's `base_commit` is the primary
+  repository's: a dependency repository such as mosip-config no longer diffs against the other checkout's commit.
+  GAT-004's fix line names each repository.
+- **Task worktrees get the module's local plugin settings (B237).** A module that enables `adlc@adlc-local` only in
+  its untracked `.claude/settings.local.json` gave its worktrees no ADLC hooks at all: no guard ran, and REC-003
+  refused every reviewer. The worktree setup now merges that file too, also for an existing worktree. `adlc status`
+  warns (TSK-014) in a worktree where no ADLC plugin is enabled, and REC-003 names that cause.
 - **A comment fix after a run keeps the run valid (I192).** Docs (`*.md`, `docs/**`) already left records valid; a
   Javadoc or comment fix in a `.java` file made the build and unit records stale, so a reviewer's wording fix cost a
   full suite. A file changed since the run only in comments and layout, against the content the run tested (the

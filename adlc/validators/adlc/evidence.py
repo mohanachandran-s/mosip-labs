@@ -659,7 +659,8 @@ def scope_changes(rec: dict, repo: str) -> tuple[list[str], str, list[str]]:
     why = (f"only files outside {root}/, which this run builds, or inert files changed" if outside
            else "only inert files changed")
     if comments:
-        why = why.replace("inert files changed", f"inert files or only comments in {len(comments)} file(s) changed")
+        why = why.replace("inert files changed", f"inert files changed, the other {len(comments)} file(s) as tested or "
+                                                 "changed only in comments")
     return sorted(paths), why, []
 
 
@@ -674,10 +675,24 @@ def _comments_only_since(rec: dict, repo: str, path: str) -> bool:
         return False
     try:
         root = _top(repo)
-        old = _git(root, "show", f"{ref}:{path}")
-        new = (Path(root) / path).read_text(encoding="utf-8")
-    except (RuntimeError, OSError, UnicodeDecodeError):
+    except RuntimeError:
         return False
+    try:
+        old = _git(root, "show", f"{ref}:{path}")
+    except RuntimeError:
+        old = None                                     # not in what was tested: deleted (or not yet added) then
+    target = Path(root) / path
+    try:
+        new = target.read_text(encoding="utf-8") if target.is_file() else None
+    except (OSError, UnicodeDecodeError):
+        return False
+    if old is None or new is None:
+        # B235: a file the run's uncommitted work had deleted, and that is still deleted, did not change. Every file
+        # dirty at the run counted as changed, so seven guide edits after CONFIG-FILES-SPLIT's suite made its unit,
+        # smoke and Helm records stale (the work deletes the old security classes) and the whole 35-minute run again.
+        return old is None and new is None and ref == rec.get("tree")
+    if old == new:
+        return True                                    # dirty at the run, untouched since
     a, b = code_of(path, old), code_of(path, new)
     return a is not None and a == b
 

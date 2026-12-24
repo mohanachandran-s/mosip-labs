@@ -22,6 +22,7 @@
   TSK-011  new: a --repo is not a git checkout, or no clone at all (the task would land in the plugin cache)   BLOCK
   TSK-012  close: record final_report_ref (--report), remove clean task worktrees, apply FINAL_REPORT -> DONE
   TSK-013  activate: another open task shares this checkout and has uncommitted changes in its scope         BLOCK
+  TSK-014  status: this linked worktree enables no ADLC plugin, so no ADLC hook runs in it (B237)           WARN
            (a dirty path that task's approved_paths or scope_change grants cover and this task's do not;
            a task with no approved_paths covers every path)
 
@@ -213,23 +214,26 @@ def _import(archive: str, task_id: str | None, res: Result) -> Result:
     return res.finish()
 
 
-def _enable_plugin(tree: Path, ctx: Path | None) -> None:
-    """Project settings of the worktree enable ADLC Framework the way the module does; the base branch may not (ADR-0009)."""
-    wanted: dict = {"enabledPlugins": {"adlc@mosip-labs": True}}
-    source = ctx.parent / ".claude" / "settings.json" if ctx else None
-    if source and source.is_file():
-        try:
-            mod = json.loads(source.read_text(encoding="utf-8"))
-            wanted = {k: mod[k] for k in ("enabledPlugins", "extraKnownMarketplaces") if k in mod} or wanted
-        except ValueError:
-            pass
-    tracked = tree / ".claude" / "settings.json"
-    if tracked.is_file():
-        try:
-            if "adlc@mosip-labs" in (json.loads(tracked.read_text(encoding="utf-8")).get("enabledPlugins") or {}):
-                return                                 # the base branch carries it: nothing to add
-        except ValueError:
-            pass
+def _enable_plugin(tree: Path, ctx: Path | None, clone: Path | None = None) -> None:
+    """Project settings of the worktree enable ADLC Framework the way the module does; the base branch may not (ADR-0009).
+    B237: the module's own untracked `.claude/settings.local.json` counts too, and wins. A checkout that enabled
+    adlc@adlc-local there (and disabled adlc@mosip-labs) gave its worktree no ADLC hooks at all."""
+    wanted: dict = {}
+    sources = [ctx.parent / ".claude" / "settings.json"] if ctx else []
+    if clone:
+        sources += [clone / ".claude" / "settings.json", clone / ".claude" / "settings.local.json"]
+    for source in sources:
+        if source.is_file() and source.parent.parent != tree:
+            try:
+                mod = json.loads(source.read_text(encoding="utf-8"))
+            except ValueError:
+                continue
+            for key in ("enabledPlugins", "extraKnownMarketplaces"):
+                if isinstance(mod.get(key), dict):
+                    wanted[key] = {**wanted.get(key, {}), **mod[key]}
+    wanted = wanted or {"enabledPlugins": {"adlc@mosip-labs": True}}
+    if _adlc_enabled(tree):
+        return                                         # the worktree already turns an adlc plugin on: nothing to add
     local = tree / ".claude" / "settings.local.json"
     try:
         have = json.loads(local.read_text(encoding="utf-8")) if local.is_file() else {}
@@ -239,6 +243,42 @@ def _enable_plugin(tree: Path, ctx: Path | None) -> None:
         have[key] = {**val, **(have.get(key) or {})}   # the user's own settings win
     local.parent.mkdir(parents=True, exist_ok=True)
     local.write_text(json.dumps(have, indent=2) + "\n", encoding="utf-8")
+
+
+def _adlc_enabled(top: Path) -> bool:
+    """An adlc plugin is on in this checkout's project settings (settings.local.json overrides settings.json)."""
+    on: dict = {}
+    for name in ("settings.json", "settings.local.json"):
+        f = top / ".claude" / name
+        try:
+            on.update(json.loads(f.read_text(encoding="utf-8")).get("enabledPlugins") or {}) if f.is_file() else None
+        except (ValueError, AttributeError):
+            pass
+    return any(k.split("@")[0] == "adlc" and v for k, v in on.items())
+
+
+def plugin_off(cwd: str | Path) -> str:
+    """B237: a reason when `cwd` is a linked worktree whose project settings turn on no adlc plugin, so Claude Code
+    runs no ADLC hook there (no guard, no subagent marker); "" otherwise. User settings may still enable it."""
+    try:
+        top = Path(gitio.git(cwd, "rev-parse", "--show-toplevel").strip())
+        gd = Path(gitio.git(top, "rev-parse", "--path-format=absolute", "--git-dir").strip())
+        common = Path(gitio.git(top, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
+    except (RuntimeError, OSError):
+        return ""
+    if gd.resolve() == common.resolve() or _adlc_enabled(top):
+        return ""
+    user = Path.home() / ".claude" / "settings.json"
+    try:
+        mine = json.loads(user.read_text(encoding="utf-8")).get("enabledPlugins") or {} if user.is_file() else {}
+    except ValueError:
+        mine = {}
+    if any(k.split("@")[0] == "adlc" and v for k, v in mine.items()):
+        return ""
+    main = common.parent
+    return (f"no ADLC plugin is enabled in {top.as_posix()}/.claude, so no ADLC hook runs in a session there. "
+            f"Copy the enabledPlugins of {main.as_posix()}/.claude/settings.local.json (or settings.json) into "
+            f"{top.as_posix()}/.claude/settings.local.json, then restart that session")
 
 
 def _exclude(clone: Path, patterns: list[str]) -> None:
@@ -298,12 +338,13 @@ def _worktree(task_id: str | None, base: str | None, branch: str | None, res: Re
                 res.add("TSK-010", INFO, f"base {base} ({sha[:12]}), branch {here}")
         ctx = workspace.context_dir(clone, doc)
         if ctx:
-            _enable_plugin(clone, ctx)
+            _enable_plugin(clone, ctx, None)
         _write_doc(path, doc)
         res.add("TSK-010", INFO, f"work in place at {clone.as_posix()}; no worktree is created")
         return res.finish()
     tree = clone / ".adlc-work" / "worktrees" / task_id
     if tree.is_dir() and base:
+        _enable_plugin(tree, workspace.context_dir(tree, doc), clone)
         return _rebase_record(path, doc, tree, base, res)
     if not tree.is_dir():
         if not base or not branch:
@@ -328,7 +369,7 @@ def _worktree(task_id: str | None, base: str | None, branch: str | None, res: Re
     ctx = workspace.context_dir(tree, doc)
     if ctx and ctx.parent != tree:
         wsp["context_dir"] = ctx.as_posix()
-    _enable_plugin(tree, ctx)
+    _enable_plugin(tree, ctx, clone)
     _write_doc(path, doc)
     res.inputs.update(worktree=tree.as_posix(), context=str(ctx or ""))
     if ctx is None:

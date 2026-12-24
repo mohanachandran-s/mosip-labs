@@ -70,8 +70,11 @@ class Repo:
         self.name = entry.get("name", "")
         self.path = entry.get("path") or next((w.get("path") for w in (doc.get("workspace") or {}).get("worktrees") or []
                                                if w.get("purpose") == "task" and not w.get("removed_at")), "")
-        self.base = (doc.get("scope") or {}).get("base_commit") or entry.get("baseline_commit") \
-            or entry.get("base_commit") or entry.get("base_ref") or ""
+        own = entry.get("baseline_commit") or entry.get("base_commit") or entry.get("base_ref") or ""
+        shared = (doc.get("scope") or {}).get("base_commit") or ""
+        # B236: the task's base_commit is the primary repository's; a dependency repository (mosip-config beside
+        # admin-services) diffs against its own base, never the other checkout's commit
+        self.base = (own or shared) if entry.get("role") not in (None, "primary") else (shared or own)
 
 
 def _test_integrity(r: Repo) -> Result:
@@ -513,8 +516,10 @@ def refresh(manifest_path: str, state: str | None = None, every: bool = False, r
         # I62: name the command; MOSIP-45835 had a path but no base, and nothing said how to record one
         res.add("GAT-004", BLOCK, "scope.repositories[] needs path and baseline_commit (or base_ref) of an existing checkout; "
                                   f"repository gates are recorded NOT_RUN ({why})",
-                remediation=f"adlc paths base --id {doc.get('task_id') or '<id>'} --commit <the commit the task "
-                            "branched from>")
+                remediation="; ".join(
+                    f"adlc paths base --id {doc.get('task_id') or '<id>'} "
+                    + (f"--repo {r.name} " if r.name and len(repos) > 1 else "")
+                    + f"--commit <the commit {r.name or 'the task'} branched from>" for r in missing))
 
     recorded = {g.get("gate"): g for g in doc.get("gates", [])}
     keys = (lambda d: [k for k in [(d.get("tracker") or {}).get("key")]

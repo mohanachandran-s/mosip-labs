@@ -102,3 +102,20 @@ def test_a_comment_fix_after_a_run_keeps_the_record_valid(tmp_path):
     assert not any(f.rule_id == "EVD-002" for f in after.findings)
     a.write_text(a.read_text(encoding="utf-8").replace("int a = 2;", "int a = 3;"), encoding="utf-8")
     assert any(f.rule_id == "EVD-002" for f in evidence.run(str(out), str(r)).findings)   # the real problem blocks
+
+
+def test_files_deleted_at_the_run_and_still_deleted_do_not_make_it_stale(tmp_path):
+    """B235: the run's uncommitted work deleted a class; a later guide edit made every dirty file count as changed."""
+    import sys
+    from adlc import evidence
+    r, base = _repo(tmp_path)
+    (r / "pom.xml").unlink()                                                   # deleted by the work, before the run
+    a = r / "src/main/java/A.java"
+    a.write_text(a.read_text(encoding="utf-8").replace("int a = 1;", "int a = 2;"), encoding="utf-8")
+    out = tmp_path / "ev" / "unit.json"
+    assert evidence.capture(str(r), str(out), [sys.executable, "-c", "print(1)"]).status == "PASS"
+    (r / "GUIDE.md").write_text("# guide\n", encoding="utf-8")                  # a docs edit after the run
+    after = evidence.run(str(out), str(r))
+    assert not any(f.rule_id == "EVD-002" for f in after.findings), after.to_text()
+    (r / "pom.xml").write_text("<project/>\n", encoding="utf-8")                # the deleted file comes back
+    assert any(f.rule_id == "EVD-002" for f in evidence.run(str(out), str(r)).findings)

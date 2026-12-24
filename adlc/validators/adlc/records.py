@@ -224,7 +224,10 @@ def review_record(path: str, review: str, result: str, reviewer: str | None = No
         res.add("REC-001", BLOCK, f"{review} cannot be {result!r}: {', '.join(legal)}{hint}")
         return res.finish()
     if review in ("design_readiness", "plan_readiness", "testcase_readiness") and os.environ.get("ADLC_SUBAGENT") != "1":
-        res.add("REC-003", BLOCK, f"{review} is recorded only from the reviewer subagent",
+        from .task import plugin_off
+        off = plugin_off(os.getcwd())
+        res.add("REC-003", BLOCK, f"{review} is recorded only from the reviewer subagent"
+                + (f"; and here the hook that marks it cannot run: {off}" if off else ""),
                 remediation="the reviewer subagent runs this command itself; the hook marks a subagent's adlc "
                             "commands (Cursor preToolUse Shell, Claude Code Bash/PowerShell). The main session cannot record it")
         return res.finish()
@@ -1238,10 +1241,12 @@ def ac_link(path: str, ac_id: str, tests: list[str], kind: str = "unit", code: l
     return _save(path, doc, res, f"acceptance criterion {ac_id} linked")
 
 
-def scope_set(path: str, paths: list[str], base_commit: str | None = None) -> Result:
+def scope_set(path: str, paths: list[str], base_commit: str | None = None, repo: str | None = None) -> Result:
     res = Result("scope-set", inputs={"manifest": path})
     doc = _load(path)
     scope = doc.setdefault("scope", {})
+    if repo:
+        return _repo_base(path, doc, repo, base_commit, res)
     if paths:
         approved = scope.setdefault("approved_paths", [])
         for item in paths:
@@ -1253,6 +1258,28 @@ def scope_set(path: str, paths: list[str], base_commit: str | None = None) -> Re
         res.add("REC-001", BLOCK, "pass --path or --commit")
         return res.finish()
     return _save(path, doc, res, "scope updated")
+
+
+def _repo_base(path: str, doc: dict, name: str, commit: str | None, res: Result) -> Result:
+    """B236: the base of one scope.repositories[] entry. A second repository (mosip-config beside admin-services) had
+    none and no command set it, so every repository gate stayed NOT_RUN (GAT-004)."""
+    from .gitio import git as _git
+    entries = (doc.get("scope") or {}).get("repositories") or []
+    entry = next((e for e in entries if e.get("name") == name), None)
+    if entry is None:
+        res.add("REC-001", BLOCK, f"no repository {name!r} in scope.repositories: "
+                                  + (", ".join(e.get("name", "?") for e in entries) or "none"))
+        return res.finish()
+    if not commit:
+        res.add("REC-001", BLOCK, "pass --commit with --repo")
+        return res.finish()
+    try:
+        sha = _git(entry.get("path") or ".", "rev-parse", "--verify", f"{commit}^{{commit}}").strip()
+    except RuntimeError:
+        res.add("REC-001", BLOCK, f"{commit!r} is not a commit in {name} ({entry.get('path') or 'no path'})")
+        return res.finish()
+    entry.update(baseline_commit=sha, base_ref=commit)
+    return _save(path, doc, res, f"{name}: base {sha[:10]}")
 
 
 TEST_PLAN_KINDS = ("branch-deployed-env", "local-stack", "post-merge-deferred", "local-test-rig")
@@ -1380,6 +1407,12 @@ def status(path: str, closed: bool = False) -> Result:
     res = Result("status", inputs={"manifest": path})
     with manifest_lock(path):
         doc = _load(path)
+        from .task import plugin_off
+        for w in (doc.get("workspace") or {}).get("worktrees") or []:     # B237: the task's own worktree
+            off = plugin_off(w["path"]) if w.get("purpose") == "task" and not w.get("removed_at") \
+                and w.get("path") and Path(w["path"]).is_dir() else ""
+            if off:
+                res.add("TSK-014", WARN, off)
         tampered = manifest.manifest_tampered(path)
         if tampered:
             res.add("MAN-023", BLOCK, tampered, remediation="edit the task through adlc commands so the checksum is rewritten")
