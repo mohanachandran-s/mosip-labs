@@ -230,7 +230,8 @@ At the start of every session, before any move. Stop with WAITING_FOR_USER on th
     - start the fresh-context review the moment the code review is recorded (its packet lists that review's finding
       ids), without waiting for the suite or for the person;
     - after fixes, start the confirming re-review (14b) while the suite re-runs; do not wait for the suite first;
-    - when a full suite will run on this tree anyway, skip the targeted run of the same tests before it;
+    - before a full suite, a targeted run only when the tests have not passed on the latest edits and run in under
+      about a quarter of the suite's time; never a re-run of tests that already passed on them (I189);
     - ask every approval the step will need (FIX-001, test_change, scope_change, a gate exception) in one batch with
       the fixes, not one at a time as gates reach them.
     - comments only (I185): once the change is made, run `adlc comment-only`. CMT-001 means every changed file differs

@@ -510,9 +510,22 @@ def _first_line(text: str) -> str | None:
     return next((line.strip() for line in text.splitlines() if line.strip()), None)
 
 
+def commit_segment(command: str) -> str:
+    """B233: the `git commit` part of a compound command. REVIEW-ROUND-3 ran `git commit -q -F msg.txt; ...; git status
+    -sb`, and the `-sb` of git status counted as the commit's sign-off."""
+    for part in re.split(r"&&|\|\||;|\||\n", command):
+        words = part.split()
+        if "git" in words and "commit" in words[words.index("git"):]:
+            return part
+    return command
+
+
 def has_signoff(command: str) -> bool:
+    command = commit_segment(command)
     if re.search(r"(^|\s)--signoff(\s|$)", command):
         return True
+    if re.search(r"^Signed-off-by: .+<.+>", _message_file_text(command, os.environ.get("CLAUDE_PROJECT_DIR")), re.M):
+        return True                       # the message file carries the sign-off line `-s` would add
     for tok in command.split():
         if tok in ("-s", "--signoff"):
             return True
@@ -721,7 +734,8 @@ def _check_shell(command: str, manifest_path: str | None = None) -> Result:
         res.add("GRD-005", BLOCK, "git commit must be signed off (`git commit -s`): DCO checks the human author, "
                 "and the harness Co-authored-by reminder is not a sign-off", evidence=command)
         return res.finish()
-    if action == "commit" and re.search(r"co-authored-by:", command, re.I):
+    if action == "commit" and (re.search(r"co-authored-by:", command, re.I)
+                               or re.search(r"co-authored-by:", _message_file_text(commit_segment(command), os.environ.get("CLAUDE_PROJECT_DIR")), re.I)):
         res.add("GRD-010", BLOCK, "an ADLC Framework commit must not carry a Co-authored-by trailer: DCO attributes the commit "
                 "to the human author, so the harness attribution trailer is refused", evidence=command)
         return res.finish()
@@ -864,6 +878,33 @@ def pre_code(doc: dict, rel: str) -> str:
 
 
 TEST_FREEZE_TYPES = {"refactor", "service-consolidation", "review-round"}
+
+
+def _message_file_text(command: str, cwd: str | None = None) -> str:
+    """B233: the text of a `git commit -F <file>` / `--file=<file>` message. REVIEW-ROUND-3 wrote its message, with a
+    Co-Authored-By trailer, to a scratch file and committed with -F, so GRD-010, which read only the command, let it
+    through."""
+    import shlex
+    try:
+        words = shlex.split(command, posix=True)
+    except ValueError:
+        words = command.split()
+    out = []
+    for i, w in enumerate(words):
+        path = ""
+        if w in ("-F", "--file") and i + 1 < len(words):
+            path = words[i + 1]
+        elif w.startswith("--file="):
+            path = w.split("=", 1)[1]
+        elif w.startswith("-F") and len(w) > 2 and not w.startswith("--"):
+            path = w[2:]
+        if path and path != "-":
+            f = Path(path) if Path(path).is_absolute() or not cwd else Path(cwd) / path
+            try:
+                out.append(f.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                pass
+    return "\n".join(out)
 
 
 def _test_comment_only(repo: str, old: str, new: str) -> bool:

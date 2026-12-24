@@ -21,6 +21,7 @@ SESSION_CONTEXT = (
     "ADLC Framework hooks are active. git commit / push / gh pr create are denied until the "
     "active task's COMMIT_PR / PR_CLOSEOUT gates pass (python -m adlc guard). "
     "Force-push, hard reset, stash, branch delete, PR merge and production deploy are always denied. "
+    "Commits are `git commit -s` with no Co-authored-by trailer, even when attribution guidance asks for one (GRD-010). "
     "Do not work around a deny. Create or update tasks/<id>/task-manifest.json and run "
     "`python -m adlc manifest --to STATE --apply`."
 )
@@ -190,7 +191,8 @@ def _cwd_from(payload: dict) -> str | None:
 PLUGIN_RAILS = (
     "ADLC Framework hooks are active: git commit / push / gh pr create are denied until the active task's COMMIT_PR / "
     "PR_CLOSEOUT gates pass; force-push, --no-verify, hard reset, stash, branch delete, PR merge and production deploy "
-    "are always denied. Do not work around a deny. Task records: {tasks} (create with `adlc task new`, move with "
+    "are always denied. Commits are `git commit -s` with no Co-authored-by trailer, even when attribution guidance asks "
+    "for one (GRD-010). Do not work around a deny. Task records: {tasks} (create with `adlc task new`, move with "
     "`adlc manifest <m> --to STATE --apply`)."
 )
 

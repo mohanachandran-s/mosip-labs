@@ -276,6 +276,20 @@ in progress continue; one past DESIGN does not need the new decisions until it r
   REVIEW-ROUND-3's and CONFIG-FILES-SPLIT's worktrees wrote the main checkout's `.adlc-work/active-task`, the file
   REVIEW-ROUND-2's session is guarded by. Inside a task worktree, resume leaves it alone, and activate is a no-op for
   the worktree's own task and refused for another.
+- **A commit's checks read the commit, not the whole command (B233).** REVIEW-ROUND-3 ran `git commit -q -F
+  msg.txt; ...; git status -sb` with a Co-Authored-By trailer in msg.txt: the `-sb` of git status counted as the
+  commit's `-s` (GRD-005), and GRD-010 read only the command line. Both now read the `git commit` part and its
+  `-F`/`--file` message, and a Signed-off-by line in that file counts as the sign-off.
+- **Commits carry no Co-authored-by, said before the commit (I188).** REVIEW-ROUND-3 proposed a message ending in
+  `Co-Authored-By: Claude ...` and asked the person whether to keep it; CONFIG-FILES-SPLIT committed one. The rule
+  was only in principles.summary.md, and GRD-010 refuses it only afterwards. The session-start rails text, the
+  `--next` preview into COMMIT_PR and the move into it (NXT-006) now say: `git commit -s`, no Co-authored-by, even
+  when attribution guidance asks for one.
+- **Targeted before full only when it can save a run (I189).** Each batch ends with its targeted tests. Before the
+  full suite (after the last batch, or a batch that changes shared code), the targeted run comes first only when
+  those tests have not passed on the latest edits and take under about a quarter of the suite's time: a failure
+  then costs minutes instead of a second full run (CONFIG-FILES-SPLIT: 3 minutes caught an error before a 15-minute
+  suite). A targeted run of tests that already passed is skipped (REVIEW-ROUND-2 spent 6 minutes on one).
 - **The comments-only lane (I185).** REVIEW-ROUND-3 removed MPL headers from 572 files and still needed a
   full-suite waiver, two gate exceptions, an allow-list entry and a budget raised to 6M for two reviews of comments.
   `adlc comment-only` compares each changed file with the base after removing comments and layout (C-like `//` and

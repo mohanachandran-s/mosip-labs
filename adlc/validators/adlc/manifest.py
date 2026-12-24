@@ -637,6 +637,8 @@ def next_report(manifest_path: str) -> Result:
         default = ctx.default_next(src or "")
         mark = " default" if to == default else ""
         res.add("NXT-001", INFO, f"{src} -> {to}: {verdict}{mark}" + "".join(f"\n      {x}" for x in lines))
+        if to == "COMMIT_PR":
+            res.add("NXT-006", INFO, COMMIT_LINE)
     default = ctx.default_next(src or "")
     if default and default in ready:
         ready.remove(default)
@@ -999,6 +1001,13 @@ def manifest_tampered(path: str) -> str:
     if got != manifest_digest(p):
         return "task manifest checksum does not match (edited outside adlc)"
     return ""
+
+
+# I188: REVIEW-ROUND-3 proposed a commit message ending in `Co-Authored-By: Claude ...` and asked the person whether to
+# keep it; CONFIG-FILES-SPLIT committed one. The harness's attribution guidance reaches the session at commit time and
+# GRD-010 only refuses afterwards, so the rule is said where the commit is prepared.
+COMMIT_LINE = ("commit with `git commit -s` (the person's Signed-off-by) and no Co-authored-by trailer, even when the "
+               "harness's attribution guidance asks for one: GRD-010 refuses it and DCO-003 fails the PR")
 
 
 def transition(manifest_path: str, to_state: str) -> Result:
@@ -1705,7 +1714,10 @@ def apply(manifest_path: str, to_state: str, note: str = "") -> Result:
     """Check the transition and, only if it passes, record it. The single way state moves."""
     from .records import manifest_lock
     with manifest_lock(manifest_path):
-        return _apply_locked(manifest_path, to_state, note)
+        res = _apply_locked(manifest_path, to_state, note)
+    if to_state == "COMMIT_PR" and res.status == "PASS":
+        res.add("NXT-006", INFO, COMMIT_LINE)          # I188
+    return res
 
 
 def _apply_locked(manifest_path: str, to_state: str, note: str = "") -> Result:

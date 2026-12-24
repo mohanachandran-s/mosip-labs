@@ -111,3 +111,24 @@ def test_a_build_record_without_kind_reads_only_its_module(tmp_path):
     assert evidence.input_root(rec, str(r)) == "admin"
     rec["log"] = str(tmp_path / "evidence/rig.log")
     assert evidence.input_root(rec, str(r)) == ""                                   # unknown kind: whole repository
+
+
+def test_the_commit_rule_is_said_at_session_start_and_before_commit_pr():
+    """I188: sessions proposed a Co-Authored-By trailer; the rule is now said where the commit is prepared."""
+    from adlc import manifest
+    assert "no Co-authored-by" in hook.SESSION_CONTEXT and "no Co-authored-by" in hook.PLUGIN_RAILS
+    assert "git commit -s" in manifest.COMMIT_LINE and "GRD-010" in manifest.COMMIT_LINE
+
+
+def test_a_co_authored_trailer_in_a_message_file_is_refused(tmp_path):
+    """B233: `git commit -F msg.txt` with the trailer in the file was let through."""
+    m = tmp_path / "task-manifest.json"
+    m.write_text(json.dumps(_doc("COMMIT_PR", tmp_path, "review-round")), encoding="utf-8")
+    msg = tmp_path / "msg.txt"
+    msg.write_text("[#1] x\n\nSigned-off-by: A <a@b>\nCo-Authored-By: Claude <noreply@anthropic.com>\n", encoding="utf-8")
+    res = guard.check_shell(f'git commit -q -F "{msg.as_posix()}"; git status -sb', str(m))
+    assert any(f.rule_id == "GRD-010" for f in res.findings)              # the trailer in the file is refused
+    assert not guard.has_signoff("git commit -q -m x; git status -sb")         # another command's -sb is not -s
+    assert guard.has_signoff(f'git commit -q -F "{msg.as_posix()}"')           # the file's Signed-off-by line counts
+    msg.write_text("[#1] x\n\nSigned-off-by: A <a@b>\n", encoding="utf-8")
+    assert not any(f.rule_id == "GRD-010" for f in guard.check_shell(f'git commit -q -F "{msg.as_posix()}"', str(m)).findings)
