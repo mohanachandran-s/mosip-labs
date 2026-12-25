@@ -141,6 +141,24 @@ def test_a_question_goes_to_the_session_and_the_answer_comes_back(job):
     assert shown["learner"]["questions"][0]["answer"] == "A small program."
 
 
+def test_an_older_task_gets_its_questions_answered_and_is_told_how_to_get_a_lesson(job):
+    path, _repo = job
+    old = {**_doc(path), "adlc_version": "1.7.0", "current_state": "DETERMINISTIC_VALIDATION"}
+    path.write_text(json.dumps(old), encoding="utf-8")
+    _post(kind="ask", text="Why two files?")
+    assert _remind(path, "UNIT_INTEGRATION_TEST") == {"LSN-004"}                     # the question, and no lesson reminder
+    shown = learn.view(path, old)
+    assert shown["older"] and "stage built. I'm new to this module." in shown["request"]
+    learn.set_level(old, "well")
+    assert "stage plan. I know this module well." in learn.request_text({**old, "current_state": "DESIGN"})
+    waiting = {**old, "current_state": "WAITING_FOR_USER", "resume_state": "QUALITY_GATE"}
+    assert "stage built" in learn.request_text(waiting)
+    assert learn.request_text({**old, "task_type": "review-round"}) == ""
+    new = {**old, "adlc_version": "1.9.0"}
+    assert learn.request_text({**new, "current_state": "DESIGN"}) == ""              # the agent is reminded by itself
+    assert learn.request_text(new)                                                   # the plan passed without one
+
+
 def test_the_page_keeps_answers_and_what_the_person_can_do(job):
     path, _repo = job
     before = path.read_bytes()

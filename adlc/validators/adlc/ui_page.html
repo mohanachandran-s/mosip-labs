@@ -102,6 +102,9 @@
     background: var(--card); color: var(--navy); cursor: pointer; text-align: left;
   }
   #learn .part button.pick[aria-pressed="true"] { background: var(--navy); color: #fff; }
+  #learn .part button.quiet {
+    font: inherit; padding: 0; border: 0; background: none; color: var(--muted); text-decoration: underline; cursor: pointer;
+  }
   #learn .part button:disabled { opacity: .45; cursor: default; }
   #learn dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0; }
   #learn dt { font-weight: 700; }
@@ -341,8 +344,7 @@ const L = { data: null, stamp: "", side: "before", at: 0, draft: {}, showAnswer:
 const LEVEL_TEXT = {
   new: ["It's new to me", "You see the key words and the simplest explanation of every step."],
   some: ["I know some of it", "Key words are hidden. The rest stays."],
-  well: ["I know it well", "Only the change, the code and the decisions."],
-  off: ["No lessons here", "The AI writes no lessons for this module. You can turn them on again here."]
+  well: ["I know it well", "Only the change, the code and the decisions."]
 };
 
 function el(tag, props, ...kids) {
@@ -399,8 +401,29 @@ function levelPart(d) {
     row.append(el("button", {type: "button", class: "pick", "aria-pressed": String(d.level === key),
       onclick: () => tell("level", {text: key})}, label));
   }
-  return part("How well do you know " + (d.module || "this module") + "?", row,
-    el("p", {class: "muted"}, d.level ? LEVEL_TEXT[d.level][1] : "Pick one. It is kept for this module, so you choose it once."));
+  const name = d.module || "this module";
+  if (d.level === "off") {
+    return part("Lessons are off for " + name, el("p", {}, "To turn them on, say how well you know " + name + "."), row);
+  }
+  return part("How well do you know " + name + "?", row,
+    el("p", {class: "muted", style: "margin-top:8px"}, d.level ? LEVEL_TEXT[d.level][1] : "Pick one. It is kept for this module, so you choose it once."),
+    el("button", {type: "button", class: "quiet", onclick: () => tell("level", {text: "off"})}, "Turn off lessons for " + name));
+}
+
+function noLessonPart(d) {
+  if (d.problem) return part("The lesson can't be shown", el("p", {}, d.problem));
+  if (!d.due) return part("No lesson for this kind of work", el("p", {}, "You can still ask questions below."));
+  if (!d.request) return part("No lesson yet", el("p", {}, "The AI writes it with the plan, before you approve the plan. Until then you can ask questions below."));
+  const said = el("span", {class: "muted", role: "status"});
+  const text = el("p", {class: "note"}, d.request);
+  return part("No lesson yet",
+    el("p", {}, d.older ? "This task started before ADLC had lessons, so the AI won't write one by itself."
+      : "The plan step has passed without a lesson."),
+    el("p", {}, "To get one, paste this into the task's chat:"), text,
+    el("div", {class: "row"}, el("button", {type: "button", class: "go", onclick: async () => {
+      try { await navigator.clipboard.writeText(d.request); said.textContent = "Copied"; }
+      catch (e) { getSelection().selectAllChildren(text); said.textContent = "Selected. Press Ctrl+C."; }
+    }}, "Copy"), said));
 }
 
 function codeBlock(code) {
@@ -526,9 +549,7 @@ function drawLearn() {
   const lesson = d.level === "off" ? null : d.lesson;
   const kids = [part("Happening now", el("p", {}, d.meaning || d.state)), levelPart(d)];
   if (!lesson) {
-    if (d.level !== "off") kids.push(part("No lesson yet", el("p", {}, d.problem ? "The lesson can't be shown: " + d.problem
-      : d.due ? "The AI writes it with the plan, before you approve the plan. Until then you can ask questions below."
-      : "This kind of work has no lesson. You can still ask questions below.")));
+    if (d.level !== "off") kids.push(noLessonPart(d));
   } else {
     if (d.problem) kids.push(part("This lesson is not finished", el("p", {}, "Still missing: " + d.problem)));
     kids.push(part(String(lesson.title || "This change"),

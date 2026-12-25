@@ -264,6 +264,21 @@ def _bad_code(doc: dict, lesson: dict) -> list[str]:
 
 # ---------------------------------------------------------------- the person's side (the page)
 
+def request_text(doc: dict) -> str:
+    """What to paste in the task's chat when no reminder will ask the agent for a lesson; '' when one will."""
+    order = list(STATES)
+    state = str(doc.get("resume_state") or doc.get("current_state") or "") \
+        if doc.get("current_state") in ("WAITING_FOR_USER", "S_ESCALATE", "BLOCKED") else str(doc.get("current_state") or "")
+    at = order.index(state) if state in order else 0
+    if doc.get("task_type") not in TAUGHT or (started_on(doc, SINCE) and at <= order.index("IMPLEMENTATION_PLAN")):
+        return ""
+    stage = "built" if at > order.index("IMPLEMENTATION") else "plan"
+    known = {"some": "I know some of this module.", "well": "I know this module well."}.get(
+        level(doc), "I'm new to this module.")
+    return (f"Write the Learn lesson for task {doc.get('task_id')} from templates/lesson.yaml, stage {stage}. {known} "
+            "Run adlc learn check when done.")
+
+
 def view(manifest_path: str | Path, doc: dict) -> dict:
     lesson, problem = load(manifest_path)
     if lesson is not None:
@@ -275,7 +290,8 @@ def view(manifest_path: str | Path, doc: dict) -> dict:
     state = str(doc.get("current_state") or "")
     return {"module": _module(doc), "level": level(doc), "state": state, "meaning": STATES.get(state, ""),
             "lesson": lesson, "problem": problem, "learner": learner(manifest_path), "knowledge": knowledge(),
-            "due": doc.get("task_type") in TAUGHT}
+            "due": doc.get("task_type") in TAUGHT, "request": request_text(doc),
+            "older": not started_on(doc, SINCE)}
 
 
 def set_level(doc: dict, value: str) -> str:
@@ -351,13 +367,13 @@ def save(manifest_path: str | Path, doc: dict, body: dict) -> str:
 
 def on_transition(manifest_path: str, doc: dict, to_state: str, res: Result) -> None:
     """Reminders only: a lesson never stops the work."""
-    if not started_on(doc, SINCE):
-        return
-    asked = waiting(manifest_path)
+    asked = waiting(manifest_path)                     # a question is answered on every task, whatever its version
     if asked:
         res.add("LSN-004", WARN, f"{len(asked)} question(s) from the person on the Learn board: "
                 + "; ".join(f"{q['id']} {q['text'][:120]}" for q in asked[:3]),
                 remediation="answer from the code, in simple words: adlc learn answer --question <id> --text <answer>")
+    if not started_on(doc, SINCE):
+        return
     stage = DUE.get(str(doc.get("current_state") or ""))
     if not stage or doc.get("task_type") not in TAUGHT or to_state in ("WAITING_FOR_USER", "S_ESCALATE", "BLOCKED"):
         return

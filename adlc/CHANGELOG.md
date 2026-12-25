@@ -11,8 +11,8 @@ because Claude Code updates an installed plugin only when that version changes. 
 
 ## 1.9.0
 
-MINOR. The person learns the change, not only approves it. Nothing here blocks, and a task started before 1.9.0 gets no
-reminders.
+MINOR. The person learns the change, not only approves it. Nothing here blocks. A task started before 1.9.0
+gets no lesson by itself; the Learn tab gives the text to paste in its chat to get one.
 
 - **`adlc ui` has a Learn tab.** It says in plain words what the current step is for, explains the problem and the
   change, follows one real example before and after with the real lines of code, lets the person choose before it shows
@@ -24,7 +24,7 @@ reminders.
 - **The person says how well they know the module once** (`adlc learn level --level new|some|well|off`, or on the page).
   It sets how much is explained. `off` means no lessons for that module.
 - **Questions asked on the board reach the session** at the next state move (LSN-004) and in the session brief; `adlc learn
-  answer` puts the answer on the board.
+  answer` puts the answer on the board. This holds for every open task, also one started on an older version.
 - What the person ticked as "can do without help" is kept per module in `~/.adlc/learning.json`, on their machine only.
 
 ## 1.8.0
