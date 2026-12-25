@@ -203,10 +203,12 @@ def frozen_globs(repo: str) -> list[str]:
     return [str(item) for item in raw if item]
 
 
-def frozen_reason(doc: dict, repo: str, rel: str) -> str:
-    """A non-empty reason when `rel` is frozen on the base branch and no live exception names it."""
+def frozen_reason(doc: dict, repo: str, rel: str, globs: list[str] | None = None) -> str:
+    """A non-empty reason when `rel` is frozen on the base branch and no live exception names it. A caller with many
+    paths passes the repository's `frozen_globs`."""
     from .change_scope import _match
-    globs = frozen_globs(repo)
+    if globs is None:
+        globs = frozen_globs(repo)
     if not any(_match(rel, pattern) for pattern in globs):
         return ""
     base = _base_commit(doc, repo)

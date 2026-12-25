@@ -879,13 +879,15 @@ def _git_top(start: Path) -> Path | None:
 TEST_DESIGN_STATES = {"TESTCASE_DESIGN", "TESTCASE_REVIEW"}
 
 
-def pre_code(doc: dict, rel: str) -> str:
+def pre_code(doc: dict, rel: str, template: dict | None = None) -> str:
     """B229: '' or why a change to `rel` (repository-relative) comes before its time. CONFIG-FILES-SPLIT edited 13
     classes at INTAKE and REVIEW-ROUND-3 removed headers in 573 files at INPUT_VALIDATION; nothing refused them, so the
     analysis, design and plan the person approves came after the code. Before IMPLEMENTATION on the task's path only
-    the task folder and `.adlc/` change; in test design states, tests too."""
-    from .manifest import load_template
-    path = (load_template(doc.get("task_type")) or {}).get("path") or []
+    the task folder and `.adlc/` change; in test design states, tests too. A caller with many paths passes `template`."""
+    if template is None:
+        from .manifest import load_template
+        template = load_template(doc.get("task_type")) or {}
+    path = template.get("path") or []
     state = doc.get("current_state") or ""
     if "IMPLEMENTATION" not in path or state not in path or path.index(state) >= path.index("IMPLEMENTATION"):
         return ""
@@ -1166,17 +1168,22 @@ def post_shell(manifest_path: str, cwd: str | None = None) -> Result:
     except OSError:
         seen = set()
     now: set[str] = set()
+    from .brief import frozen_globs, frozen_reason
+    from .manifest import load_template
+    template = load_template(doc.get("task_type")) or {}
     for entry in (doc.get("scope") or {}).get("repositories") or []:
         repo = entry.get("path") or ""
         if not repo or not Path(repo).is_dir():
             continue
         rows = _porcelain(repo)
+        # Read once, not per path: with 2,478 changed files the hook ran past its 30 s limit and reported nothing.
+        globs = frozen_globs(repo) if rows else []
         renamed, sources = {}, set()                   # B222: a rename is judged on its new path, with its old name
         for i in range(len(rows) - 1):
             if "R" in rows[i][0] and rows[i][0] == rows[i + 1][0] and rows[i][1] not in renamed:
                 renamed[rows[i + 1][1]] = rows[i][1]
                 sources.add(rows[i][1])
-        early_paths = [p for _, p in rows if p not in sources and pre_code(doc, p)]
+        early_paths = [p for _, p in rows if p not in sources and pre_code(doc, p, template)]
         codes = dict((p, c) for c, p in rows)
         keys = {p: f"GRD-024|{_change_kind(codes[p])}|{p}" for p in early_paths}
         now.update(keys.values())
@@ -1184,12 +1191,11 @@ def post_shell(manifest_path: str, cwd: str | None = None) -> Result:
         if fresh:
             res.add("GRD-024", BLOCK, f"{len(fresh)} file(s) changed in {Path(repo).name} before "
                         f"IMPLEMENTATION: {', '.join(fresh[:8])}" + (" ..." if len(fresh) > 8 else "")
-                        + "; " + pre_code(doc, fresh[0]).split(": ", 1)[-1], path=fresh[0],
+                        + "; " + pre_code(doc, fresh[0], template).split(": ", 1)[-1], path=fresh[0],
                         remediation="stop editing; finish the analysis, design and plan, and show the person the "
                                     "changes already made before they are kept")
         for code, path in rows:
-            from .brief import frozen_reason
-            why = frozen_reason(doc, repo, path)
+            why = frozen_reason(doc, repo, path, globs)
             if why:
                 rule, msg = "GRD-022", why
                 key = f"{rule}|{_change_kind(code)}|{path}"
