@@ -29,6 +29,8 @@ gets no lesson by itself; the Learn tab gives the text to paste in its chat to g
 - **The check after each shell command is fast in a task with many changed files.** It read the task's template and the
   module's config again for every changed file, so with 2,478 of them it was cut off at its 30 second limit and its
   findings were lost. Both are read once now; what it refuses is the same.
+- A badly written manifest in another open task no longer crashes the plan approval and `adlc status` of the task beside
+  it: the overlap check leaves that task out.
 
 ## 1.8.0
 

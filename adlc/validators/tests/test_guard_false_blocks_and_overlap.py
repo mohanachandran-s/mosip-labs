@@ -44,5 +44,9 @@ def test_open_tasks_on_the_same_ticket_and_base_are_named(tmp_path):
     _task(tmp_path, "C", "#1384", "27947c6f5d", ["docs/other/"])                 # same ticket, no shared path
     _task(tmp_path, "D", "#9999", "aaaaaaaaaa", ["admin/src/main/java/hotlist/"])  # nothing shared
     _task(tmp_path, "E", "#1384", "27947c6f5d", ["admin/"], state="DONE")          # finished
+    for i, scope in enumerate(({"repositories": ["svc"]}, {"repositories": None}, ["svc"], {"approved_paths": [1]})):
+        broken = _task(tmp_path, f"BROKEN{i}", "#1384", "27947c6f5d", [])      # a badly written task beside this one
+        broken.write_text(json.dumps({"task_id": f"BROKEN{i}", "tracker": {"key": "#1384"}, "scope": scope}),
+                          encoding="utf-8")
     lines = task.overlapping_tasks(json.loads(a.read_text(encoding="utf-8")), a)
     assert len(lines) == 1 and lines[0].startswith("B (DESIGN)") and "ticket #1384" in lines[0], lines

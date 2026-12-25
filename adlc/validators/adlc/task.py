@@ -263,6 +263,19 @@ def _base_of(doc: dict) -> str:
     return str(repo.get("baseline_commit") or (doc.get("scope") or {}).get("base_commit") or "")
 
 
+def _readable(doc: object) -> bool:
+    """Another task's manifest has the shape the overlap check reads. That task's own check reports what is wrong with
+    it (MAN-001); here it crashed the plan approval and `adlc status` of the task beside it."""
+    if not isinstance(doc, dict):
+        return False
+    scope, tracker = doc.get("scope") or {}, doc.get("tracker") or {}
+    if not isinstance(scope, dict) or not isinstance(tracker, dict):
+        return False
+    repos, paths = scope.get("repositories", []), scope.get("approved_paths") or []
+    return (isinstance(repos, list) and all(isinstance(r, dict) for r in repos)
+            and isinstance(paths, list) and all(isinstance(p, str) for p in paths))
+
+
 def overlapping_tasks(doc: dict, path: str | Path) -> list[str]:
     """I194: other open tasks beside this one that share its ticket or its base commit and whose approved paths
     overlap (or are not set yet on either side). MERGE-PRODUCTION-CONFIG and SPLIT-HOTLIST opened on the same ticket
@@ -278,6 +291,8 @@ def overlapping_tasks(doc: dict, path: str | Path) -> list[str]:
         try:
             o = json.loads(other.read_text(encoding="utf-8"))
         except (OSError, ValueError):
+            continue
+        if not _readable(o):
             continue
         if o.get("current_state") in workspace.TERMINAL_STATES or o.get("outcome") in workspace.TERMINAL_OUTCOMES:
             continue
