@@ -140,7 +140,9 @@ def level(doc: dict) -> str:
 
 
 def waiting(manifest_path: str | Path) -> list[dict]:
-    return [q for q in learner(manifest_path)["questions"] if not q.get("answer")]
+    """Questions for the session: no answer yet, and the page's own helper (tutor.py) is not on them."""
+    from .tutor import busy
+    return [q for q in learner(manifest_path)["questions"] if not q.get("answer") and not busy(q)]
 
 
 def news(manifest_path: str | Path) -> str:
@@ -152,7 +154,8 @@ def news(manifest_path: str | Path) -> str:
     file = _folder(manifest_path) / "learner.json"
     with manifest_lock(str(file)):
         data = learner(manifest_path)
-        fresh = [q for q in data["questions"] if not q.get("answer") and not q.get("told_at")]
+        due = {q["id"] for q in waiting(manifest_path)}
+        fresh = [q for q in data["questions"] if q["id"] in due and not q.get("told_at")]
         for q in fresh:
             q["told_at"] = _now()
         if fresh:
@@ -308,9 +311,14 @@ def view(manifest_path: str | Path, doc: dict) -> dict:
             if isinstance(step.get("code"), dict):
                 step["code"] = snippet(doc, step["code"], side == "before")
         problem = "; ".join(missing_parts(lesson))
+    from . import tutor
+    mine = learner(manifest_path)
+    for q in mine["questions"]:
+        q["thinking"] = tutor.busy(q)
     state = str(doc.get("current_state") or "")
     return {"module": _module(doc), "level": level(doc), "state": state, "meaning": STATES.get(state, ""),
-            "lesson": lesson, "problem": problem, "learner": learner(manifest_path), "knowledge": knowledge(),
+            "lesson": lesson, "problem": problem, "learner": mine, "knowledge": knowledge(),
+            "helper": bool(tutor.command()),
             "due": doc.get("task_type") in TAUGHT, "request": request_text(doc),
             "older": not started_on(doc, SINCE),
             "ask": f"Answer my waiting questions on the Learn board for task {doc.get('task_id')}, in simple words "

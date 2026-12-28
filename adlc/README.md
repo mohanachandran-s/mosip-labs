@@ -467,7 +467,7 @@ An approval is worth more when the person understands what they approve. The Lea
 4. **Follow one example:** the same request before and after the change, step by step, with the real lines of code.
 5. **You choose first:** pick an option, then see what was chosen and why.
 6. **Explain it back:** write it in your words, then compare. "I don't know yet" is a fine answer.
-7. **Your questions:** a working AI session gets them after its next command; for one that has stopped, the page gives the text to paste in its chat. The page has no AI of its own.
+7. **Your questions:** the Claude Code on this machine answers on the page in a few seconds, from the lesson and the code. It starts only when you press Ask, uses your Claude allowance, and can only read inside the task's repository; settings, key and log files are closed to it. It does not know the session's chat. Without Claude Code, or with `ADLC_LEARN_HELPER=off`, a working session gets the question after its next command, and for a stopped one the page gives the text to paste.
 8. **What you can do now:** tick what you could do without help. It is kept per module.
 
 The agent writes the lesson before the plan's approval and updates it when the change is finished (`<task>/learn/lesson.yaml`, from `templates/lesson.yaml`). Your answers stay on this machine: `<task>/learn/learner.json` and `~/.adlc/learning.json`. Nothing on this tab blocks a move or grades you. Lessons are written for features, bug fixes, refactors, migrations, consolidations, dependency upgrades and test automation, not for fast upgrades, documents or review rounds. They cost tokens; `adlc learn level --level off` stops them for a module.

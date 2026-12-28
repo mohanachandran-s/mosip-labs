@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import learn, manifest, records, task, workspace
+from . import learn, manifest, records, task, tutor, workspace
 from .result import BLOCK, Result
 
 PAGE = Path(__file__).with_name("ui_page.html")
@@ -139,7 +139,12 @@ def learn_save(body: dict) -> str:
     path = _manifest(str(body.get("id") or ""))
     if path is None:
         return "unknown task"
-    return learn.save(path, json.loads(path.read_text(encoding="utf-8")), body)
+    doc, kind = json.loads(path.read_text(encoding="utf-8")), body.get("kind")
+    problem = "" if kind == "answer" else learn.save(path, doc, body)
+    if not problem and kind in ("ask", "answer"):         # the person pressed Ask, or Answer now on a waiting question
+        rows = learn.learner(path)["questions"]
+        tutor.start(path, doc, str(body.get("key") or "") if kind == "answer" else rows[-1]["id"])
+    return problem
 
 
 def _brand(path: str) -> tuple[str, bytes] | None:

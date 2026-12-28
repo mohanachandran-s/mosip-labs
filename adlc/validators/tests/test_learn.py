@@ -228,3 +228,90 @@ def test_the_command_runs_as_typed(job, capsys):
     assert main(["learn", "level", "--manifest", str(path)]) != 0                    # no level given
     assert "Traceback" not in capsys.readouterr().out
     assert learn.level(_doc(path)) == "well"
+
+
+def _helper(monkeypatch, tmp_path, stdout, code=0):
+    """The helper with a stand-in for Claude Code. Returns what it was called with."""
+    import subprocess as sp
+
+    from adlc import tutor
+    seen = {}
+
+    def run(args, **kw):
+        if args[0] != "claude-here":
+            return real(args, **kw)
+        seen.update(args=args, **kw)
+        return sp.CompletedProcess(args, code, stdout, "it broke")
+    real = sp.run
+    monkeypatch.setattr(tutor, "command", lambda: "claude-here")
+    monkeypatch.setattr(tutor.subprocess, "run", run)
+    return seen
+
+
+def _finish(started):
+    for t in started:
+        t.join(20)
+
+
+@pytest.fixture
+def threads(monkeypatch):
+    from adlc import tutor
+    made, real = [], tutor.start
+    monkeypatch.setattr(tutor, "start", lambda *a: [made.append(t) for t in [real(*a)] if t] and None)
+    return made
+
+
+def test_the_page_answers_a_question_itself_and_the_helper_can_only_read(job, monkeypatch, tmp_path, threads):
+    path, repo = job
+    _put(path, _lesson())
+    monkeypatch.setenv("CLAUDECODE", "1")
+    seen = _helper(monkeypatch, tmp_path, json.dumps({"is_error": False, "result": "Because of A.\n\nSee guard.py:2."}))
+    assert _post(id="learn-1", kind="ask", text="Why two files?") == (200, "")
+    _finish(threads)
+    q = learn.learner(path)["questions"][0]
+    assert q["answer"].startswith("Because of A.") and q["by"] == "helper" and "helper_at" not in q
+    args = seen["args"]
+    assert "--restricted" in args and args[args.index("--tools") + 1] == "Read,Grep,Glob"
+    assert args[args.index("--permission-mode") + 1] == "dontAsk" and "--strict-mcp-config" in args
+    closed = args[args.index("--disallowedTools") + 1]
+    assert all(f"Read(**/{x})" in closed for x in ("*.properties", "*.yaml", ".env*", "*.log", ".git/**"))
+    assert Path(seen["cwd"]) == repo and "CLAUDECODE" not in seen["env"] and seen["env"]["ADLC"] == "off"
+    assert "Why two files?" in seen["input"] and _lesson()["title"] in seen["input"]
+    assert not any("Why two files?" in a for a in args)                 # the question is input, never an argument
+    _post(id="learn-1", kind="ask", text="And then?")
+    _finish(threads)
+    assert "A: Because of A." in seen["input"]                          # it knows what was asked before
+
+
+def test_a_question_the_helper_cannot_answer_goes_to_the_session(job, monkeypatch, tmp_path, threads):
+    from adlc import tutor
+    path, _repo = job
+    _helper(monkeypatch, tmp_path, "", code=1)
+    _post(id="learn-1", kind="ask", text="Why?")
+    _finish(threads)
+    q = learn.learner(path)["questions"][0]
+    assert not q.get("answer") and "it broke" in q["problem"] and "helper_at" not in q
+    assert "Why?" in learn.news(path)                                   # the session gets it now
+    _helper(monkeypatch, tmp_path, json.dumps({"result": "Because."}))
+    assert _post(id="learn-1", kind="answer", key="q1") == (200, "")    # Try again
+    _finish(threads)
+    q = learn.learner(path)["questions"][0]
+    assert q["answer"] == "Because." and "problem" not in q
+    # an answer that is already there is kept
+    assert tutor._update(path, "q1", answer="other") is None
+
+
+def test_the_session_leaves_a_question_the_helper_is_on(job, monkeypatch):
+    from adlc import tutor
+    path, _repo = job
+    _post(id="learn-1", kind="ask", text="Why?")                        # helper off in tests: it waits for the session
+    assert learn.waiting(path) and learn.view(path, _doc(path))["helper"] is False
+    tutor._update(path, "q1", helper_at=learn._now())
+    assert not learn.waiting(path) and learn.news(path) == ""
+    assert learn.view(path, _doc(path))["learner"]["questions"][0]["thinking"] is True
+    tutor._update(path, "q1", helper_at="2026-01-01T00:00:00+00:00")    # the screen was closed half way
+    assert learn.waiting(path)
+    assert _post(id="learn-1", kind="answer", key="q1") == (200, "")    # without a helper it changes nothing
+    monkeypatch.delenv("ADLC_LEARN_HELPER")
+    monkeypatch.setattr(tutor.shutil, "which", lambda name: None)
+    assert tutor.command() == ""

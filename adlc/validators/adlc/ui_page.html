@@ -404,7 +404,8 @@ async function loadLearn(force) {
   if (text === L.stamp) return;
   const typing = $("learn").contains(document.activeElement) && /^(TEXTAREA|INPUT)$/.test(document.activeElement.tagName)
     && document.activeElement.type !== "checkbox";
-  if (typing && !force) return;                     // never redraw under someone who is writing
+  const waits = L.data && L.data.learner.questions.some(q => q.thinking) && document.activeElement.id === "learn-ask";
+  if (typing && !force && !waits) return;           // never redraw under someone who is writing; a draft question is kept
   L.stamp = text;
   L.data = JSON.parse(text);
   drawLearn();
@@ -523,7 +524,7 @@ function explainPart(d, lesson) {
 }
 
 function askPart(d) {
-  const input = el("input", {type: "text", id: "learn-ask", autocomplete: "off", oninput: (ev) => { L.draft.ask = ev.target.value; }});
+  const input = el("input", {type: "text", id: "learn-ask", "data-key": "ask", autocomplete: "off", oninput: (ev) => { L.draft.ask = ev.target.value; }});
   input.value = L.draft.ask || "";
   const form = el("form", {onsubmit: async (ev) => {
     ev.preventDefault();
@@ -533,14 +534,22 @@ function askPart(d) {
     if (!await tell("ask", {text})) { L.draft.ask = text; }
   }}, el("label", {for: "learn-ask"}, "Ask about anything here"), input, el("button", {class: "go", type: "submit"}, "Ask"));
   const box = part("Your questions", form,
-    el("p", {class: "muted", style: "margin-top:8px"}, "While the AI session is working, it gets your question after its next command. The answer appears here."));
-  if (d.learner.questions.some(q => !q.answer)) {
-    box.append(el("p", {}, "Has the session stopped? This page can't wake it. Paste this into the task's chat:"), ...pasteBox(d.ask));
+    el("p", {class: "muted", style: "margin-top:8px"}, d.helper
+      ? "Claude answers here in a few seconds, from the lesson and the code. It only reads, and it does not know what was said in the task's chat. Each question uses some of your Claude allowance."
+      : "While the AI session is working, it gets your question after its next command. The answer appears here."));
+  if (d.learner.questions.some(q => !q.answer && !q.thinking && (!d.helper || q.problem))) {
+    box.append(el("p", {}, d.helper ? "You can also ask the task's own session. Paste this into its chat:"
+      : "Has the session stopped? This page can't wake it. Paste this into the task's chat:"), ...pasteBox(d.ask));
   }
   for (const q of d.learner.questions.slice().reverse()) {
-    box.append(el("div", {class: "note"}, el("p", {}, el("strong", {}, String(q.text))),
-      el("p", {class: q.answer ? "" : "muted"}, q.answer ? String(q.answer)
-        : q.told_at ? "The AI session has your question. Waiting for its answer." : "Waiting. The AI session hasn't seen this yet.")));
+    const state = q.thinking ? "Claude is reading the lesson and the code…"
+      : q.problem ? "No answer: " + q.problem
+      : q.told_at ? "The AI session has your question. Waiting for its answer."
+      : d.helper ? "Not answered yet." : "Waiting. The AI session hasn't seen this yet.";
+    box.append(el("div", {class: "note", "aria-live": "polite"}, el("p", {}, el("strong", {}, String(q.text))),
+      ...(q.answer ? String(q.answer).split(/\n+/).map(t => el("p", {}, t)) : [el("p", {class: "muted"}, state)]),
+      !q.answer && !q.thinking && d.helper ? el("button", {type: "button", class: "pick", "data-key": "now-" + q.id,
+        onclick: () => tell("answer", {key: q.id})}, q.problem ? "Try again" : "Answer now") : null));
   }
   return box;
 }
@@ -568,6 +577,7 @@ function drawLearn() {
   const d = L.data, box = $("learn-body");
   if (!d) return;
   const held = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : "";
+  const at = held === "ask" ? document.activeElement.selectionStart : 0;
   const lesson = d.level === "off" ? null : d.lesson;
   const kids = [part("Happening now", el("p", {}, d.meaning || d.state)), levelPart(d)];
   if (!lesson) {
@@ -589,7 +599,7 @@ function drawLearn() {
   }
   kids.push(askPart(d), knowledgePart(d, lesson));
   box.replaceChildren(...kids.filter(Boolean));
-  if (held) { const again = box.querySelector(`[data-key="${held}"]:not(:disabled)`); if (again) again.focus(); }
+  if (held) { const again = box.querySelector(`[data-key="${held}"]:not(:disabled)`); if (again) { again.focus(); if (again.id === "learn-ask") again.setSelectionRange(at, at); } }
 }
 
 function showTab(name) {
@@ -612,6 +622,7 @@ document.querySelector(".tabs").onkeydown = (ev) => {
   $("tab-" + name).focus();
 };
 setInterval(() => { if (!document.hidden) loadLearn(false); }, 5000);
+setInterval(() => { if (!document.hidden && L.data && L.data.learner.questions.some(q => q.thinking)) loadLearn(false); }, 1500);
 if (location.hash === "#learn") showTab("learn");
 loadTasks();
 </script>

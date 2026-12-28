@@ -25,7 +25,11 @@ gets no lesson by itself; the Learn tab gives the text to paste in its chat to g
   It sets how much is explained. `off` means no lessons for that module.
 - **Questions asked on the board reach the session** after its next shell command, once, and again at the next state move
   (LSN-004) and in the session brief. The page cannot wake a stopped session: it gives the text to paste in the chat.
-  `adlc learn answer` puts the answer on the board. This holds for every open task, also one started on an older version.
+  `adlc learn answer` puts the answer on the board.
+- **The page answers a question itself, in seconds.** Ask starts one read-only run of the Claude Code on the person's
+  machine with the lesson, the handoff and the code (tutor.py). It has no shell, edits, web, MCP servers or hooks, and
+  settings, key and log files are closed to it. It uses the person's Claude allowance. `ADLC_LEARN_HELPER=off`, or no
+  Claude Code, leaves the question to the session. This holds for every open task, also one started on an older version.
 - What the person ticked as "can do without help" is kept per module in `~/.adlc/learning.json`, on their machine only.
 - **The check after each shell command is fast in a task with many changed files.** It read the task's template and the
   module's config again for every changed file, so with 2,478 of them it was cut off at its 30 second limit and its
