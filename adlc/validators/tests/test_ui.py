@@ -40,6 +40,24 @@ def test_the_page_lists_a_task_and_shows_the_block(tmp_path, monkeypatch):
     assert missing[0] == 404
 
 
+def test_a_screen_with_no_tasks_says_where_it_looks_and_how_to_open_another_project(tmp_path, monkeypatch, capsys):
+    """Started outside the project, the page said only "No task yet" while nine tasks were open next door."""
+    monkeypatch.setenv("ADLC_TASKS", str(tmp_path / "none"))
+    monkeypatch.chdir(tmp_path)
+    listed = json.loads(ui.dispatch("GET", "/api/tasks", {}, None)[2])
+    assert listed["tasks"] == [] and listed["folder"] == str(tmp_path) and listed["reads"] == str(tmp_path / "none")
+    assert "<project folder>" in listed["command"] and "adlc_cli.py" in listed["command"]
+    page = ui.PAGE.read_text(encoding="utf-8")
+    assert all(f'id="empty-{key}"' in page for key in ("folder", "command", "reads"))
+    monkeypatch.setattr(ui.ThreadingHTTPServer, "serve_forever", lambda self: None)
+    ui.serve(port=0, open_browser=False)
+    assert "no tasks here" in capsys.readouterr().out
+    _task(tmp_path, monkeypatch)
+    assert set(json.loads(ui.dispatch("GET", "/api/tasks", {}, None)[2])) == {"tasks"}
+    ui.serve(port=0, open_browser=False)
+    assert "no tasks here" not in capsys.readouterr().out
+
+
 def test_an_approval_is_the_persons_and_a_failed_check_does_not_move(tmp_path, monkeypatch):
     _task(tmp_path, monkeypatch)
     agent = ui.approve({

@@ -13,6 +13,7 @@ answers and questions (learn.py); it never changes the task.
 from __future__ import annotations
 
 import json
+import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -48,7 +49,16 @@ def task_list() -> dict:
             "outcome": doc.get("outcome") or "",
             "active": active is not None and path.resolve() == active.resolve(),
         })
-    return {"tasks": rows}
+    return {"tasks": rows} if rows else {"tasks": [], "folder": os.getcwd(), "reads": str(task.tasks_root()),
+                                        "command": open_command()}
+
+
+def open_command() -> str:
+    """The command that opens this screen for another project. The screen reads the folder it was started in: started
+    elsewhere it said only "No task yet" while nine tasks were open in the project next door."""
+    cli = (Path(__file__).resolve().parents[1] / "adlc_cli.py").as_posix()
+    go, then = ("Set-Location", ";") if os.name == "nt" else ("cd", " &&")
+    return f'{go} "<project folder>"{then} python "{cli}" ui --learn'
 
 
 def _moves(doc: dict) -> tuple[list[str], str]:
@@ -253,6 +263,9 @@ def serve(port: int = 8765, host: str = "127.0.0.1", open_browser: bool = True, 
     if learn:
         url += "#learn"
     print(f"ADLC UI {url}  (Ctrl+C to stop)", flush=True)
+    if not any(True for _ in task._iter()):
+        print(f"no tasks here: this screen reads {task.tasks_root()}\nfor another project, stop it and run: "
+              f"{open_command()}", flush=True)
     if open_browser:
         import webbrowser
         webbrowser.open(url)

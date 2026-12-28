@@ -73,6 +73,7 @@
     background: var(--navy); color: #fff; cursor: pointer; width: fit-content;
   }
   #approve button.go { background: var(--orange); color: #fff; }
+  #empty code { overflow-wrap: anywhere; }
   pre {
     white-space: pre-wrap; background: var(--card); border: 1px solid var(--line);
     border-radius: 10px; padding: 10px 12px; margin: 0;
@@ -148,7 +149,17 @@
     <div id="tasks"></div>
   </aside>
   <section id="work">
-    <p id="empty">No task yet. Create one with <code>adlc task new</code>, then refresh.</p>
+    <div id="empty" hidden>
+      <h2>No tasks in this folder</h2>
+      <p>This page was started in <code id="empty-folder"></code>. It shows only that folder's tasks, not every session
+        on this computer.</p>
+      <p><strong>Are your tasks in another project?</strong> Stop this page with Ctrl+C in its terminal. Then run this
+        with your project's folder filled in:</p>
+      <p><code id="empty-command"></code></p>
+      <p><strong>Is this the right folder?</strong> A new session appears here once ADLC has created its task. Then
+        refresh.</p>
+      <p>Looking in: <code id="empty-reads"></code></p>
+    </div>
     <div id="detail" hidden>
       <div class="row">
         <h2 id="title" style="margin:0"></h2>
@@ -261,6 +272,10 @@ async function loadTasks() {
   if (!current) {
     const active = (data.tasks || []).find(t => t.active) || (data.tasks || [])[0];
     if (active) openTask(active.id);
+    else {
+      for (const key of ["folder", "command", "reads"]) $("empty-" + key).textContent = data[key] || "";
+      $("empty").hidden = false;
+    }
   }
 }
 
@@ -274,6 +289,9 @@ async function openTask(id) {
     $("outcome").textContent = "";
   }
   current = id;
+  document.querySelectorAll("button.task").forEach(btn => {    // at the click, not after the checks
+    btn.classList.toggle("on", btn.querySelector("strong").textContent === id);
+  });
   $("empty").hidden = true;
   $("detail").hidden = false;
   $("work-tab").inert = true;                       // the last task's moves must not be applied to this one
@@ -310,9 +328,6 @@ async function openTask(id) {
   blocks(findings, data.next);
   $("facts").textContent = data.facts || "";
   $("handoff").textContent = data.handoff || "No handoff yet.";
-  document.querySelectorAll("button.task").forEach(btn => {
-    btn.classList.toggle("on", btn.querySelector("strong").textContent === id);
-  });
 }
 
 $("refresh").onclick = () => { current = ""; loadTasks(); };

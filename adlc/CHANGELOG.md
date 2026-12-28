@@ -31,6 +31,9 @@ gets no lesson by itself; the Learn tab gives the text to paste in its chat to g
   findings were lost. Both are read once now; what it refuses is the same.
 - A badly written manifest in another open task no longer crashes the plan approval and `adlc status` of the task beside
   it: the overlap check leaves that task out.
+- `adlc ui` started in a folder with no tasks says which folder it reads and gives the command for another project; it
+  said only "No task yet".
+- The task list on that page highlights the task as soon as it is clicked; it kept the last one until the checks ended.
 
 ## 1.8.0
 
