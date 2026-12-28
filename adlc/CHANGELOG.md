@@ -23,8 +23,9 @@ gets no lesson by itself; the Learn tab gives the text to paste in its chat to g
   warns when the lesson is missing (LSN-001).
 - **The person says how well they know the module once** (`adlc learn level --level new|some|well|off`, or on the page).
   It sets how much is explained. `off` means no lessons for that module.
-- **Questions asked on the board reach the session** at the next state move (LSN-004) and in the session brief; `adlc learn
-  answer` puts the answer on the board. This holds for every open task, also one started on an older version.
+- **Questions asked on the board reach the session** after its next shell command, once, and again at the next state move
+  (LSN-004) and in the session brief. The page cannot wake a stopped session: it gives the text to paste in the chat.
+  `adlc learn answer` puts the answer on the board. This holds for every open task, also one started on an older version.
 - What the person ticked as "can do without help" is kept per module in `~/.adlc/learning.json`, on their machine only.
 - **The check after each shell command is fast in a task with many changed files.** It read the task's template and the
   module's config again for every changed file, so with 2,478 of them it was cut off at its 30 second limit and its

@@ -141,6 +141,35 @@ def test_a_question_goes_to_the_session_and_the_answer_comes_back(job):
     assert shown["learner"]["questions"][0]["answer"] == "A small program."
 
 
+def test_a_working_session_hears_a_new_question_after_its_next_command(job, monkeypatch):
+    """Asked in the middle of a state, a question waited for the next state move."""
+    from adlc import hook, version
+    path, _repo = job
+
+    class Clean:
+        findings, status = [], "PASS"
+    monkeypatch.setattr("adlc.guard.post_shell", lambda m, cwd: Clean())
+    monkeypatch.setattr(version, "rules_changed", lambda sid: False)
+    monkeypatch.setattr(hook, "find_active_manifest", lambda cwd=None: path)
+    monkeypatch.delenv("ADLC_SUBAGENT", raising=False)
+    quiet = {"permission": "allow"}
+    assert hook.handle("post", {}) == quiet                                    # nothing asked
+    _post(id="learn-1", kind="ask", text="Why two files?")
+    monkeypatch.setenv("ADLC_SUBAGENT", "1")
+    assert hook.handle("post", {}) == quiet and not learn.waiting(path)[0].get("told_at")
+    monkeypatch.delenv("ADLC_SUBAGENT")
+    told = hook.handle("post", {})["additional_context"]
+    assert 'q1 "Why two files?"' in told and "adlc learn answer" in told
+    assert learn.waiting(path)[0]["told_at"]                                   # the page can say it was seen
+    assert hook.handle("post", {}) == quiet                                    # once
+    _post(id="learn-1", kind="ask", text="And who reads them?")
+    again = hook.handle("post", {})["additional_context"]
+    assert "And who reads them?" in again and "Why two files?" not in again
+    monkeypatch.setattr(learn, "news", lambda m: 1 / 0)
+    assert hook.handle("post", {}) == quiet                                    # never breaks the hook
+    assert "learn-1" in learn.view(path, _doc(path))["ask"]
+
+
 def test_an_older_task_gets_its_questions_answered_and_is_told_how_to_get_a_lesson(job):
     path, _repo = job
     old = {**_doc(path), "adlc_version": "1.7.0", "current_state": "DETERMINISTIC_VALIDATION"}

@@ -277,6 +277,17 @@ def _after_commit(manifest_path: str, command: str) -> str:
     return f"ADLC Framework checked the new commit: {'; '.join(rows)}." if rows else ""
 
 
+def _learn_news(manifest_path: str) -> str:
+    """The person's new questions on the Learn board, for the session itself: a subagent has its own job."""
+    if os.environ.get("ADLC_SUBAGENT") == "1":
+        return ""
+    try:
+        from . import learn
+        return learn.news(manifest_path)
+    except Exception:  # a question must never break the hook; the next state move reminds again (LSN-004)
+        return ""
+
+
 def handle(mode: str, payload: dict, cwd: str | None = None) -> dict:
     manifest = str(find_active_manifest(cwd=cwd) or "") or None
     if mode == "session":
@@ -311,6 +322,7 @@ def handle(mode: str, payload: dict, cwd: str | None = None) -> dict:
         pushed = _after_commit(manifest, _command_from(payload))
         if pushed:
             changed = (pushed + " " + changed).strip()
+        changed = (changed + " " + _learn_news(manifest)).strip()
         blocking = [f for f in res.findings if f.severity == BLOCK and not f.approved_by]
         if not blocking and res.status != "NOT_RUN":
             return {"additional_context": changed} if changed else {"permission": "allow"}

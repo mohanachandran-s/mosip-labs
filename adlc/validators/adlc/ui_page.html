@@ -425,20 +425,23 @@ function levelPart(d) {
     el("button", {type: "button", class: "quiet", onclick: () => tell("level", {text: "off"})}, "Turn off lessons for " + name));
 }
 
+function pasteBox(words) {
+  const said = el("span", {class: "muted", role: "status"});
+  const text = el("p", {class: "note"}, words);
+  return [text, el("div", {class: "row"}, el("button", {type: "button", class: "go", onclick: async () => {
+    try { await navigator.clipboard.writeText(words); said.textContent = "Copied"; }
+    catch (e) { getSelection().selectAllChildren(text); said.textContent = "Selected. Press Ctrl+C."; }
+  }}, "Copy"), said)];
+}
+
 function noLessonPart(d) {
   if (d.problem) return part("The lesson can't be shown", el("p", {}, d.problem));
   if (!d.due) return part("No lesson for this kind of work", el("p", {}, "You can still ask questions below."));
   if (!d.request) return part("No lesson yet", el("p", {}, "The AI writes it with the plan, before you approve the plan. Until then you can ask questions below."));
-  const said = el("span", {class: "muted", role: "status"});
-  const text = el("p", {class: "note"}, d.request);
   return part("No lesson yet",
     el("p", {}, d.older ? "This task started before ADLC had lessons, so the AI won't write one by itself."
       : "The plan step has passed without a lesson."),
-    el("p", {}, "To get one, paste this into the task's chat:"), text,
-    el("div", {class: "row"}, el("button", {type: "button", class: "go", onclick: async () => {
-      try { await navigator.clipboard.writeText(d.request); said.textContent = "Copied"; }
-      catch (e) { getSelection().selectAllChildren(text); said.textContent = "Selected. Press Ctrl+C."; }
-    }}, "Copy"), said));
+    el("p", {}, "To get one, paste this into the task's chat:"), ...pasteBox(d.request));
 }
 
 function codeBlock(code) {
@@ -530,10 +533,14 @@ function askPart(d) {
     if (!await tell("ask", {text})) { L.draft.ask = text; }
   }}, el("label", {for: "learn-ask"}, "Ask about anything here"), input, el("button", {class: "go", type: "submit"}, "Ask"));
   const box = part("Your questions", form,
-    el("p", {class: "muted", style: "margin-top:8px"}, "The AI session answers here at its next step. For an answer now, ask in the chat."));
+    el("p", {class: "muted", style: "margin-top:8px"}, "While the AI session is working, it gets your question after its next command. The answer appears here."));
+  if (d.learner.questions.some(q => !q.answer)) {
+    box.append(el("p", {}, "Has the session stopped? This page can't wake it. Paste this into the task's chat:"), ...pasteBox(d.ask));
+  }
   for (const q of d.learner.questions.slice().reverse()) {
     box.append(el("div", {class: "note"}, el("p", {}, el("strong", {}, String(q.text))),
-      el("p", {class: q.answer ? "" : "muted"}, q.answer ? String(q.answer) : "Waiting for an answer.")));
+      el("p", {class: q.answer ? "" : "muted"}, q.answer ? String(q.answer)
+        : q.told_at ? "The AI session has your question. Waiting for its answer." : "Waiting. The AI session hasn't seen this yet.")));
   }
   return box;
 }

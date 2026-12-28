@@ -143,6 +143,27 @@ def waiting(manifest_path: str | Path) -> list[dict]:
     return [q for q in learner(manifest_path)["questions"] if not q.get("answer")]
 
 
+def news(manifest_path: str | Path) -> str:
+    """Questions the working session has not heard of yet, for the hook after a shell command; each is told once.
+    SPLIT-HOTLIST's first question waited for the next state move, which can be hours away."""
+    if not any(not q.get("told_at") for q in waiting(manifest_path)):
+        return ""                                          # the usual case: no lock, no write
+    from .records import manifest_lock
+    file = _folder(manifest_path) / "learner.json"
+    with manifest_lock(str(file)):
+        data = learner(manifest_path)
+        fresh = [q for q in data["questions"] if not q.get("answer") and not q.get("told_at")]
+        for q in fresh:
+            q["told_at"] = _now()
+        if fresh:
+            _write_json(file, data)
+    if not fresh:
+        return ""
+    return ("The person asked on the Learn board: " + "; ".join(f"{q['id']} \"{str(q['text'])[:300]}\"" for q in fresh)
+            + ". Answer now from the code, in simple words, then go on with the work: "
+              "adlc learn answer --question <id> --text <answer>.")
+
+
 # ---------------------------------------------------------------- lesson
 
 def load(manifest_path: str | Path) -> tuple[dict | None, str]:
@@ -291,7 +312,9 @@ def view(manifest_path: str | Path, doc: dict) -> dict:
     return {"module": _module(doc), "level": level(doc), "state": state, "meaning": STATES.get(state, ""),
             "lesson": lesson, "problem": problem, "learner": learner(manifest_path), "knowledge": knowledge(),
             "due": doc.get("task_type") in TAUGHT, "request": request_text(doc),
-            "older": not started_on(doc, SINCE)}
+            "older": not started_on(doc, SINCE),
+            "ask": f"Answer my waiting questions on the Learn board for task {doc.get('task_id')}, in simple words "
+                   "(adlc learn show, then adlc learn answer)."}
 
 
 def set_level(doc: dict, value: str) -> str:
