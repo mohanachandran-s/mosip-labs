@@ -256,8 +256,10 @@ def _finish(started):
 @pytest.fixture
 def threads(monkeypatch):
     from adlc import tutor
-    made, real = [], tutor.start
-    monkeypatch.setattr(tutor, "start", lambda *a: [made.append(t) for t in [real(*a)] if t] and None)
+    made = []
+    for name in ("start", "review"):
+        real = getattr(tutor, name)
+        monkeypatch.setattr(tutor, name, lambda *a, real=real: [made.append(t) for t in [real(*a)] if t] and None)
     return made
 
 
@@ -280,7 +282,7 @@ def test_the_page_answers_a_question_itself_and_the_helper_can_only_read(job, mo
     assert not any("Why two files?" in a for a in args)                 # the question is input, never an argument
     _post(id="learn-1", kind="ask", text="And then?")
     _finish(threads)
-    assert "A: Because of A." in seen["input"]                          # it knows what was asked before
+    assert "): Because of A." in seen["input"]                          # it knows what was asked before
 
 
 def test_a_question_the_helper_cannot_answer_goes_to_the_session(job, monkeypatch, tmp_path, threads):
@@ -315,3 +317,44 @@ def test_the_session_leaves_a_question_the_helper_is_on(job, monkeypatch):
     monkeypatch.delenv("ADLC_LEARN_HELPER")
     monkeypatch.setattr(tutor.shutil, "which", lambda name: None)
     assert tutor.command() == ""
+
+
+def test_the_persons_own_explanation_gets_feedback(job, monkeypatch, tmp_path, threads):
+    """"There shouldn't be any feature change" was shown beside the model answer, and nothing said it missed the question."""
+    path, _repo = job
+    _put(path, _lesson(stage="built"))
+    said = json.dumps({"right": "Nothing changes for callers.", "wrong": "", "missing": "What can go wrong.", "next": "What if a setting is missing?"})
+    seen = _helper(monkeypatch, tmp_path, json.dumps({"result": "Here it is:\n" + said}))
+    assert _post(id="learn-1", kind="explain", text="no feature change") == (200, "")
+    _finish(threads)
+    got = learn.view(path, _doc(path))["learner"]["review"]
+    assert got["missing"] == "What can go wrong." and "wrong" not in got and not got["thinking"] and not got["stale"]
+    assert _lesson()["explain"]["answer"][:30] in seen["input"] and "no feature change" in seen["input"]
+    assert not any("no feature change" in a for a in seen["args"])
+    _post(id="learn-1", kind="explain", text="a missing setting stops it")
+    _finish(threads)
+    assert "You asked them last time: What if a setting is missing?" in seen["input"]
+    _helper(monkeypatch, tmp_path, "", code=1)
+    _post(id="learn-1", kind="explain", text="third")
+    _finish(threads)
+    assert "it broke" in learn.view(path, _doc(path))["learner"]["review"]["problem"]
+    _helper(monkeypatch, tmp_path, json.dumps({"result": "Good, but shorter."}))       # not the JSON asked for
+    _post(id="learn-1", kind="explain", text="fourth")
+    _finish(threads)
+    assert learn.learner(path)["review"]["right"] == "Good, but shorter."
+    monkeypatch.setattr("adlc.tutor.command", lambda: "")
+    _post(id="learn-1", kind="explain", text="fifth")                   # feedback on an earlier text is not shown
+    assert learn.view(path, _doc(path))["learner"]["review"] == {}
+
+
+def test_an_answer_older_than_the_lesson_says_so(job, monkeypatch):
+    import os
+    import time
+    path, _repo = job
+    _put(path, _lesson())
+    _post(id="learn-1", kind="ask", text="Is it tested?")
+    learn.run("answer", str(path), question="q1", text="Not yet.")
+    assert learn.view(path, _doc(path))["learner"]["questions"][0]["stale"] is False
+    later = time.time() + 90
+    os.utime(learn.lesson_path(path), (later, later))
+    assert learn.view(path, _doc(path))["learner"]["questions"][0]["stale"] is True

@@ -144,6 +144,8 @@ def learn_save(body: dict) -> str:
     if not problem and kind in ("ask", "answer"):         # the person pressed Ask, or Answer now on a waiting question
         rows = learn.learner(path)["questions"]
         tutor.start(path, doc, str(body.get("key") or "") if kind == "answer" else rows[-1]["id"])
+    if not problem and kind == "explain":
+        tutor.review(path, doc)
     return problem
 
 

@@ -96,7 +96,7 @@
   }
   #learn h2 { font-size: 18px; margin: 0 0 8px; }
   #learn h3 { font-size: 15px; margin: 16px 0 6px; }
-  #learn p { margin: 0 0 10px; max-width: 70ch; }
+  #learn p { margin: 0 0 10px; max-width: 70ch; overflow-wrap: anywhere; }
   #learn .muted { color: var(--muted); }
   #learn .part button.pick {
     font: inherit; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--navy);
@@ -106,6 +106,9 @@
   #learn .part button.quiet {
     font: inherit; padding: 0; border: 0; background: none; color: var(--muted); text-decoration: underline; cursor: pointer;
   }
+  #learn button.saving { opacity: .6; cursor: progress; }
+  #learn button.saving::after { content: " Saving…"; }
+  #learn-msg:not(:empty) { position: sticky; top: 0; z-index: 1; background: var(--block-bg); padding: 8px 12px; border-radius: 8px; }
   #learn .part button:disabled { opacity: .45; cursor: default; }
   #learn dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0; }
   #learn dt { font-weight: 700; }
@@ -259,6 +262,7 @@ async function loadTasks() {
   const data = await (await fetch("/api/tasks")).json();
   const box = $("tasks");
   box.innerHTML = "";
+  if (current && !(data.tasks || []).some(t => t.id === current)) current = "";
   for (const task of data.tasks || []) {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -330,7 +334,11 @@ async function openTask(id) {
   $("handoff").textContent = data.handoff || "No handoff yet.";
 }
 
-$("refresh").onclick = () => { current = ""; loadTasks(); };
+$("refresh").onclick = async () => {              // stay on the task the person is reading
+  const kept = current;
+  await loadTasks();
+  if (kept && kept === current) openTask(kept);
+};
 $("apply").onsubmit = async (ev) => {
   ev.preventDefault();
   const res = await (await fetch("/api/apply", {
@@ -376,6 +384,15 @@ const list = (v) => Array.isArray(v) ? v : [];
 const part = (title, ...kids) => el("div", {class: "part"}, el("h2", {}, title), ...kids);
 
 async function tell(kind, more) {
+  const held = document.activeElement, on = held && held.closest && held.closest("#learn");
+  const pressed = on && (held.tagName === "BUTTON" ? held : held.form && held.form.querySelector("button[type=submit]"));
+  if (pressed) pressed.classList.add("saving");
+  try { return await send(kind, more); }
+  catch (e) { $("learn-msg").textContent = "The screen lost its connection. Start adlc ui again."; return false; }
+  finally { if (pressed) pressed.classList.remove("saving"); }
+}
+
+async function send(kind, more) {
   const reply = await fetch("/api/learn", {
     method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({id: current, kind, ...more})
@@ -386,6 +403,8 @@ async function tell(kind, more) {
   await loadLearn(true);
   return true;
 }
+
+const thinks = (d) => !!d && (d.learner.questions.some(q => q.thinking) || !!d.learner.review.thinking);
 
 async function loadLearn(force) {
   if (!current || $("learn").hidden) return;
@@ -404,7 +423,7 @@ async function loadLearn(force) {
   if (text === L.stamp) return;
   const typing = $("learn").contains(document.activeElement) && /^(TEXTAREA|INPUT)$/.test(document.activeElement.tagName)
     && document.activeElement.type !== "checkbox";
-  const waits = L.data && L.data.learner.questions.some(q => q.thinking) && document.activeElement.id === "learn-ask";
+  const waits = thinks(L.data) && ["learn-ask", "learn-explain"].includes(document.activeElement.id);
   if (typing && !force && !waits) return;           // never redraw under someone who is writing; a draft question is kept
   L.stamp = text;
   L.data = JSON.parse(text);
@@ -505,22 +524,43 @@ function decisionPart(d, one) {
 function explainPart(d, lesson) {
   const ex = lesson.explain || {};
   if (!ex.question) return null;
-  const area = el("textarea", {id: "learn-explain", oninput: (ev) => { L.draft.explain = ev.target.value; }});
+  const area = el("textarea", {id: "learn-explain", "data-key": "explain", oninput: (ev) => { L.draft.explain = ev.target.value; }});
   area.value = L.draft.explain ?? d.learner.explain ?? "";
   const box = part("Explain it back", el("label", {for: "learn-explain"}, String(ex.question)), area,
     el("div", {class: "row", style: "margin-top:8px"},
-      el("button", {type: "button", class: "go", onclick: async () => {
-        L.showAnswer = true;
-        if (area.value.trim() && await tell("explain", {text: area.value})) delete L.draft.explain;
+      el("button", {type: "button", class: "go", "data-key": "check", onclick: async () => {
+        if (!area.value.trim()) {
+          if (d.helper) { $("learn-msg").textContent = "Write a few words first, or press Show the answer."; area.focus(); return; }
+          L.showAnswer = true; drawLearn(); return;
+        }
+        if (!d.helper) L.showAnswer = true;
+        const text = area.value;
+        if (await tell("explain", {text}) && L.draft.explain === text) delete L.draft.explain;
         drawLearn();
-      }}, "Compare with the answer"),
-      el("button", {type: "button", class: "pick", onclick: () => { L.showAnswer = true; drawLearn(); }}, "I don't know yet")));
-  if (L.showAnswer || d.learner.explain) {
-    box.append(el("h3", {}, "The answer"), el("p", {}, String(ex.answer || "")));
-    if (list(lesson.risks).length) box.append(el("h3", {}, "What could go wrong"), el("ul", {}, ...lesson.risks.map(r => el("li", {}, String(r)))));
-    if (lesson.debug) box.append(el("h3", {}, "If it goes wrong, start here"), el("p", {}, String(lesson.debug)));
-  }
+      }}, d.helper ? "Check my explanation" : "Compare with the answer"),
+      el("button", {type: "button", class: "pick", "data-key": "show", onclick: () => { L.showAnswer = true; drawLearn(); }},
+        d.helper ? "Show the answer" : "I don't know yet")));
+  if (d.helper) box.append(...reviewNotes(d.learner.review));
+  if (L.showAnswer || (d.learner.explain && !d.helper)) box.append(el("h3", {}, "The answer"), el("p", {}, String(ex.answer || "")));
   return box;
+}
+
+function reviewNotes(r) {
+  if (r.thinking) return [el("div", {class: "note", role: "status"}, el("p", {class: "muted"}, "Claude is reading your explanation…"))];
+  if (r.problem) return [el("div", {class: "note"}, el("p", {}, "No feedback: " + r.problem + " Press Check my explanation to try again."))];
+  const rows = [["right", "What you got right"], ["wrong", "Not quite right"], ["missing", "What is missing"], ["next", "Think about this"]]
+    .filter(([key]) => r[key]).flatMap(([key, title]) => [el("h3", {}, title), el("p", {}, String(r[key]))]);
+  if (!rows.length) return [el("p", {class: "muted", style: "margin-top:8px"},
+    "Claude tells you what is right and what is missing. It can be wrong. Each check uses some of your Claude allowance.")];
+  return [el("div", {class: "note", role: "status"}, ...rows,
+    r.stale ? el("p", {}, el("strong", {}, "The lesson changed after this feedback."), " Check your explanation again.") : null,
+    r.next ? el("p", {class: "muted"}, "Add your answer to your explanation above and check it again.") : null)];
+}
+
+function riskPart(lesson) {
+  if (!list(lesson.risks).length && !lesson.debug) return null;
+  return part("What could go wrong", list(lesson.risks).length ? el("ul", {}, ...lesson.risks.map(r => el("li", {}, String(r)))) : null,
+    lesson.debug ? el("h3", {}, "If it goes wrong, start here") : null, lesson.debug ? el("p", {}, String(lesson.debug)) : null);
 }
 
 function askPart(d) {
@@ -548,6 +588,8 @@ function askPart(d) {
       : d.helper ? "Not answered yet." : "Waiting. The AI session hasn't seen this yet.";
     box.append(el("div", {class: "note", "aria-live": "polite"}, el("p", {}, el("strong", {}, String(q.text))),
       ...(q.answer ? String(q.answer).split(/\n+/).map(t => el("p", {}, t)) : [el("p", {class: "muted"}, state)]),
+      q.stale ? el("p", {}, el("strong", {}, "The lesson changed after this answer, so it may be out of date. "),
+        d.helper ? el("button", {type: "button", class: "pick", "data-key": "again-" + q.id, onclick: () => tell("ask", {text: String(q.text)})}, "Ask again") : null) : null,
       !q.answer && !q.thinking && d.helper ? el("button", {type: "button", class: "pick", "data-key": "now-" + q.id,
         onclick: () => tell("answer", {key: q.id})}, q.problem ? "Try again" : "Answer now") : null));
   }
@@ -577,7 +619,7 @@ function drawLearn() {
   const d = L.data, box = $("learn-body");
   if (!d) return;
   const held = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : "";
-  const at = held === "ask" ? document.activeElement.selectionStart : 0;
+  const writing = held === "ask" || held === "explain", at = writing ? document.activeElement.selectionStart : 0;
   const lesson = d.level === "off" ? null : d.lesson;
   const kids = [part("Happening now", el("p", {}, d.meaning || d.state)), levelPart(d)];
   if (!lesson) {
@@ -595,11 +637,11 @@ function drawLearn() {
         [el("dt", {}, String(w.word || "")), el("dd", {}, String(w.means || ""))])) : null));
     if (lesson.example) kids.push(examplePart(d, lesson.example));
     if (list(lesson.decisions).length) kids.push(part("You choose first", ...lesson.decisions.map(one => decisionPart(d, one))));
-    kids.push(explainPart(d, lesson));
+    kids.push(explainPart(d, lesson), riskPart(lesson));
   }
   kids.push(askPart(d), knowledgePart(d, lesson));
   box.replaceChildren(...kids.filter(Boolean));
-  if (held) { const again = box.querySelector(`[data-key="${held}"]:not(:disabled)`); if (again) { again.focus(); if (again.id === "learn-ask") again.setSelectionRange(at, at); } }
+  if (held) { const again = box.querySelector(`[data-key="${held}"]:not(:disabled)`); if (again) { again.focus(); if (writing) again.setSelectionRange(at, at); } }
 }
 
 function showTab(name) {
@@ -622,7 +664,7 @@ document.querySelector(".tabs").onkeydown = (ev) => {
   $("tab-" + name).focus();
 };
 setInterval(() => { if (!document.hidden) loadLearn(false); }, 5000);
-setInterval(() => { if (!document.hidden && L.data && L.data.learner.questions.some(q => q.thinking)) loadLearn(false); }, 1500);
+setInterval(() => { if (!document.hidden && thinks(L.data)) loadLearn(false); }, 1500);
 if (location.hash === "#learn") showTab("learn");
 loadTasks();
 </script>

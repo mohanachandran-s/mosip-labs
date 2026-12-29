@@ -120,7 +120,8 @@ def _module(doc: dict) -> str:
 
 def learner(manifest_path: str | Path) -> dict:
     data = _read_json(_folder(manifest_path) / "learner.json")
-    for key, kind in (("done", dict), ("picks", dict), ("can", dict), ("questions", list)):
+    for key, kind in (("done", dict), ("picks", dict), ("can", dict), ("questions", list),
+                      ("review", dict)):
         if not isinstance(data.get(key), kind):
             data[key] = kind()
     data["questions"] = [q for q in data["questions"] if isinstance(q, dict) and q.get("id") and q.get("text")]
@@ -303,6 +304,14 @@ def request_text(doc: dict) -> str:
             "Run adlc learn check when done.")
 
 
+def _older(stamp, changed: float) -> bool:
+    """`stamp` was written before the lesson changed (whole seconds: stamps have no fraction)."""
+    try:
+        return datetime.fromisoformat(str(stamp)).timestamp() < int(changed)
+    except ValueError:
+        return False
+
+
 def view(manifest_path: str | Path, doc: dict) -> dict:
     lesson, problem = load(manifest_path)
     if lesson is not None:
@@ -313,8 +322,15 @@ def view(manifest_path: str | Path, doc: dict) -> dict:
         problem = "; ".join(missing_parts(lesson))
     from . import tutor
     mine = learner(manifest_path)
+    changed = lesson_path(manifest_path).stat().st_mtime if lesson is not None else 0
     for q in mine["questions"]:
         q["thinking"] = tutor.busy(q)
+        q["stale"] = bool(q.get("answer")) and _older(q.get("answered_at"), changed)
+    if mine["review"].get("on") != mine.get("explain"):
+        mine["review"] = {}                               # feedback on an earlier text
+    if mine["review"]:
+        mine["review"]["thinking"] = tutor.busy(mine["review"])
+        mine["review"]["stale"] = _older(mine["review"].get("at"), changed)
     state = str(doc.get("current_state") or "")
     return {"module": _module(doc), "level": level(doc), "state": state, "meaning": STATES.get(state, ""),
             "lesson": lesson, "problem": problem, "learner": mine, "knowledge": knowledge(),

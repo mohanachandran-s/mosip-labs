@@ -30,6 +30,11 @@ gets no lesson by itself; the Learn tab gives the text to paste in its chat to g
   machine with the lesson, the handoff and the code (tutor.py). It has no shell, edits, web, MCP servers or hooks, and
   settings, key and log files are closed to it. It uses the person's Claude allowance. `ADLC_LEARN_HELPER=off`, or no
   Claude Code, leaves the question to the session. This holds for every open task, also one started on an older version.
+- **The page gives feedback on the person's own explanation.** "Check my explanation" says what is right, what is not
+  correct and what is missing, then asks one question, in the language they wrote in. The model answer shows only on
+  "Show the answer". It is the same read-only run as for a question; without it the page shows the model answer.
+- **An answer or feedback older than the lesson says so,** with a button to ask again. The risks are always on the page,
+  Refresh stays on the open task, a pressed button shows that it is saving, and the page fits a phone.
 - What the person ticked as "can do without help" is kept per module in `~/.adlc/learning.json`, on their machine only.
 - **The check after each shell command is fast in a task with many changed files.** It read the task's template and the
   module's config again for every changed file, so with 2,478 of them it was cut off at its 30 second limit and its
