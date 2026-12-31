@@ -461,9 +461,9 @@ adlc ui --learn         # open on the Learn tab
 
 An approval is worth more when the person understands what they approve. The Learn tab teaches the task's change to someone who may never have opened the module:
 
-1. **Happening now:** what the current step is for, in one plain sentence.
+1. **Happening now:** what the current step is for, in one plain sentence, what comes next, and when work was last recorded.
 2. **How well you know the module:** new, some, well, or no lessons. You choose once per module. It sets how much is explained.
-3. **The change:** the problem, the parts it goes through, and the words you need.
+3. **The change:** the problem, the parts it goes through, and the words you need. **What changed** comes after it: how many files, grouped by what they are for, counted by Git.
 4. **Follow one example:** the same request before and after the change, step by step, with the real lines of code.
 5. **You choose first:** pick an option, then see what was chosen and why.
 6. **Explain it back:** write it in your words and press Check my explanation. Claude says what is right, what is missing, and asks one question that helps you find it. It can be wrong. Show the answer gives the model answer. **What could go wrong** comes right after.

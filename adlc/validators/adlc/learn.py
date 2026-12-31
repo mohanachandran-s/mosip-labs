@@ -320,7 +320,7 @@ def view(manifest_path: str | Path, doc: dict) -> dict:
             if isinstance(step.get("code"), dict):
                 step["code"] = snippet(doc, step["code"], side == "before")
         problem = "; ".join(missing_parts(lesson))
-    from . import tutor
+    from . import tutor, whatchanged
     mine = learner(manifest_path)
     changed = lesson_path(manifest_path).stat().st_mtime if lesson is not None else 0
     for q in mine["questions"]:
@@ -333,6 +333,7 @@ def view(manifest_path: str | Path, doc: dict) -> dict:
         mine["review"]["stale"] = _older(mine["review"].get("at"), changed)
     state = str(doc.get("current_state") or "")
     return {"module": _module(doc), "level": level(doc), "state": state, "meaning": STATES.get(state, ""),
+            "progress": whatchanged.progress(manifest_path, doc), "changes": whatchanged.view(doc),
             "lesson": lesson, "problem": problem, "learner": mine, "knowledge": knowledge(),
             "helper": bool(tutor.command()),
             "due": doc.get("task_type") in TAUGHT, "request": request_text(doc),

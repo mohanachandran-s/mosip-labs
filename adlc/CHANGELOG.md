@@ -35,6 +35,11 @@ gets no lesson by itself; the Learn tab gives the text to paste in its chat to g
   "Show the answer". It is the same read-only run as for a question; without it the page shows the model answer.
 - **An answer or feedback older than the lesson says so,** with a button to ask again. The risks are always on the page,
   Refresh stays on the open task, a pressed button shows that it is saving, and the page fits a phone.
+- **What changed: how big the change is.** Counted by Git: how many files are new, edited, moved and deleted, grouped by
+  what they are for in plain words, with the names one click away. The helper gets the same list. It says when other
+  tasks use the same folder, and when the task did not record where it started.
+- **Happening now shows whether the task still moves:** since when it is in this step, when work was last recorded, and
+  the usual next step. The page opens on the task read last, until another task becomes active.
 - What the person ticked as "can do without help" is kept per module in `~/.adlc/learning.json`, on their machine only.
 - **The check after each shell command is fast in a task with many changed files.** It read the task's template and the
   module's config again for every changed file, so with 2,478 of them it was cut off at its 30 second limit and its

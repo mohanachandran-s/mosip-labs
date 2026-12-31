@@ -358,3 +358,42 @@ def test_an_answer_older_than_the_lesson_says_so(job, monkeypatch):
     later = time.time() + 90
     os.utime(learn.lesson_path(path), (later, later))
     assert learn.view(path, _doc(path))["learner"]["questions"][0]["stale"] is True
+
+
+def test_the_page_says_how_big_the_change_is(job, monkeypatch):
+    """The lesson's few code examples made a change of 189 files look like three."""
+    from adlc import whatchanged
+    path, repo = job
+    monkeypatch.setattr(whatchanged, "KEEP", 0)
+    _git(repo, "mv", "app.properties", "settings.properties")
+    for name in ("src/test/GuardTest.java", "helm/x/values.yaml", "README.md"):
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text("x\n", encoding="utf-8")
+    row, = learn.view(path, _doc(path))["changes"]
+    assert row["total"] == 5 and row["how"] == {"new": 3, "edited": 1, "moved": 1, "deleted": 0} and row["shared"] == []
+    assert {k["name"]: k["files"] for k in row["kinds"]} == {
+        "Program code": [["edited", "src/guard.py"]], "Tests of the code": [["new", "src/test/GuardTest.java"]],
+        "Settings": [["moved", "settings.properties"]], "Installing on a server": [["new", "helm/x/values.yaml"]],
+        "Documents": [["new", "README.md"]]}
+    assert "svc: 5 files" in whatchanged.text(_doc(path)) and "moved settings.properties" in whatchanged.text(_doc(path))
+    short = whatchanged.text(_doc(path), 200)              # the totals of every kind come before the names
+    assert "the list is cut here" in short and "Documents: 1" in short and "new README.md" not in short
+    other = path.parent.parent / "learn-2" / "task-manifest.json"
+    other.parent.mkdir()
+    other.write_text(json.dumps({**_doc(path), "task_id": "learn-2"}), encoding="utf-8")
+    assert learn.view(path, _doc(path))["changes"][0]["shared"] == ["learn-2"]
+    doc = _doc(path)
+    doc["scope"]["repositories"][0].pop("baseline_commit")
+    assert "did not record where it started" in learn.view(path, doc)["changes"][0]["problem"]
+    doc["scope"]["repositories"][0]["role"] = "dependency"
+    assert learn.view(path, doc)["changes"] == []
+
+
+def test_the_page_says_when_the_work_last_moved(job):
+    import os
+    path, _repo = job
+    doc = {**_doc(path), "state_history": [{"from": "A", "to": "IMPLEMENTATION_PLAN", "at": "2026-12-25T07:20:38Z"}]}
+    os.utime(path, (1_766_000_000, 1_766_000_000))
+    got = learn.view(path, doc)["progress"]
+    assert got["since"] == "2026-12-25T07:20:38Z" and got["worked"].startswith("2025-12-17") and got["next"]
+    assert learn.view(path, {**doc, "current_state": "NOT_A_STATE", "state_history": []})["progress"]["since"] == ""

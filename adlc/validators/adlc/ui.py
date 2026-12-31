@@ -264,6 +264,7 @@ def serve(port: int = 8765, host: str = "127.0.0.1", open_browser: bool = True, 
     if host not in HOSTS:
         print("the UI listens on this machine only")
         return 2
+    os.environ["GIT_OPTIONAL_LOCKS"] = "0"             # the page asks Git often: it must not lock out a session's commit
     server = ThreadingHTTPServer((host, port), Handler)
     url = f"http://{host}:{server.server_address[1]}/"
     server.ui_origin = url

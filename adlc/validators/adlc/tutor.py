@@ -85,6 +85,7 @@ def _updated(path: Path) -> str:
 
 def _material(manifest_path: str | Path, doc: dict, rules: str) -> list[str]:
     """What every run is given: the rules, who is learning, the task, the lesson and the notes."""
+    from . import whatchanged
     from .brief import handoff_path, handoff_text
     try:
         lesson = learn.lesson_path(manifest_path).read_text(encoding="utf-8")[:20000]
@@ -94,6 +95,7 @@ def _material(manifest_path: str | Path, doc: dict, rules: str) -> list[str]:
     return [rules, LEVEL.get(learn.level(doc), LEVEL["new"]),
             f"TASK: {doc.get('task_id')}, {doc.get('task_type')}. Now: {learn.STATES.get(state, state)}",
             f"LESSON (updated {_updated(learn.lesson_path(manifest_path))}):\n{lesson}",
+            f"FILES CHANGED SO FAR (counted by Git now):\n{whatchanged.text(doc)}",
             f"NOTES FROM THE WORK (updated {_updated(handoff_path(str(manifest_path)))}):\n"
             + (handoff_text(str(manifest_path), 8000) or "(none)")]
 

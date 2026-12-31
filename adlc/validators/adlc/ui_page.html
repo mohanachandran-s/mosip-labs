@@ -109,6 +109,10 @@
   #learn button.saving { opacity: .6; cursor: progress; }
   #learn button.saving::after { content: " Saving…"; }
   #learn-msg:not(:empty) { position: sticky; top: 0; z-index: 1; background: var(--block-bg); padding: 8px 12px; border-radius: 8px; }
+  #learn details { border-top: 1px solid var(--line); padding: 8px 0; }
+  #learn summary { cursor: pointer; }
+  #learn ul.files { margin: 8px 0 0; max-height: 320px; overflow: auto; font-size: 13px; }
+  #learn ul.files li { overflow-wrap: anywhere; }
   #learn .part button:disabled { opacity: .45; cursor: default; }
   #learn dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0; }
   #learn dt { font-weight: 700; }
@@ -258,6 +262,11 @@ function blocks(findings, next) {
   }
 }
 
+let activeId = "";
+function lastRead() {
+  try { return JSON.parse(localStorage.getItem("adlc-last-task")) || {}; } catch (e) { return {}; }
+}
+
 async function loadTasks() {
   const data = await (await fetch("/api/tasks")).json();
   const box = $("tasks");
@@ -273,8 +282,11 @@ async function loadTasks() {
     btn.onclick = () => openTask(task.id);
     box.appendChild(btn);
   }
+  const started = (data.tasks || []).find(t => t.active);
+  activeId = started ? started.id : "";
   if (!current) {
-    const active = (data.tasks || []).find(t => t.active) || (data.tasks || [])[0];
+    const last = lastRead();                        // the task read last, until another one becomes active
+    const active = (last.active === activeId && (data.tasks || []).find(t => t.id === last.id)) || started || (data.tasks || [])[0];
     if (active) openTask(active.id);
     else {
       for (const key of ["folder", "command", "reads"]) $("empty-" + key).textContent = data[key] || "";
@@ -286,13 +298,14 @@ async function loadTasks() {
 async function openTask(id) {
   const seq = ++loadSeq;
   if (id !== current) {
-    Object.assign(L, {data: null, stamp: "", side: "before", at: 0, draft: {}, showAnswer: false});
+    Object.assign(L, {data: null, stamp: "", side: "before", at: 0, draft: {}, showAnswer: false, open: new Set()});
     $("learn-body").replaceChildren();
     $("title").textContent = id;
     $("state").textContent = "Checking…";
     $("outcome").textContent = "";
   }
   current = id;
+  try { localStorage.setItem("adlc-last-task", JSON.stringify({id, active: activeId})); } catch (e) { /* storage is off */ }
   document.querySelectorAll("button.task").forEach(btn => {    // at the click, not after the checks
     btn.classList.toggle("on", btn.querySelector("strong").textContent === id);
   });
@@ -363,7 +376,7 @@ $("approve").onsubmit = async (ev) => {
 };
 
 // ---- Learn tab: the lesson the agent wrote, and what the person answered. Text only ever goes in as text.
-const L = { data: null, stamp: "", side: "before", at: 0, draft: {}, showAnswer: false };
+const L = { data: null, stamp: "", side: "before", at: 0, draft: {}, showAnswer: false, open: new Set() };
 const LEVEL_TEXT = {
   new: ["It's new to me", "You see the key words and the simplest explanation of every step."],
   some: ["I know some of it", "Key words are hidden. The rest stays."],
@@ -428,6 +441,44 @@ async function loadLearn(force) {
   L.stamp = text;
   L.data = JSON.parse(text);
   drawLearn();
+}
+
+function ago(stamp) {
+  const at = new Date(stamp), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 864e5);
+  const day = at.toLocaleDateString(undefined, {day: "numeric", month: "long", year: "numeric"});
+  return day + (days < 1 ? " (today)" : days === 1 ? " (yesterday)" : ` (${days} days ago)`);
+}
+
+function nowPart(d) {
+  const p = d.progress || {}, known = (s) => s && !isNaN(new Date(s));
+  const quiet = known(p.worked) && Date.now() - new Date(p.worked) > 864e5 && d.state !== "DONE";
+  return part("Happening now", !quiet ? null : d.state === "PR_CLOSEOUT" ? el("p", {}, el("strong", {}, "No work recorded lately."), " The pull request may be waiting for a person's review.")
+      : el("p", {}, el("strong", {}, "This task looks paused."), " To go on, open its session."),
+    el("p", {}, (quiet && d.state !== "PR_CLOSEOUT" ? "It stopped at this step: " : "") + (d.meaning || d.state)),
+    p.next ? el("p", {}, el("strong", {}, "Next: "), p.next) : null,
+    el("p", {class: "muted"}, [known(p.since) ? "In this step since " + ago(p.since) + "." : "",
+      known(p.worked) ? "Last work recorded " + ago(p.worked) + "." : ""].filter(Boolean).join(" ")));
+}
+
+const HOW = {new: "new", edited: "edited", moved: "moved or renamed", deleted: "deleted"};
+function changesPart(d) {
+  const rows = list(d.changes), kids = [];
+  if (!rows.length) return null;
+  for (const r of rows) {
+    if (rows.length > 1) kids.push(el("h3", {}, r.repo));
+    if (r.problem) { kids.push(el("p", {}, r.problem)); continue; }
+    if (!r.total) { kids.push(el("p", {}, "No files changed yet.")); continue; }
+    kids.push(el("p", {}, el("strong", {}, r.total === 1 ? "1 file" : r.total + " files"), ": "
+      + Object.keys(HOW).filter(h => r.how[h]).map(h => r.how[h] + " " + HOW[h]).join(", ") + "."));
+    if (r.shared.length) kids.push(el("p", {class: "note"}, "Other tasks use the same folder (" + r.shared.join(", ") + "), so some of these files can be theirs."));
+    for (const k of r.kinds) {
+      const key = r.repo + "/" + k.name;
+      kids.push(el("details", {open: L.open.has(key), ontoggle: (ev) => { ev.target.open ? L.open.add(key) : L.open.delete(key); }},
+        el("summary", {"data-key": "kind-" + key}, el("strong", {}, k.name + " (" + k.files.length + ")"), " " + k.about),
+        el("ul", {class: "files"}, ...k.files.map(([how, path]) => el("li", {}, el("span", {class: "muted"}, HOW[how] + ": "), path)))));
+    }
+  }
+  return part("What changed", ...kids);
 }
 
 function levelPart(d) {
@@ -621,9 +672,9 @@ function drawLearn() {
   const held = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : "";
   const writing = held === "ask" || held === "explain", at = writing ? document.activeElement.selectionStart : 0;
   const lesson = d.level === "off" ? null : d.lesson;
-  const kids = [part("Happening now", el("p", {}, d.meaning || d.state)), levelPart(d)];
+  const kids = [nowPart(d), levelPart(d)];
   if (!lesson) {
-    if (d.level !== "off") kids.push(noLessonPart(d));
+    if (d.level !== "off") kids.push(noLessonPart(d), changesPart(d));
   } else {
     if (d.problem) kids.push(part("This lesson is not finished", el("p", {}, "Still missing: " + d.problem)));
     kids.push(part(String(lesson.title || "This change"),
@@ -635,6 +686,7 @@ function drawLearn() {
       d.level !== "well" && d.level !== "some" && list(lesson.words).length ? el("h3", {}, "Words you need") : null,
       d.level !== "well" && d.level !== "some" ? el("dl", {}, ...list(lesson.words).flatMap(w =>
         [el("dt", {}, String(w.word || "")), el("dd", {}, String(w.means || ""))])) : null));
+    kids.push(changesPart(d));
     if (lesson.example) kids.push(examplePart(d, lesson.example));
     if (list(lesson.decisions).length) kids.push(part("You choose first", ...lesson.decisions.map(one => decisionPart(d, one))));
     kids.push(explainPart(d, lesson), riskPart(lesson));
