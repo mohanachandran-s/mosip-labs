@@ -570,11 +570,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("action", choices=["import"]); task_arg(p)
     p.add_argument("--from", dest="results_from", required=True, help="a TEST-*.xml file or a directory of them")
     p = sub.add_parser("pr", help="pr record: read the PR (url, title, head, CI checks, open threads) from GitHub "
-                                  "into the manifest; PR_CLOSEOUT -> FAILURE_TRIAGE needs it")
-    p.add_argument("action", choices=["record"]); task_arg(p)
-    p.add_argument("--pr", dest="pr_ref", required=True, help="the PR URL, or its number with --repo")
+                                  "into the manifest; PR_CLOSEOUT -> FAILURE_TRIAGE needs it. pr story: write the section "
+                                  "for reviewers that goes into the PR description")
+    p.add_argument("action", choices=["record", "story"]); task_arg(p)
+    p.add_argument("--pr", dest="pr_ref", help="for record: the PR URL, or its number with --repo")
     p.add_argument("--repo", dest="pr_gh_repo", help="owner/name, when --pr is a number")
     p.add_argument("--checkout", dest="pr_checkout", help="the local checkout, to warn when CI ran on another commit")
+    p.add_argument("--out", dest="pr_out", help="for story: where to write it (default <task>/packets/pr-story.md)")
+    p.add_argument("--why", dest="pr_why", help="for story: the review guide's --why file (default <task>/packets/reviewer-why.yaml)")
+    p.add_argument("--repo-name", dest="pr_repo_name", help="for story: which of the task's repositories this PR is for")
     p = sub.add_parser("round", help="review round: collect one review's comments, close the round (the person), "
                                      "resolve each comment, or preview the steps and their typical minutes")
     p.add_argument("action", choices=["add", "agree", "drop", "defer", "list", "close", "resolve", "plan"]); task_arg(p)
@@ -647,6 +651,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--no-open", action="store_true", help="print the address without opening a browser")
     p.add_argument("--learn", action="store_true", help="open on the Learn tab")
+    p.add_argument("--review", default="", metavar="PR_LINK",
+                   help="a page for the person who reviews this pull request; needs gh, no task needed")
     p = sub.add_parser("learn", help="the lesson on this change, the person's level per module, and their questions")
     p.add_argument("learn_action", choices=["show", "check", "level", "answer"])
     p.add_argument("--manifest", help="default: the active task")
@@ -687,7 +693,7 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.cmd == "ui":
         from . import ui
-        return ui.serve(a.port, open_browser=not a.no_open, learn=a.learn)
+        return ui.serve(a.port, open_browser=not a.no_open, learn=a.learn, review=a.review)
     if a.cmd == "session-start":
         from . import session
         return session.run()
@@ -997,8 +1003,9 @@ def main(argv: list[str] | None = None) -> int:
             elif a.cmd == "status":
                 res = records.status(path, closed)
             elif a.cmd == "pr":
-                from . import pr_record
-                res = pr_record.record(path, a.pr_ref, a.pr_gh_repo, repo_dir=a.pr_checkout)
+                from . import pr_record, pr_story
+                res = (pr_story.run(path, a.pr_out, a.pr_why, a.pr_repo_name) if a.action == "story"
+                       else pr_record.record(path, a.pr_ref or "", a.pr_gh_repo, repo_dir=a.pr_checkout))
             elif a.cmd == "upgrade":
                 from . import upgrade
                 if a.action == "approve":

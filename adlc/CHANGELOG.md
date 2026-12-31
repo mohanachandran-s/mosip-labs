@@ -40,6 +40,13 @@ gets no lesson by itself; the Learn tab gives the text to paste in its chat to g
   tasks use the same folder, and when the task did not record where it started.
 - **Happening now shows whether the task still moves:** since when it is in this step, when work was last recorded, and
   the usual next step. The page opens on the task read last, until another task becomes active.
+- **A reviewer opens the pull request as a page: `adlc ui --review <PR link>`.** The change in one minute, before and
+  after, where to look first, the files by kind with moved ones apart, the decisions, the risks, the proof and what was not
+  tested. Questions are answered on the reviewer's own computer, read-only, from the PR's code and the code before it, with
+  the file and line; what the code can't tell becomes a question for the author. It needs `gh`, no task and no session.
+- **`adlc pr story` writes the section that page reads** into `packets/pr-story.md`, for the PR description at COMMIT_PR:
+  visible text, from the lesson (new part `review:`), the why lines and the gate records, never from the person's own
+  answers. A possible secret or a path of this computer stops it (STY-003); a missing part only warns (STY-002).
 - What the person ticked as "can do without help" is kept per module in `~/.adlc/learning.json`, on their machine only.
 - **The check after each shell command is fast in a task with many changed files.** It read the task's template and the
   module's config again for every changed file, so with 2,478 of them it was cut off at its 30 second limit and its

@@ -81,6 +81,7 @@ worktree: `adlc task worktree --id <id> --base <ref> --branch <name>`, then open
    The person learns the change: write `<task>/learn/lesson.yaml` (`${CLAUDE_PLUGIN_ROOT}/templates/lesson.yaml`) before
    the plan's approval and again at QUALITY_GATE, run `adlc learn check`, and point them to `adlc ui --learn`. Answer the
    questions `adlc learn show` lists. It never blocks (orchestrator step 6a).
+   At COMMIT_PR, `adlc pr story` writes the section for reviewers; `adlc ui --review <PR link>` shows it (step 11b).
 7. Evidence: run builds and tests through `adlc run --repo <dir> --out <record> -- <command>`; gates use
    `adlc evidence`, `change-scope`, `test-integrity`, `migration`, `trace`, `coding-standards`, `robustness`, `requirement-clarity`, `integration-disposition`, `dependencies-merged`, `requirement-fit`, `branch-env`, `defect-reports`, `adapter-check`, `evals`, `regression` (TestRig reports or surefire XML),
    plus (MOSIP pack) the SDET validators (`testcase`, `expected-diff`, `scope`, `coverage`) and `secrets` / `dco`.

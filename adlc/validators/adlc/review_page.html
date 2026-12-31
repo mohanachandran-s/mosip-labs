@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADLC review</title>
+<style>
+  :root {
+    --ink: #121c2e; --navy: #014db0; --navy-deep: #001441; --muted: #5a6878; --paper: #f6f8fb; --card: #fff;
+    --line: #e3e9f0; --sky: #01a2fd; --orange: #f97707; --tint: #eef4fc; --warm: #fff6eb;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: var(--ink); background: var(--paper); font: 15px/1.55 Arial, sans-serif; }
+  header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; color: #fff;
+    background: var(--navy-deep) url("/brand/wave-dark.jpg") center / cover; border-bottom: 4px solid var(--orange); }
+  header img { height: 44px; mix-blend-mode: screen; }
+  header p { margin: 0; font-weight: 700; }
+  main { max-width: 64rem; margin: 0 auto; padding: 16px 20px 48px; }
+  h1 { font-size: 22px; line-height: 1.3; margin: 0 0 6px; overflow-wrap: anywhere; }
+  h2 { font-size: 18px; margin: 0 0 8px; }
+  h3 { font-size: 15px; margin: 16px 0 6px; }
+  p { margin: 0 0 10px; max-width: 75ch; overflow-wrap: anywhere; }
+  a { color: var(--navy); overflow-wrap: anywhere; }
+  .muted { color: var(--muted); }
+  .part { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 12px 0; }
+  .note { background: var(--tint); border-radius: 8px; padding: 10px 12px; margin: 10px 0; }
+  .note.warm { background: var(--warm); }
+  .note p:last-child { margin-bottom: 0; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button { font: inherit; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--navy); background: var(--card); color: var(--navy); cursor: pointer; }
+  button.go { background: var(--navy); color: #fff; }
+  button:disabled { opacity: .55; cursor: progress; }
+  :focus-visible { outline: 3px solid var(--sky); outline-offset: 2px; }
+  ul { margin: 0 0 10px; padding-left: 22px; }
+  li { margin-bottom: 4px; overflow-wrap: anywhere; }
+  ol.flow { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 8px 0; padding: 0; }
+  ol.flow li { flex: 1 1 130px; max-width: 240px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 14px; line-height: 1.35; }
+  .flow b { display: block; }
+  .wide { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: 6px 0; }
+  th, td { text-align: left; vertical-align: top; padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+  details { border-top: 1px solid var(--line); padding: 8px 0; }
+  summary { cursor: pointer; }
+  details > ul { max-height: 360px; overflow: auto; font-size: 13px; margin-top: 8px; }
+  pre { overflow-x: auto; white-space: pre; font: 13px/1.5 Consolas, monospace; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 6px 0 12px; }
+  textarea { width: 100%; min-height: 64px; font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 8px; display: block; margin: 6px 0 8px; }
+  #msg:not(:empty) { position: sticky; top: 0; z-index: 1; background: var(--warm); padding: 8px 12px; border-radius: 8px; }
+</style>
+</head>
+<body>
+<header><img src="/brand/mosip-lockup.png" alt="MOSIP"><p>ADLC review</p></header>
+<main>
+  <p id="msg" role="status"></p>
+  <div id="page"><p>Loading…</p></div>
+</main>
+<script>
+// Everything here comes from a pull request anyone may have written: text only ever goes in as text.
+const $ = (id) => document.getElementById(id);
+const LOST = "The page lost its connection. Start adlc ui --review again.";
+let data = null, stamp = "", draft = "";
+const open = new Set();
+
+function el(tag, props, ...kids) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === "class") node.className = v;
+    else if (k.startsWith("on")) node[k] = v;
+    else if (v !== false && v != null) node.setAttribute(k, v === true ? "" : v);
+  }
+  node.append(...kids.filter(k => k != null && k !== false));
+  return node;
+}
+const part = (title, ...kids) => el("section", {class: "part"}, el("h2", {}, title), ...kids);
+const list = (rows) => el("ul", {}, ...rows.map(r => el("li", {}, r)));
+const link = (url, text) => url && url.startsWith("https://github.com/") ? el("a", {href: url, target: "_blank", rel: "noopener noreferrer"}, text) : text;
+const files = (n) => n === 1 ? "1 file" : n + " files";
+const silent = (what) => el("p", {class: "note warm"}, "The author's side did not say " + what + ". Ask them if it matters to you.");
+function fold(key, title, ...kids) {
+  return el("details", {open: open.has(key), ontoggle: (ev) => { ev.target.open ? open.add(key) : open.delete(key); }},
+    el("summary", {"data-key": key}, ...[].concat(title)), ...kids);
+}
+function table(heads, rows) {
+  return el("div", {class: "wide"}, el("table", {}, el("thead", {}, el("tr", {}, ...heads.map(h => el("th", {scope: "col"}, h)))),
+    el("tbody", {}, ...rows.map(cells => el("tr", {}, ...cells.map(c => el("td", {}, c)))))));
+}
+
+async function send(body, button) {
+  if (button) button.disabled = true;
+  try {
+    const reply = await fetch("/api/review", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    const res = await reply.json();
+    $("msg").textContent = reply.ok ? "" : res.summary || "That did not work.";
+    await load(true);
+    return reply.ok;
+  } catch (e) { $("msg").textContent = LOST; return false; }
+  finally { if (button) button.disabled = false; }
+}
+
+async function load(force) {
+  let text;
+  try {
+    const reply = await fetch("/api/review");
+    if (!reply.ok) throw new Error();
+    text = await reply.text();
+  } catch (e) { $("msg").textContent = LOST; return; }
+  if ($("msg").textContent === LOST) $("msg").textContent = "";
+  if (text === stamp && !force) return;
+  stamp = text;
+  data = JSON.parse(text);
+  draw();
+}
+
+function topPart(d) {
+  const p = d.pr, s = d.story;
+  const state = {OPEN: "Open", DRAFT: "Draft", MERGED: "Merged", CLOSED: "Closed"}[p.state] || p.state;
+  const again = el("button", {type: "button", "data-key": "refresh", onclick: async (ev) => {
+    $("msg").textContent = "Reading the pull request again…";
+    await send({kind: "refresh"}, ev.target);
+  }}, "Refresh from GitHub");
+  return el("section", {class: "part"}, el("h1", {}, p.title),
+    el("p", {class: "muted"}, state + ", by " + p.author + ", into " + p.into + ". ", link(p.url, "Open " + p.name + " on GitHub")),
+    el("div", {class: "row"}, el("button", {type: "button", class: "go", onclick: () => $("ask").focus()}, "Ask about this pull request"), again),
+    d.problem ? el("p", {class: "note warm"}, d.problem) : null,
+    !s ? el("p", {class: "note warm"}, "The author has not added the story of this change, so the reasons, decisions, risks and proof are not here. "
+        + "What you see below is counted from the code. The author can add the story with: adlc pr story") : null,
+    d.older ? el("p", {class: "note warm"}, "Commits were added after the author's side wrote the story. The files and the code below are the latest, but the story and its proof are for commit " + s.commit.slice(0, 10) + ".") : null);
+}
+
+function minutePart(s) {
+  return part("The change in one minute",
+    s.problem ? el("h3", {}, "The problem") : null, s.problem ? el("p", {}, s.problem) : null,
+    s.change ? el("h3", {}, "The change") : null, s.change ? el("p", {}, s.change) : null,
+    el("h3", {}, "Left out on purpose"), s.out_of_scope.length ? list(s.out_of_scope) : silent("what this change leaves out"),
+    s.picture.length ? el("h3", {}, "The parts it goes through") : null,
+    s.picture.length ? el("ol", {class: "flow"}, ...s.picture.map(x => el("li", {}, el("b", {}, x.name), x.does))) : null);
+}
+
+function codeBlock(c) {
+  if (!c) return null;
+  if (c.problem) return el("p", {class: "muted"}, "Code: " + c.problem);
+  const rows = String(c.text || "").split("\n").map((t, i) => String(c.from + i).padStart(5) + "  " + t);
+  return el("div", {}, el("p", {class: "muted"}, c.path + ", line " + c.lines), el("pre", {tabindex: "0"}, rows.join("\n")));
+}
+
+function beforeAfterPart(s) {
+  const steps = (side) => s.example[side].flatMap((x, i) => [el("h3", {}, (i + 1) + ". " + x.title), el("p", {}, x.what), codeBlock(x.code)]).filter(Boolean);
+  const has = s.example.before.length || s.example.after.length;
+  return part("Before and after",
+    s.parts.length ? table(["", "Before", "After"], s.parts.map(x => [el("strong", {}, x.part), x.before, x.after]))
+      : silent("which services, databases, settings or connections changed"),
+    has ? el("h3", {}, "One example, step by step") : null, has ? el("p", {}, s.example.title) : null,
+    s.example.before.length ? fold("ex-before", el("strong", {}, "Before the change"), ...steps("before")) : null,
+    s.example.after.length ? fold("ex-after", el("strong", {}, "After the change"), ...steps("after")) : null);
+}
+
+function firstPart(d) {
+  const f = d.first, moved = d.how.moved;
+  if (!f.rows.length) return null;
+  return part("Where to look first",
+    el("p", {}, f.by === "author" ? "The author's side says these files need real thought."
+      : "The author's side named no files. These are the biggest changes that affect how the program runs. Size is only a hint."),
+    el("ul", {}, ...f.rows.map(r => el("li", {}, link(r.url, r.path),
+      r.missing ? el("span", {class: "muted"}, " (not in this pull request)") : el("span", {class: "muted"}, ` (${r.how}, ${r.lines} lines)`),
+      r.why ? el("div", {}, r.why) : null))),
+    moved ? el("p", {class: "muted"}, files(moved) + (moved === 1 ? " only moved and has" : " only moved and have") + " the same content. There is nothing new to read in " + (moved === 1 ? "it." : "them.")) : null);
+}
+
+function changesPart(d) {
+  return part("What changed",
+    el("p", {}, el("strong", {}, files(d.total)), ": " + Object.entries(d.how).filter(([, n]) => n).map(([h, n]) => n + " " + h).join(", ") + "."),
+    ...d.kinds.map(k => fold("kind-" + k.name, [el("strong", {}, k.name + " (" + k.files.length + ")"), " " + k.about],
+      el("ul", {}, ...k.files.map(f => el("li", {}, el("span", {class: "muted"}, f.how + ": "), link(f.url, f.path),
+        f.from ? el("span", {class: "muted"}, " (from " + f.from + ")") : null, f.why ? el("div", {}, f.why) : null))))));
+}
+
+function decisionsPart(s) {
+  return part("Decisions", ...(s.decisions.length ? s.decisions.flatMap(x => [el("h3", {}, x.question),
+    el("p", {}, el("strong", {}, "Chosen: " + x.chosen + ". "), x.why),
+    x.options.length ? table(["Option", "Good", "Bad"], x.options.map(o => [o.name === x.chosen ? el("strong", {}, o.name) : o.name, o.good, o.bad])) : null])
+    : [silent("which choices were made")]).filter(Boolean));
+}
+
+function proofPart(d) {
+  const s = d.story, c = d.checks;
+  const github = !c.total ? "GitHub has no checks on this pull request."
+    : c.status === "PASS" ? "All " + c.total + " checks on GitHub passed."
+    : c.failed.length ? "Failed on GitHub: " + c.failed.join(", ") + "." : "Still running on GitHub: " + c.pending.join(", ") + ".";
+  const now = el("p", {}, github, c.failed.length && c.pending.length ? " Still running: " + c.pending.join(", ") + "." : "");
+  if (!s) return part("Checks", now);
+  return part("Risks and proof", el("h3", {}, "What could go wrong"), s.risks.length ? list(s.risks) : silent("what could go wrong"),
+    el("h3", {}, "How to go back"), s.rollback ? el("p", {}, s.rollback) : silent("how to go back to the old version"),
+    s.debug ? el("h3", {}, "If something breaks, start here") : null, s.debug ? el("p", {}, s.debug) : null,
+    el("h3", {}, "Not tested"), s.not_tested.length ? list(s.not_tested) : silent("what was not tested"),
+    el("h3", {}, "What was checked"), now,
+    s.proof.length ? el("p", {class: "muted"}, "These results come from the author's own computer, for commit " + s.commit.slice(0, 10) + ".") : null,
+    s.proof.length ? table(["Check", "Result"], s.proof.map(x => [x.check, el("div", {}, x.result === "passed" ? "Passed" : el("strong", {}, x.result[0].toUpperCase() + x.result.slice(1)), x.note ? ". " + x.note : "")]))
+      : silent("what was checked"));
+}
+
+function askPart(d) {
+  const area = el("textarea", {id: "ask", "data-key": "ask", oninput: (ev) => { draft = ev.target.value; }});
+  area.value = draft;
+  const form = el("form", {onsubmit: async (ev) => {
+    ev.preventDefault();
+    const text = draft.trim();
+    if (!text) { area.focus(); return; }
+    draft = "";
+    if (!await send({kind: "ask", text}, ev.submitter)) { draft = text; draw(); }
+  }}, el("label", {for: "ask"}, "For example: what happens if two copies run at the same time?"), area, el("button", {class: "go", type: "submit"}, "Ask"));
+  const box = part("Ask about this pull request", form, el("p", {class: "muted", style: "margin-top:8px"}, d.helper
+    ? "Claude on this computer reads the code of the pull request, and the code before it, and names the file and line, so you can check. It can be wrong, and it cannot run anything. Questions and answers stay on this computer. Each question uses some of your Claude allowance."
+    : "Answers need Claude Code on this computer. It is not installed, or it is turned off (ADLC_LEARN_HELPER)."));
+  for (const q of d.questions.slice().reverse()) {
+    box.append(el("div", {class: "note"}, el("p", {}, el("strong", {}, q.text)),
+      ...(q.answer ? q.answer.split(/\n+/).map(t => el("p", {}, t))
+        : [el("p", {class: "muted", role: "status"}, q.thinking ? "Claude is reading the code…" : q.problem ? "No answer: " + q.problem : "Not answered yet.")]),
+      q.stale ? el("p", {}, el("strong", {}, "The pull request changed after this answer. "),
+        el("button", {type: "button", "data-key": "again-" + q.id, onclick: (ev) => send({kind: "ask", text: q.text}, ev.target)}, "Ask again")) : null,
+      !q.answer && !q.thinking && d.helper ? el("button", {type: "button", "data-key": "now-" + q.id,
+        onclick: (ev) => send({kind: "answer", key: q.id}, ev.target)}, "Try again") : null));
+  }
+  return box;
+}
+
+function draw() {
+  const d = data, held = document.activeElement, key = held && held.dataset ? held.dataset.key : "";
+  const at = key === "ask" ? held.selectionStart : 0;
+  document.title = d.pr.name + " · ADLC review";
+  const s = d.story;
+  $("page").replaceChildren(...[topPart(d), s && minutePart(s), s && beforeAfterPart(s), firstPart(d), changesPart(d),
+    s && decisionsPart(s), proofPart(d), askPart(d)].filter(Boolean));
+  if (key) {
+    const again = document.querySelector(`[data-key="${CSS.escape(key)}"]`);
+    if (again) { again.focus({preventScroll: true}); if (key === "ask") again.setSelectionRange(at, at); }
+  }
+}
+
+setInterval(() => { if (!document.hidden && data && data.questions.some(q => q.thinking)) load(false); }, 1500);
+load(true);
+</script>
+</body>
+</html>

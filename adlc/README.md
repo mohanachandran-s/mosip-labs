@@ -455,6 +455,7 @@ adlc ui                 # print the address and open a browser
 adlc ui --no-open       # print the address only
 adlc ui --port 8765
 adlc ui --learn         # open on the Learn tab
+adlc ui --review <link> # a page for the person who reviews that pull request
 ```
 
 #### Learn tab
@@ -471,6 +472,22 @@ An approval is worth more when the person understands what they approve. The Lea
 8. **What you can do now:** tick what you could do without help. It is kept per module.
 
 The agent writes the lesson before the plan's approval and updates it when the change is finished (`<task>/learn/lesson.yaml`, from `templates/lesson.yaml`). Your answers stay on this machine: `<task>/learn/learner.json` and `~/.adlc/learning.json`. Nothing on this tab blocks a move or grades you. Lessons are written for features, bug fixes, refactors, migrations, consolidations, dependency upgrades and test automation, not for fast upgrades, documents or review rounds. They cost tokens; `adlc learn level --level off` stops them for a module.
+
+#### Review page
+
+For the person who reviews a finished pull request, such as an architect. They run this on their own computer, in any folder:
+
+```bash
+adlc ui --review https://github.com/<owner>/<name>/pull/<number>
+```
+
+The page shows the change in one minute, what was before and what is after, where to look first, every changed file by kind with moved files kept apart, the decisions with the options that were not chosen, and the risks, the way back, the proof and what was not tested. When the author's side did not say something, the page says that.
+
+**Ask about this pull request** sends the question to the Claude Code on the reviewer's computer. It reads the code of the pull request and the code before it, names the file and line, and keeps apart what it saw in the code and what the author only says. When neither tells, it words the question to put to the author. It cannot run anything, so timing and load still need a test, and it does not say whether to approve.
+
+- The story comes from the pull request's description. The author's task writes it with `adlc pr story` from the lesson (`learn/lesson.yaml`, with its `review:` part), the review guide's why lines and the gate records. It is readable on GitHub without ADLC. The author's own answers and questions are never in it, and a possible secret or a local path stops it. A pull request without a story still gets the files and the questions.
+- It needs `git` and `gh`, signed in with access to the repository. The code goes to `~/.adlc/reviews/`; delete that folder when the review is over. The reviewer's own checkouts are not touched, nothing from the pull request is run, and nothing is written to GitHub.
+- After new commits, press Refresh from GitHub. The page says when the story or an answer is older than the code.
 
 ### <span style="background:#fff8e1;color:#f57f17;border-bottom:3px solid #f57f17;padding:1px 8px;border-radius:4px">A list of Jira bugs</span>
 
@@ -1640,7 +1657,7 @@ flowchart TB
 | `guard` | GRD-001..017 | commit/push/PR gated; **GRD-005** `git commit -s` because DCO checks the human author; **GRD-010** refuses `Co-authored-by` for the same reason; **GRD-014** `packet submit` only from a specialist (`ADLC_SUBAGENT=1`); **GRD-015** the orchestrator does not write `packets/<STATE>.md`; **GRD-016** the orchestrator does not `sed` `src/` or tests; **GRD-017** a tracker write needs its approval first; **GRD-011** a dirty path outside `approved_paths` after a shell |
 | `manifest --next` / `status` | NXT-001..004, STS-001 | every legal move and each precondition with its state; repair attempts left, open approvals. Read these before offering the user a choice |
 | `budget` | BUD-001..002, REC-001 | `set` (the person's limits; `--hot-state STATE=N` raises one state's cap), `estimate [--like <task>] [--scale F]` (caps and task total sized from earlier tasks' usage.json, with the lines to approve with the plan; I158) |
-| `pr` | PRR-001..007 | `record --pr <url>`: the PR's url, title, head, CI checks (FAIL / PENDING / PASS, the failing ones named) and unresolved threads, read with `gh` into `pr`. Only the checks the base branch requires decide `pr.ci_status`; every check does when that list is empty or unreadable. An optional failure is PRR-006, a required check that never reported PRR-007. A failing DCO check is told apart: GitHub could not read the PR (PRR-004, a maintainer sets it) or a sign-off is missing (PRR-005). PR_CLOSEOUT -> FAILURE_TRIAGE needs `pr.ci_status` FAIL or a failing optional check |
+| `pr` | PRR-001..007, STY-001..004 | `story [--why <file>] [--repo-name <name>]`: writes `packets/pr-story.md`, the section for reviewers in the PR description that `adlc ui --review` reads. `record --pr <url>`: the PR's url, title, head, CI checks (FAIL / PENDING / PASS, the failing ones named) and unresolved threads, read with `gh` into `pr`. Only the checks the base branch requires decide `pr.ci_status`; every check does when that list is empty or unreadable. An optional failure is PRR-006, a required check that never reported PRR-007. A failing DCO check is told apart: GitHub could not read the PR (PRR-004, a maintainer sets it) or a sign-off is missing (PRR-005). PR_CLOSEOUT -> FAILURE_TRIAGE needs `pr.ci_status` FAIL or a failing optional check |
 | `round` | RVR-001..011 | a `review-round` task's points, discussed first: `add --comment <id> --summary <t> --class local\|code\|behaviour\|design [--impact <area>] [--file <path>]`, `agree --fix <what> --why <why> [--summary <as agreed>]`, `drop --why <why not>`, `defer --follow-up <task> --why <direction>`, `list`, `close --approver <person> --reason <r>` (the person, when the review is complete; the round cannot start coding before it), `resolve --comment <id> --status fixed\|replied --note <commit or reply>`, `plan` (steps and typical minutes from earlier tasks) |
 | `upgrade deps` | JLV-001..010 | a Java level change, on both upgrade types: the class-file level of every resolved, packaged and runtime-loaded jar and the Java of the image, against `--target`. Own jars (`own_groups` in the pack) left below it, unpublished versions, jars newer than the image, undeclared runtime jars and records from another JDK block the commit |
 | `upgrade` | UPG-001..006 | a `dependency-upgrade-fast` task: `classify` (build-only, runtime, or outside the fast path, with the reasons), `approve --approver <person> --base <remote>/<branch>` (the plan, base, commit and push approvals in one file for `approval batch`), `baseline` (an earlier system run of the same files as the base), `widen --reason <why>` (to the full `dependency-upgrade`, keeping the records) |

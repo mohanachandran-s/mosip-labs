@@ -37,6 +37,7 @@ On every task:
    The person learns the change: write `<task>/learn/lesson.yaml` (`{{CORE}}/templates/lesson.yaml`) before the plan's
    approval and again at QUALITY_GATE, run `python -m adlc learn check`, point them to `python -m adlc ui --learn`, and
    answer the questions `python -m adlc learn show` lists. It never blocks.
+   At COMMIT_PR, `python -m adlc pr story` writes the section for reviewers in the PR description.
    Nothing after INPUT_VALIDATION moves without it (MAN-017). Commit subjects and the PR title
    start with `tracker.key` (`<KEY>: <summary>`, GRD-024, GRD-009); the PR body links the
    ticket. GITHUB_PLANNING: one subtask per template kind, created on approval `create_tracker_subtasks` or waived

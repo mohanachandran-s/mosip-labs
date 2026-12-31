@@ -1,6 +1,7 @@
 """Optional local screen for the same task the terminal uses.
 
   python -m adlc ui [--port 8765] [--learn]
+  python -m adlc ui --review <pull request link>     a reviewer's page for one pull request (review_page.py)
 
 Cursor and Claude stay the way you work. This command is the only thing that opens the screen.
 Hooks and session start do not call it. The page lists tasks, shows what blocks the next move,
@@ -22,6 +23,7 @@ from . import learn, manifest, records, task, tutor, workspace
 from .result import BLOCK, Result
 
 PAGE = Path(__file__).with_name("ui_page.html")
+REVIEW_PAGE = Path(__file__).with_name("review_page.html")
 BRAND = Path(__file__).with_name("ui_brand")
 HOSTS = {"127.0.0.1", "localhost", "::1"}
 _BRAND_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
@@ -201,6 +203,8 @@ def dispatch(method: str, path: str, query: dict, body: dict | None) -> tuple[in
 
 
 class Handler(BaseHTTPRequestHandler):
+    route = staticmethod(dispatch)
+
     def _send(self, code: int, content_type: str, payload: bytes) -> None:
         self.send_response(code)
         self.send_header("Content-Type", content_type)
@@ -246,32 +250,43 @@ class Handler(BaseHTTPRequestHandler):
         if not self._local(False):
             return
         parsed = urlparse(self.path)
-        code, kind, payload = dispatch("GET", parsed.path, parse_qs(parsed.query), None)
+        code, kind, payload = self.route("GET", parsed.path, parse_qs(parsed.query), None)
         self._send(code, kind, payload)
 
     def do_POST(self) -> None:  # noqa: N802
         if not self._local(True):
             return
         parsed = urlparse(self.path)
-        code, kind, payload = dispatch("POST", parsed.path, parse_qs(parsed.query), self._body())
+        code, kind, payload = self.route("POST", parsed.path, parse_qs(parsed.query), self._body())
         self._send(code, kind, payload)
 
     def log_message(self, fmt: str, *args) -> None:
         return
 
 
-def serve(port: int = 8765, host: str = "127.0.0.1", open_browser: bool = True, learn: bool = False) -> int:
+def serve(port: int = 8765, host: str = "127.0.0.1", open_browser: bool = True, learn: bool = False,
+          review: str = "") -> int:
     if host not in HOSTS:
         print("the UI listens on this machine only")
         return 2
     os.environ["GIT_OPTIONAL_LOCKS"] = "0"             # the page asks Git often: it must not lock out a session's commit
-    server = ThreadingHTTPServer((host, port), Handler)
+    handler = Handler
+    if review:
+        import subprocess
+        from . import review_page
+        try:
+            route = review_page.routes(review_page.Review(review), REVIEW_PAGE)
+        except (review_page.Problem, RuntimeError, OSError, subprocess.SubprocessError) as exc:
+            print(exc)
+            return 2
+        handler = type("ReviewHandler", (Handler,), {"route": staticmethod(route)})
+    server = ThreadingHTTPServer((host, port), handler)
     url = f"http://{host}:{server.server_address[1]}/"
     server.ui_origin = url
     if learn:
         url += "#learn"
     print(f"ADLC UI {url}  (Ctrl+C to stop)", flush=True)
-    if not any(True for _ in task._iter()):
+    if not review and not any(True for _ in task._iter()):
         print(f"no tasks here: this screen reads {task.tasks_root()}\nfor another project, stop it and run: "
               f"{open_command()}", flush=True)
     if open_browser:

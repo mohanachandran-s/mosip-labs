@@ -42,5 +42,17 @@ explain:
 risks:
   - A message kept in a file that cannot be opened is refused.
 debug: Search the code for the rule id in the refusal, then read the function above it.
+# For the person who reviews the pull request. `adlc pr story` puts this and the parts above in its description, so write
+# "the owner chose", not "you chose", in the decisions.
+review:
+  out_of_scope:
+    - Commits made on another computer are still checked before the push only.
+  parts:                         # services, databases, settings, connections: only what differs
+    - {part: The commit hook, before: Checks the sign-off., after: Checks the sign-off and the ticket.}
+  look_first:                    # the few files that need real thought, not the biggest ones
+    - {path: src/guard.py, why: Every commit passes through it. A mistake here stops everyone.}
+  rollback: Install the version before this one. Nothing is stored, so there is nothing to undo.
+  not_tested:                    # say it plainly; "Nothing known" when that is true
+    - Commit messages written in an editor.
 can_do:                          # what the person should now be able to do without help
   - Find the code behind a refusal

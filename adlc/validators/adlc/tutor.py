@@ -126,19 +126,19 @@ def _notes(said: str) -> dict:
     return out or {"right": said[:1500]}
 
 
-def arguments(claude: str) -> list[str]:
-    closed = [f"Read(**/*.{ext})" for ext in CLOSED] + [f"Read(**/{name})" for name in CLOSED_NAMES]
+def arguments(claude: str, closed_types: tuple[str, ...] = CLOSED) -> list[str]:
+    closed = [f"Read(**/*.{ext})" for ext in closed_types] + [f"Read(**/{name})" for name in CLOSED_NAMES]
     return [claude, "-p", "--restricted", "--model", MODEL, "--tools", "Read,Grep,Glob",
             "--disallowedTools", ",".join(closed), "--strict-mcp-config", "--disable-slash-commands",
             "--no-session-persistence", "--permission-mode", "dontAsk", "--output-format", "json"]
 
 
-def ask(claude: str, folder: Path, text: str) -> tuple[str, str]:
+def ask(claude: str, folder: Path, text: str, closed_types: tuple[str, ...] = CLOSED) -> tuple[str, str]:
     """(answer, problem)."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDECODE", "ADLC_"))}
     env["ADLC"] = "off"
     try:
-        r = subprocess.run(arguments(claude), input=text, cwd=folder, env=env, capture_output=True, text=True,
+        r = subprocess.run(arguments(claude, closed_types), input=text, cwd=folder, env=env, capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=LIMIT,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired:
@@ -209,14 +209,18 @@ def review(manifest_path: str | Path, doc: dict) -> threading.Thread | None:
     return thread
 
 
-def _run(claude: str, manifest_path: Path, doc: dict, question: dict) -> None:
+def _job(manifest_path: Path, doc: dict, question: dict) -> tuple[Path, str]:
+    """Where the run reads, and what it is asked."""
+    roots = [root for _name, root in learn._roots(doc)]
+    return (roots[0] if roots else learn._folder(manifest_path)), prompt(manifest_path, doc, question)
+
+
+def _run(claude: str, manifest_path: Path, doc: dict, question: dict, job=_job, closed_types=CLOSED) -> None:
     key = (str(manifest_path), question["id"])
     try:
         with _slots:
             began = time.monotonic()
-            roots = [root for _name, root in learn._roots(doc)]
-            said, problem = ask(claude, roots[0] if roots else learn._folder(manifest_path),
-                                prompt(manifest_path, doc, question))
+            said, problem = ask(claude, *job(manifest_path, doc, question), closed_types)
         if said:
             _update(manifest_path, question["id"], answer=said[:learn.MAX_TEXT], answered_at=learn._now(),
                     by="helper", seconds=round(time.monotonic() - began), helper_at=None, problem=None)
@@ -229,8 +233,9 @@ def _run(claude: str, manifest_path: Path, doc: dict, question: dict) -> None:
             _running.discard(key)
 
 
-def start(manifest_path: str | Path, doc: dict, qid: str) -> threading.Thread | None:
-    """Answer the question in the background. None when there is no helper or it is on this question already."""
+def start(manifest_path: str | Path, doc: dict, qid: str, job=_job, closed_types=CLOSED) -> threading.Thread | None:
+    """Answer the question in the background. None when there is no helper or it is on this question already.
+    The Review page (review_page.py) passes its own `job`."""
     claude, path = command(), Path(manifest_path).resolve()
     if not claude:
         return None
@@ -243,6 +248,6 @@ def start(manifest_path: str | Path, doc: dict, qid: str) -> threading.Thread | 
         with _guard:
             _running.discard((str(path), qid))
         return None
-    thread = threading.Thread(target=_run, args=(claude, path, doc, dict(row)), daemon=True)
+    thread = threading.Thread(target=_run, args=(claude, path, doc, dict(row), job, closed_types), daemon=True)
     thread.start()
     return thread
